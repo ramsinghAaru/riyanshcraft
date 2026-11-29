@@ -1,0 +1,482 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\Cart;
+use App\Models\CartItem;
+use App\Models\CustomerAddress;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\Review;
+use App\Models\SupportTicket;
+use App\Models\VendorOrder;
+use App\Models\Wishlist;
+use App\Services\CourierService;
+use App\Services\OrderService;
+use App\Services\ShopAccessService;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Throwable;
+
+class CustomerController extends Controller
+{
+    public function __construct(
+        protected ShopAccessService $shopAccess,
+        protected OrderService $orderService,
+        protected CourierService $courierService
+    ) {}
+
+    public function getCart(Request $request): JsonResponse
+    {
+        $cart = Cart::with(['items.product.images', 'items.product.shop', 'items.variant'])
+            ->firstOrCreate(['user_id' => $request->user()->id]);
+
+        return response()->json($this->formatCart($cart));
+    }
+
+    public function addToCart(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'product_id' => ['required', 'integer', 'exists:products,id'],
+            'product_variant_id' => ['nullable', 'integer', 'exists:product_variants,id'],
+            'quantity' => ['required', 'integer', 'min:1', 'max:50'],
+            'custom_note' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $product = Product::with('shop')->findOrFail($validated['product_id']);
+        if ($product->status !== 'active' || $product->stock_quantity < 1) {
+            return response()->json(['message' => 'This product is currently out of stock or paused from sale.'], 422);
+        }
+
+        $access = $this->shopAccess->evaluateShopAccess($product->shop);
+        if (! $access['allowed']) {
+            return response()->json(['message' => $access['reason'], 'shop_unavailable' => true], 403);
+        }
+
+        if ($product->stock_quantity < $validated['quantity']) {
+            return response()->json(['message' => 'Requested quantity exceeds available stock.'], 422);
+        }
+
+        $cart = Cart::firstOrCreate(['user_id' => $request->user()->id]);
+
+        $existing = CartItem::where('cart_id', $cart->id)
+            ->where('product_id', $product->id)
+            ->where('product_variant_id', $validated['product_variant_id'] ?? null)
+            ->first();
+
+        if ($existing) {
+            $existing->update([
+                'quantity' => $existing->quantity + $validated['quantity'],
+                'custom_note' => $validated['custom_note'] ?? $existing->custom_note,
+            ]);
+        } else {
+            CartItem::create([
+                'cart_id' => $cart->id,
+                'product_id' => $product->id,
+                'product_variant_id' => $validated['product_variant_id'] ?? null,
+                'vendor_profile_id' => $product->vendor_profile_id,
+                'quantity' => $validated['quantity'],
+                'custom_note' => $validated['custom_note'] ?? null,
+            ]);
+        }
+
+        return response()->json([
+            'message' => 'Added to cart.',
+            ...$this->formatCart($cart->fresh(['items.product.images', 'items.product.shop', 'items.variant'])),
+        ]);
+    }
+
+    public function updateCartItem(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'quantity' => ['required', 'integer', 'min:1', 'max:50'],
+        ]);
+
+        $cart = Cart::where('user_id', $request->user()->id)->firstOrFail();
+        $item = CartItem::where('cart_id', $cart->id)->where('id', $id)->with('product')->firstOrFail();
+
+        if ($item->product->stock_quantity < $validated['quantity']) {
+            return response()->json(['message' => 'Insufficient stock available.'], 422);
+        }
+
+        $item->update(['quantity' => $validated['quantity']]);
+
+        return response()->json($this->formatCart($cart->fresh(['items.product.images', 'items.product.shop', 'items.variant'])));
+    }
+
+    public function removeCartItem(Request $request, int $id): JsonResponse
+    {
+        $cart = Cart::where('user_id', $request->user()->id)->firstOrFail();
+        CartItem::where('cart_id', $cart->id)->where('id', $id)->delete();
+
+        return response()->json($this->formatCart($cart->fresh(['items.product.images', 'items.product.shop', 'items.variant'])));
+    }
+
+    public function getWishlist(Request $request): JsonResponse
+    {
+        $items = Wishlist::with(['product.images', 'product.shop:id,name,slug'])
+            ->where('user_id', $request->user()->id)
+            ->latest()
+            ->get();
+
+        return response()->json(['wishlist' => $items]);
+    }
+
+    public function toggleWishlist(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'product_id' => ['required', 'integer', 'exists:products,id'],
+        ]);
+
+        $existing = Wishlist::where('user_id', $request->user()->id)
+            ->where('product_id', $validated['product_id'])
+            ->first();
+
+        if ($existing) {
+            $existing->delete();
+            return response()->json(['wishlisted' => false, 'message' => 'Removed from wishlist.']);
+        }
+
+        Wishlist::create([
+            'user_id' => $request->user()->id,
+            'product_id' => $validated['product_id'],
+        ]);
+
+        return response()->json(['wishlisted' => true, 'message' => 'Saved to wishlist.']);
+    }
+
+    public function addresses(Request $request): JsonResponse
+    {
+        return response()->json([
+            'addresses' => CustomerAddress::where('user_id', $request->user()->id)->orderByDesc('is_default')->get(),
+        ]);
+    }
+
+    public function storeAddress(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'label' => ['nullable', 'string', 'max:50'],
+            'recipient_name' => ['required', 'string', 'max:150'],
+            'phone' => ['required', 'string', 'max:20'],
+            'address_line_1' => ['required', 'string', 'max:255'],
+            'address_line_2' => ['nullable', 'string', 'max:255'],
+            'landmark' => ['nullable', 'string', 'max:150'],
+            'city' => ['required', 'string', 'max:100'],
+            'state' => ['required', 'string', 'max:100'],
+            'pincode' => ['required', 'string', 'max:15'],
+            'is_default' => ['boolean'],
+        ]);
+
+        if (! empty($validated['is_default'])) {
+            CustomerAddress::where('user_id', $request->user()->id)->update(['is_default' => false]);
+        }
+
+        $address = CustomerAddress::create([
+            ...$validated,
+            'user_id' => $request->user()->id,
+            'label' => $validated['label'] ?? 'Home',
+        ]);
+
+        return response()->json(['address' => $address], 201);
+    }
+
+    public function deleteAddress(Request $request, int $id): JsonResponse
+    {
+        CustomerAddress::where('user_id', $request->user()->id)->where('id', $id)->delete();
+
+        return response()->json(['message' => 'Address removed.']);
+    }
+
+    public function shippingQuotes(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'pincode' => ['nullable', 'string', 'max:15'],
+            'address_id' => ['nullable', 'integer'],
+            'payment_method' => ['nullable', 'in:razorpay,cod'],
+        ]);
+
+        $pincode = $validated['pincode'] ?? null;
+        if (! $pincode && ! empty($validated['address_id'])) {
+            $addr = CustomerAddress::where('user_id', $request->user()->id)
+                ->where('id', $validated['address_id'])
+                ->first();
+            $pincode = $addr?->pincode;
+        }
+
+        $cart = Cart::with(['items.product.shop', 'items.variant'])
+            ->firstOrCreate(['user_id' => $request->user()->id]);
+
+        return response()->json(
+            $this->courierService->calculateQuotesForCart(
+                $cart,
+                $pincode,
+                $validated['payment_method'] ?? 'razorpay'
+            )
+        );
+    }
+
+    public function checkout(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'address_id' => ['required', 'integer'],
+            'payment_method' => ['required', 'in:razorpay,cod'],
+            'shipping_method' => ['nullable', 'in:standard,express'],
+            'courier_partner' => ['nullable', 'in:shiprocket,xpressbees_surface,shadowfax,studio_direct,standard,express'],
+            'coupon_code' => ['nullable', 'string', 'max:50'],
+            'customer_notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $address = CustomerAddress::where('user_id', $request->user()->id)
+            ->where('id', $validated['address_id'])
+            ->firstOrFail();
+
+        try {
+            $result = $this->orderService->createOrderFromCart(
+                $request->user(),
+                $address,
+                $validated['payment_method'],
+                $validated['coupon_code'] ?? null,
+                $validated['customer_notes'] ?? null,
+                $validated['shipping_method'] ?? 'standard',
+                $validated['courier_partner'] ?? null
+            );
+
+            return response()->json($result, 201);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function verifyOrderPayment(Request $request, int $orderId): JsonResponse
+    {
+        $validated = $request->validate([
+            'razorpay_order_id' => ['required', 'string'],
+            'razorpay_payment_id' => ['required', 'string'],
+            'razorpay_signature' => ['required', 'string'],
+        ]);
+
+        $order = Order::where('user_id', $request->user()->id)->where('id', $orderId)->firstOrFail();
+
+        try {
+            $updated = $this->orderService->verifyOrderPayment(
+                $order,
+                $validated['razorpay_order_id'],
+                $validated['razorpay_payment_id'],
+                $validated['razorpay_signature']
+            );
+
+            return response()->json(['message' => 'Order payment verified.', 'order' => $updated]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function orders(Request $request): JsonResponse
+    {
+        $orders = Order::with(['vendorOrders.shop:id,name,slug', 'vendorOrders.items', 'vendorOrders.shipment', 'invoices'])
+            ->where('user_id', $request->user()->id)
+            ->latest()
+            ->paginate(12);
+
+        return response()->json($orders);
+    }
+
+    public function orderDetail(Request $request, int $id): JsonResponse
+    {
+        $order = Order::with(['vendorOrders.shop:id,name,slug', 'vendorOrders.items', 'vendorOrders.shipment', 'invoices'])
+            ->where('user_id', $request->user()->id)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        return response()->json(['order' => $order]);
+    }
+
+    public function cancelOrder(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:400'],
+        ]);
+
+        $order = Order::with(['vendorOrders.items.product', 'vendorOrders.items'])
+            ->where('user_id', $request->user()->id)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        if (! in_array($order->order_status, ['pending', 'confirmed'], true)) {
+            return response()->json([
+                'message' => 'Orders can only be cancelled before dispatch. Please use Return Request for shipped items.',
+            ], 422);
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($order, $validated, $request) {
+            $now = Carbon::now('Asia/Kolkata');
+
+            foreach ($order->vendorOrders as $vo) {
+                if (in_array($vo->status, ['cancelled', 'refunded'], true)) {
+                    continue;
+                }
+                foreach ($vo->items as $item) {
+                    if ($item->product_variant_id) {
+                        \App\Models\ProductVariant::where('id', $item->product_variant_id)->increment('stock_quantity', $item->quantity);
+                    } elseif ($item->product_id) {
+                        Product::where('id', $item->product_id)->increment('stock_quantity', $item->quantity);
+                    }
+                }
+                $vo->update([
+                    'status' => 'cancelled',
+                    'return_reason' => $validated['reason'] ?? 'Cancelled by customer before dispatch',
+                    'cancelled_at' => $now,
+                ]);
+            }
+
+            $order->update(['order_status' => 'cancelled']);
+            \App\Models\ActivityLog::record($request->user()->id, 'order.cancelled', $order, "Customer cancelled order {$order->order_number}");
+        });
+
+        return response()->json([
+            'message' => 'Order cancelled and inventory restored cleanly.',
+            'order' => $order->fresh(['vendorOrders.shop:id,name,slug', 'vendorOrders.items', 'vendorOrders.shipment', 'invoices']),
+        ]);
+    }
+
+    public function requestReturn(Request $request, int $vendorOrderId): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        $vendorOrder = VendorOrder::whereHas('order', fn ($q) => $q->where('user_id', $request->user()->id))
+            ->where('id', $vendorOrderId)
+            ->firstOrFail();
+
+        if (! in_array($vendorOrder->status, ['delivered', 'shipped'], true)) {
+            return response()->json(['message' => 'Return can only be requested for shipped or delivered items.'], 422);
+        }
+
+        $vendorOrder->update([
+            'status' => 'return_requested',
+            'return_reason' => $validated['reason'],
+            'return_requested_at' => Carbon::now('Asia/Kolkata'),
+        ]);
+
+        return response()->json(['message' => 'Return request submitted.', 'vendor_order' => $vendorOrder]);
+    }
+
+    public function submitReview(Request $request, int $productId): JsonResponse
+    {
+        $validated = $request->validate([
+            'rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'title' => ['nullable', 'string', 'max:160'],
+            'comment' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $product = Product::with('shop')->findOrFail($productId);
+
+        $verifiedOrder = VendorOrder::whereHas('order', fn ($q) => $q->where('user_id', $request->user()->id))
+            ->whereHas('items', fn ($iq) => $iq->where('product_id', $product->id))
+            ->first();
+
+        $review = Review::updateOrCreate(
+            ['user_id' => $request->user()->id, 'product_id' => $product->id],
+            [
+                'shop_id' => $product->shop_id,
+                'vendor_order_id' => $verifiedOrder?->id,
+                'rating' => $validated['rating'],
+                'title' => $validated['title'] ?? null,
+                'comment' => $validated['comment'] ?? null,
+                'is_verified_purchase' => $verifiedOrder !== null,
+                'is_approved' => true,
+            ]
+        );
+
+        $product->update([
+            'rating_avg' => round((float) $product->reviews()->where('is_approved', true)->avg('rating'), 2),
+            'rating_count' => $product->reviews()->where('is_approved', true)->count(),
+        ]);
+
+        $product->shop->update([
+            'rating_avg' => round((float) $product->shop->reviews()->where('is_approved', true)->avg('rating'), 2),
+            'rating_count' => $product->shop->reviews()->where('is_approved', true)->count(),
+        ]);
+
+        return response()->json(['message' => 'Review saved.', 'review' => $review], 201);
+    }
+
+    public function supportTickets(Request $request): JsonResponse
+    {
+        return response()->json([
+            'tickets' => SupportTicket::where('user_id', $request->user()->id)->latest()->get(),
+        ]);
+    }
+
+    public function createSupportTicket(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'category' => ['nullable', 'string', 'max:60'],
+            'priority' => ['nullable', 'in:low,normal,high,urgent'],
+            'subject' => ['required', 'string', 'max:200'],
+            'message' => ['required', 'string', 'max:2000'],
+        ]);
+
+        $ticket = SupportTicket::create([
+            'ticket_number' => 'TKT-' . now('Asia/Kolkata')->format('Ymd') . '-' . Str::upper(Str::random(5)),
+            'user_id' => $request->user()->id,
+            'role_context' => $request->user()->primaryRole(),
+            'category' => $validated['category'] ?? 'general',
+            'priority' => $validated['priority'] ?? 'normal',
+            'subject' => $validated['subject'],
+            'message' => $validated['message'],
+            'status' => 'open',
+        ]);
+
+        return response()->json(['ticket' => $ticket], 201);
+    }
+
+    public function notifications(Request $request): JsonResponse
+    {
+        return response()->json([
+            'notifications' => $request->user()->notifications()->latest()->limit(30)->get(),
+            'unread_count' => $request->user()->unreadNotifications()->count(),
+        ]);
+    }
+
+    public function markNotificationsRead(Request $request): JsonResponse
+    {
+        $request->user()->unreadNotifications->markAsRead();
+
+        return response()->json(['message' => 'All notifications marked as read.']);
+    }
+
+    protected function formatCart(Cart $cart): array
+    {
+        $subtotal = 0.0;
+        $items = $cart->items->map(function (CartItem $item) use (&$subtotal) {
+            $unit = round($item->product->effectivePrice() + ($item->variant?->price_adjustment ?? 0), 2);
+            $line = round($unit * $item->quantity, 2);
+            $subtotal += $line;
+
+            return [
+                'id' => $item->id,
+                'product_id' => $item->product_id,
+                'product_variant_id' => $item->product_variant_id,
+                'vendor_profile_id' => $item->vendor_profile_id,
+                'quantity' => $item->quantity,
+                'custom_note' => $item->custom_note,
+                'unit_price' => $unit,
+                'line_total' => $line,
+                'product' => $item->product,
+                'variant' => $item->variant,
+            ];
+        });
+
+        return [
+            'cart_id' => $cart->id,
+            'items' => $items,
+            'item_count' => $cart->items->sum('quantity'),
+            'subtotal' => round($subtotal, 2),
+        ];
+    }
+}

@@ -1,0 +1,61 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class SecurityHeadersMiddleware
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        $response = $next($request);
+
+        $response->headers->remove('X-Powered-By');
+        $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
+        $response->headers->set('X-Content-Type-Options', 'nosniff');
+        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
+        $response->headers->set('X-Permitted-Cross-Domain-Policies', 'none');
+        $response->headers->set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+        $response->headers->set(
+            'Permissions-Policy',
+            'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com")'
+        );
+
+        if ($request->isSecure()) {
+            $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        }
+
+        // Prevent sensitive authenticated API responses from sitting in shared browser/proxy caches
+        if ($request->is('api/v1/admin/*', 'api/v1/vendor/*', 'api/v1/customer/*', 'api/v1/auth/*')) {
+            $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+            $response->headers->set('Pragma', 'no-cache');
+        }
+
+        if (! $request->is('api/*')) {
+            $devViteOrigins = app()->isLocal()
+                ? ' http://localhost:5173 http://127.0.0.1:5173 ws://localhost:5173 ws://127.0.0.1:5173'
+                : '';
+
+            $csp = implode('; ', [
+                "default-src 'self'",
+                "base-uri 'self'",
+                "form-action 'self'",
+                "frame-ancestors 'self'",
+                "object-src 'none'",
+                "img-src 'self' data: blob: https:",
+                "media-src 'self' blob: https:",
+                "font-src 'self' data: https://fonts.gstatic.com",
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com{$devViteOrigins}",
+                "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com{$devViteOrigins}",
+                "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com{$devViteOrigins}",
+                "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com",
+            ]);
+
+            $response->headers->set('Content-Security-Policy', $csp);
+        }
+
+        return $response;
+    }
+}

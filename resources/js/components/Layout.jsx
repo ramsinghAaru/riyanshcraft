@@ -1,0 +1,416 @@
+import React, { useEffect, useState } from 'react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import {
+    Heart,
+    LayoutDashboard,
+    LogOut,
+    Menu,
+    Search,
+    ShoppingBag,
+    User,
+    X,
+} from 'lucide-react';
+import api from '../api/client';
+import { useAuth } from '../context/AuthContext';
+
+export default function Layout({ children }) {
+    const { user, cartCount, logout, platform, notify } = useAuth();
+    const [mobileOpen, setMobileOpen] = useState(false);
+    const [searchText, setSearchText] = useState('');
+    const [newsletterEmail, setNewsletterEmail] = useState('');
+    const [cmsLinks, setCmsLinks] = useState([]);
+    const [headerLinks, setHeaderLinks] = useState([]);
+    const [announcement, setAnnouncement] = useState('');
+    const [consentGiven, setConsentGiven] = useState(() => Boolean(localStorage.getItem('rl_dpdp_consent')));
+    const navigate = useNavigate();
+
+    const handleConsent = (choice) => {
+        localStorage.setItem('rl_dpdp_consent', `${choice}:${new Date().toISOString()}`);
+        setConsentGiven(true);
+    };
+
+    useEffect(() => {
+        api.get('/cms/pages')
+            .then(({ data }) => {
+                const all = data.blocks || [];
+                setCmsLinks(all.filter((b) => b.block_type === 'page' && b.show_in_footer));
+                setHeaderLinks(all.filter((b) => b.block_type === 'page' && b.show_in_header));
+                const notice = all.find((b) => b.block_type === 'announcement');
+                if (notice) setAnnouncement(notice.title);
+            })
+            .catch(() => {});
+    }, []);
+
+    const handleSearch = (e) => {
+        e.preventDefault();
+        navigate(`/marketplace?q=${encodeURIComponent(searchText.trim())}`);
+        setMobileOpen(false);
+    };
+
+    const handleNewsletter = async (e) => {
+        e.preventDefault();
+        if (!newsletterEmail.trim()) return;
+        try {
+            const { data } = await api.post('/marketplace/newsletter', { email: newsletterEmail.trim() });
+            notify(data.message || 'Subscribed to The Artisanal Gazette.');
+            setNewsletterEmail('');
+        } catch (err) {
+            notify(err.response?.data?.message || 'Enter a valid email address.', 'error');
+        }
+    };
+
+    const dashboardRoute = user?.primary_role === 'super_admin'
+        ? '/admin'
+        : user?.primary_role === 'vendor'
+            ? '/vendor/dashboard'
+            : '/account';
+
+    return (
+        <div className="min-h-screen flex flex-col bg-[#FCF9F8] text-[#1B1C1C]">
+            {/* Top Artisanal Utility Bar */}
+            <div className="bg-[#10271D] text-[#FCF9F8] text-[11px] py-2 px-4">
+                <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+                    <span className="tracking-[0.12em] uppercase font-medium">
+                        {announcement || platform.tagline || 'THOUGHTFULLY CRAFTED. BEAUTIFULLY DESIGNED. • HANDCRAFTED DECOR ACROSS INDIA'}
+                    </span>
+                    <div className="flex items-center gap-4 text-[#CEE9D9]">
+                        <Link to="/help-desk" className="uppercase tracking-wider font-semibold hover:text-white transition">
+                            Help Desk
+                        </Link>
+                        <span className="opacity-40">•</span>
+                        <Link to="/register/vendor" className="uppercase tracking-wider font-semibold hover:text-white transition">
+                            Open Your Atelier
+                        </Link>
+                    </div>
+                </div>
+            </div>
+
+            {/* Sticky Ivory Header */}
+            <header className="sticky top-0 z-40 bg-[#FCF9F8]/95 backdrop-blur border-b border-[#E9DFD0]">
+                <div className="max-w-[1440px] mx-auto px-4 lg:px-10 py-3.5 flex items-center justify-between gap-4">
+                    <Link to="/" className="flex items-center gap-3 shrink-0">
+                        <img
+                            src="/images/riyansh-logo.png"
+                            alt="RIYANSH LIVING"
+                            className="h-11 w-auto object-contain"
+                        />
+                        <div className="hidden sm:block border-l border-[#E9DFD0] pl-3 leading-tight">
+                            <div className="font-serif text-sm font-semibold tracking-[0.14em] text-[#10271D] uppercase">
+                                {platform.marketplace_name || 'RIYANSH LIVING'}
+                            </div>
+                            <div className="text-[10px] tracking-[0.18em] text-[#765438] uppercase font-semibold">
+                                {platform.header_brand_subtitle || 'Handmade Indian Atelier'}
+                            </div>
+                        </div>
+                    </Link>
+
+                    {/* Desktop Search */}
+                    <form onSubmit={handleSearch} className="hidden md:flex flex-1 max-w-lg relative">
+                        <input
+                            type="text"
+                            value={searchText}
+                            onChange={(e) => setSearchText(e.target.value)}
+                            placeholder={platform.search_placeholder || 'Search heirloom woodwork, macrame tapestries, verified artisans...'}
+                            className="w-full rounded border border-[#E9DFD0] bg-white pl-4 pr-11 py-2 text-xs sm:text-sm text-[#1B1C1C] placeholder:text-[#727974] focus:outline-none focus:border-[#263D32]"
+                        />
+                        <button
+                            type="submit"
+                            aria-label="Search"
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded bg-[#10271D] text-white hover:bg-[#263D32] transition"
+                        >
+                            <Search className="w-3.5 h-3.5" />
+                        </button>
+                    </form>
+
+                    {/* Header Utility Actions */}
+                    <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                        <Link
+                            to="/account?tab=wishlist"
+                            className="p-2 rounded border border-transparent hover:border-[#E9DFD0] hover:bg-white text-[#1B1C1C] transition"
+                            title="Curated Wishlist"
+                        >
+                            <Heart className="w-4 h-4 sm:w-5 sm:h-5" />
+                        </Link>
+                        <Link
+                            to="/cart"
+                            className="relative p-2 rounded border border-transparent hover:border-[#E9DFD0] hover:bg-white text-[#1B1C1C] transition"
+                            title="Atelier Bag"
+                        >
+                            <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5" />
+                            {cartCount > 0 && (
+                                <span className="absolute -top-1 -right-1 bg-[#765438] text-white text-[10px] font-bold h-4 min-w-4 px-1 rounded-full flex items-center justify-center">
+                                    {cartCount}
+                                </span>
+                            )}
+                        </Link>
+
+                        {user ? (
+                            <div className="hidden sm:flex items-center gap-2">
+                                <Link
+                                    to={dashboardRoute}
+                                    className="inline-flex items-center gap-1.5 rounded bg-[#10271D] text-white px-4 py-2 text-xs font-semibold tracking-wider uppercase hover:bg-[#263D32] transition"
+                                >
+                                    <LayoutDashboard className="w-3.5 h-3.5" />
+                                    <span>{user.primary_role === 'super_admin' ? 'Admin' : user.primary_role === 'vendor' ? 'Atelier Panel' : user.name.split(' ')[0]}</span>
+                                </Link>
+                                <button
+                                    onClick={logout}
+                                    className="p-2 rounded border border-[#E9DFD0] bg-white hover:bg-[#F6F3F2] text-[#765438] transition"
+                                    title="Sign Out"
+                                >
+                                    <LogOut className="w-4 h-4" />
+                                </button>
+                            </div>
+                        ) : (
+                            <div className="hidden sm:flex items-center gap-2">
+                                <Link
+                                    to="/login"
+                                    className="inline-flex items-center gap-1.5 rounded border border-[#E9DFD0] bg-white text-[#1B1C1C] px-3.5 py-2 text-xs font-semibold hover:border-[#263D32] transition"
+                                >
+                                    <User className="w-3.5 h-3.5 text-[#765438]" />
+                                    <span>Sign In</span>
+                                </Link>
+                                <Link
+                                    to="/signup"
+                                    className="rounded border border-[#10271D] bg-[#F6F3F2] text-[#10271D] px-3.5 py-2 text-xs font-semibold tracking-wider uppercase hover:bg-[#CEE9D9]/50 transition"
+                                >
+                                    Sign Up
+                                </Link>
+                                <Link
+                                    to="/register/vendor"
+                                    className="rounded bg-[#10271D] text-white px-4 py-2 text-xs font-semibold tracking-wider uppercase hover:bg-[#263D32] transition"
+                                >
+                                    Start Atelier
+                                </Link>
+                            </div>
+                        )}
+
+                        <button
+                            className="lg:hidden p-2 rounded border border-[#E9DFD0] bg-white hover:bg-[#F6F3F2]"
+                            onClick={() => setMobileOpen(!mobileOpen)}
+                            aria-label="Toggle Menu"
+                        >
+                            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+                        </button>
+                    </div>
+                </div>
+
+                {/* Desktop Editorial Sub-navigation Strip */}
+                <div className="hidden lg:block border-t border-[#E9DFD0]/70 bg-[#FCF9F8]">
+                    <nav className="max-w-[1440px] mx-auto px-10 py-2.5 flex items-center justify-center gap-8 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#424844]">
+                        <NavLink to="/" end className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                            Home
+                        </NavLink>
+                        <NavLink to="/marketplace" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                            Shop Catalog
+                        </NavLink>
+                        <NavLink to="/shops" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                            All Vendors
+                        </NavLink>
+                        <NavLink to="/account" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                            Order Tracker
+                        </NavLink>
+                        <NavLink to="/help-desk" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                            Help Desk
+                        </NavLink>
+                        {headerLinks.map((pg) => (
+                            <NavLink key={pg.id} to={`/pages/${pg.slug}`} className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                                {pg.title}
+                            </NavLink>
+                        ))}
+                        {!headerLinks.some((pg) => pg.slug === 'about-us') && (
+                            <NavLink to="/pages/about-us" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                                About Us
+                            </NavLink>
+                        )}
+                    </nav>
+                </div>
+
+                {/* Mobile Drawer */}
+                {mobileOpen && (
+                    <div className="lg:hidden border-t border-[#E9DFD0] bg-[#FCF9F8] px-4 py-4 space-y-3">
+                        <form onSubmit={handleSearch} className="flex gap-2">
+                            <input
+                                type="text"
+                                value={searchText}
+                                onChange={(e) => setSearchText(e.target.value)}
+                                placeholder="Search crafts..."
+                                className="flex-1 rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm"
+                            />
+                            <button type="submit" className="px-4 py-2 rounded bg-[#10271D] text-white text-xs font-semibold uppercase tracking-wider">
+                                Go
+                            </button>
+                        </form>
+                        <div className="flex flex-col gap-2 text-xs font-semibold uppercase tracking-wider text-[#242424]">
+                            <Link to="/" onClick={() => setMobileOpen(false)} className="py-1.5">Home</Link>
+                            <Link to="/marketplace" onClick={() => setMobileOpen(false)} className="py-1.5">Shop Catalog</Link>
+                            <Link to="/shops" onClick={() => setMobileOpen(false)} className="py-1.5">All Vendors</Link>
+                            <Link to="/account" onClick={() => setMobileOpen(false)} className="py-1.5">Order Tracker</Link>
+                            <Link to="/help-desk" onClick={() => setMobileOpen(false)} className="py-1.5">Help Desk</Link>
+                            {user ? (
+                                <>
+                                    <Link to={dashboardRoute} onClick={() => setMobileOpen(false)} className="py-1.5 text-[#10271D]">
+                                        Open Dashboard ({user.name})
+                                    </Link>
+                                    <button onClick={() => { logout(); setMobileOpen(false); }} className="text-left py-1.5 text-[#BA1A1A]">
+                                        Sign Out
+                                    </button>
+                                </>
+                            ) : (
+                                <div className="grid grid-cols-3 gap-2 pt-2">
+                                    <Link to="/login" onClick={() => setMobileOpen(false)} className="text-center py-2.5 rounded border border-[#10271D] text-[#10271D]">
+                                        Sign In
+                                    </Link>
+                                    <Link to="/signup" onClick={() => setMobileOpen(false)} className="text-center py-2.5 rounded bg-[#10271D] text-white">
+                                        Sign Up
+                                    </Link>
+                                    <Link to="/register/vendor" onClick={() => setMobileOpen(false)} className="text-center py-2.5 rounded bg-[#765438] text-white">
+                                        Sell Here
+                                    </Link>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </header>
+
+            <main className="flex-1">{children}</main>
+
+            {/* Artisanal Gazette & Footer */}
+            <footer className="bg-[#F6F3F2] border-t border-[#E9DFD0] text-[#1B1C1C] mt-16">
+                {/* Gazette Band */}
+                <div className="border-b border-[#E9DFD0]">
+                    <div className="max-w-[1440px] mx-auto px-4 lg:px-10 py-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                        <div className="max-w-lg">
+                            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#765438]">
+                                {platform.gazette_eyebrow || 'The Artisanal Gazette'}
+                            </div>
+                            <h3 className="font-serif text-2xl font-medium text-[#1B1C1C] mt-1">
+                                {platform.gazette_title || 'Subscribe to slow crafted dispatches'}
+                            </h3>
+                            <p className="text-xs text-[#424844] mt-1.5 leading-relaxed">
+                                {platform.gazette_description || 'Receive seasonal curation notes, artisan studio releases, and handcrafted decor stories from verified Indian ateliers.'}
+                            </p>
+                        </div>
+                        <form onSubmit={handleNewsletter} className="flex w-full lg:w-auto max-w-md gap-2">
+                            <input
+                                type="email"
+                                value={newsletterEmail}
+                                onChange={(e) => setNewsletterEmail(e.target.value)}
+                                placeholder="Enter your email address"
+                                className="flex-1 sm:w-72 rounded border border-[#E9DFD0] bg-white px-4 py-2.5 text-xs focus:outline-none focus:border-[#263D32]"
+                            />
+                            <button
+                                type="submit"
+                                className="rounded bg-[#10271D] text-white px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.1em] hover:bg-[#263D32] transition shrink-0"
+                            >
+                                Subscribe
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                {/* Multi-Column Links */}
+                <div className="max-w-[1440px] mx-auto px-4 lg:px-10 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+                    <div className="space-y-3">
+                        <div className="flex items-center gap-2.5">
+                            <img src="/images/riyansh-logo.png" alt={platform.marketplace_name || 'RIYANSH LIVING'} className="h-10 w-auto object-contain" />
+                            <div>
+                                <div className="font-serif text-sm font-bold tracking-[0.12em] uppercase text-[#10271D]">{platform.marketplace_name || 'RIYANSH LIVING'}</div>
+                                <div className="text-[10px] text-[#765438] uppercase tracking-wider font-semibold">Home Decor • Crafts</div>
+                            </div>
+                        </div>
+                        <p className="text-xs text-[#424844] leading-relaxed max-w-xs">
+                            {platform.footer_about || 'Curating heirloom artisanal artifacts, turned wood masterpieces, and mindful macrame accents directly from independent Indian ateliers.'}
+                        </p>
+                        <div className="text-[11px] font-semibold text-[#10271D] uppercase tracking-wider pt-1">
+                            Powered by {platform.owner_company || 'RIYANSH TECH SOLUTIONS'}
+                        </div>
+                    </div>
+
+                    <div className="space-y-2.5 text-xs">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#765438] mb-3">Marketplace</div>
+                        <Link to="/marketplace" className="block text-[#424844] hover:text-[#10271D]">Curated Catalog</Link>
+                        <Link to="/shops" className="block text-[#424844] hover:text-[#10271D]">Atelier Directory</Link>
+                        <Link to="/register/vendor" className="block text-[#424844] hover:text-[#10271D]">Open Vendor Atelier (Free)</Link>
+                        <Link to="/account" className="block text-[#424844] hover:text-[#10271D]">Order Tracking</Link>
+                        <Link to="/help-desk" className="block text-[#424844] hover:text-[#10271D]">Web Help Desk &amp; FAQs</Link>
+                    </div>
+
+                    <div className="space-y-2.5 text-xs">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#765438] mb-3">Charter &amp; Legal</div>
+                        {cmsLinks.map((pg) => (
+                            <Link key={pg.id} to={`/pages/${pg.slug}`} className="block text-[#424844] hover:text-[#10271D]">
+                                {pg.title}
+                            </Link>
+                        ))}
+                        <Link to="/pages/grievance-compliance" className="block text-[#424844] hover:text-[#10271D]">
+                            Grievance Redressal (E-Commerce Rules)
+                        </Link>
+                        <Link to="/pages/terms-conditions" className="block text-[#424844] hover:text-[#10271D]">
+                            Terms &amp; Conditions
+                        </Link>
+                        <Link to="/pages/privacy-policy" className="block text-[#424844] hover:text-[#10271D]">
+                            Privacy Policy (DPDP 2023)
+                        </Link>
+                        <Link to="/register/vendor" className="block text-[#424844] hover:text-[#10271D]">Join as Artisan Studio</Link>
+                    </div>
+
+                    <div className="space-y-2 text-xs">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#765438] mb-3">Grievance Officer &amp; Admin</div>
+                        <div className="font-semibold text-[#1B1C1C]">{platform.admin_shop_name || 'Riyansh Craft Studio'}</div>
+                        <div className="text-[#424844]">Nodal / Grievance Officer: {platform.admin_name || 'Praveen Singh'}</div>
+                        <div className="text-[#424844]">{platform.admin_address || '14 Ahirkhedi, Hawabangla, Indore'}</div>
+                        <div className="text-[#424844]">
+                            Support:{' '}
+                            <Link to="/help-desk" className="font-semibold text-[#10271D] underline hover:text-[#765438]">
+                                Online Help Desk
+                            </Link>
+                        </div>
+                        <div className="text-[#424844]">Email: {platform.support_email || 'support@anubhavorbit.co.in'}</div>
+                        <div className="text-[10px] text-[#765438] font-semibold pt-1">
+                            {platform.grievance_sla_text || 'Ack: 48 hrs • Resolution: 30 days (IT & E-Commerce Rules)'}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="border-t border-[#E9DFD0] py-4 px-4 lg:px-10">
+                    <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#727974]">
+                        <span>© {new Date().getFullYear()} {platform.marketplace_name || 'RIYANSH LIVING'} • Powered by {platform.owner_company || 'RIYANSH TECH SOLUTIONS'}. All rights reserved.</span>
+                        <span>{platform.footer_legal_badge || 'Consumer Protection (E-Commerce) Rules, 2020 • DPDP Act, 2023 • Made in India • IST'}</span>
+                    </div>
+                </div>
+            </footer>
+
+            {/* DPDP Act 2023 Privacy & Essential Cookies Notice */}
+            {!consentGiven && (
+                <div className="fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:max-w-md z-40 rounded-xl bg-[#10271D] text-white p-4 shadow-2xl border border-[#263D32] space-y-2.5 text-xs">
+                    <div className="font-semibold text-[#CEE9D9] uppercase tracking-wider text-[10px]">
+                        Privacy &amp; Data Protection (DPDP Act, 2023)
+                    </div>
+                    <p className="text-white/90 leading-relaxed">
+                        We use essential storage for bag, session security, and Razorpay checkout. Read our{' '}
+                        <Link to="/pages/privacy-policy" className="underline text-[#CEE9D9]">Privacy Policy</Link> &amp;{' '}
+                        <Link to="/pages/grievance-compliance" className="underline text-[#CEE9D9]">Grievance Charter</Link>.
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                        <button
+                            type="button"
+                            onClick={() => handleConsent('essential')}
+                            className="px-3 py-1.5 rounded border border-white/25 text-white/90 hover:bg-white/10 font-semibold"
+                        >
+                            Essential Only
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleConsent('accepted')}
+                            className="px-3.5 py-1.5 rounded bg-white text-[#10271D] hover:bg-[#FCF9F8] font-semibold"
+                        >
+                            Accept &amp; Continue
+                        </button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

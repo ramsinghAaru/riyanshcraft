@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 450" fill="none">
+  <rect width="600" height="450" fill="#F4EDE2"/>
+  <rect x="30" y="30" width="540" height="390" rx="18" fill="#FAF6F0" stroke="#D9CBB8" stroke-width="2"/>
+  <circle cx="300" cy="185" r="72" fill="#2E4F3E" fill-opacity="0.12"/>
+  <path d="M260 215 L300 135 L340 215 Z" fill="#7A4B2A" fill-opacity="0.75"/>
+  <path d="M235 235 Q300 185 365 235" stroke="#2E4F3E" stroke-width="5" stroke-linecap="round"/>
+  <text x="300" y="295" text-anchor="middle" font-family="Georgia, serif" font-size="22" font-weight="bold" fill="#2E4F3E">RIYANSH LIVING</text>
+  <text x="300" y="325" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" letter-spacing="2" fill="#7A4B2A">HOME DECOR • WOODEN CRAFTS • HANDMADE</text>
+</svg>
