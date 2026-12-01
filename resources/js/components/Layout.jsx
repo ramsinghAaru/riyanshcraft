@@ -211,11 +211,16 @@ export default function Layout({ children }) {
                             Order Tracker
                         </NavLink>
                         <NavLink to="/help-desk" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
-                            Help Desk
+                            Help &amp; FAQs
                         </NavLink>
+                        {!headerLinks.some((pg) => pg.slug === 'how-it-works') && (
+                            <NavLink to="/pages/how-it-works" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                                How It Works
+                            </NavLink>
+                        )}
                         {headerLinks.map((pg) => (
                             <NavLink key={pg.id} to={`/pages/${pg.slug}`} className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
-                                {pg.title}
+                                {pg.slug === 'how-it-works' ? 'How It Works' : pg.title}
                             </NavLink>
                         ))}
                         {!headerLinks.some((pg) => pg.slug === 'about-us') && (
@@ -246,7 +251,8 @@ export default function Layout({ children }) {
                             <Link to="/marketplace" onClick={() => setMobileOpen(false)} className="py-1.5">Shop Catalog</Link>
                             <Link to="/shops" onClick={() => setMobileOpen(false)} className="py-1.5">All Vendors</Link>
                             <Link to="/track-order" onClick={() => setMobileOpen(false)} className="py-1.5">Order Tracker</Link>
-                            <Link to="/help-desk" onClick={() => setMobileOpen(false)} className="py-1.5">Help Desk</Link>
+                            <Link to="/pages/how-it-works" onClick={() => setMobileOpen(false)} className="py-1.5">How It Works</Link>
+                            <Link to="/help-desk" onClick={() => setMobileOpen(false)} className="py-1.5">Help Desk &amp; FAQs</Link>
                             {user ? (
                                 <>
                                     <Link to={dashboardRoute} onClick={() => setMobileOpen(false)} className="py-1.5 text-[#10271D]">
@@ -332,6 +338,8 @@ export default function Layout({ children }) {
                         <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#765438] mb-3">Marketplace</div>
                         <Link to="/marketplace" className="block text-[#424844] hover:text-[#10271D]">Curated Catalog</Link>
                         <Link to="/shops" className="block text-[#424844] hover:text-[#10271D]">Atelier Directory</Link>
+                        <Link to="/pages/how-it-works" className="block text-[#424844] hover:text-[#10271D]">How It Works &amp; Guides</Link>
+                        <Link to="/register/customer" className="block text-[#424844] hover:text-[#10271D]">Customer Sign Up (₹100 Wallet Bonus)</Link>
                         <Link to="/register/vendor" className="block text-[#424844] hover:text-[#10271D]">Open Vendor Atelier (Free)</Link>
                         <Link to="/track-order" className="block text-[#424844] hover:text-[#10271D]">Order Tracking</Link>
                         <Link to="/help-desk" className="block text-[#424844] hover:text-[#10271D]">Web Help Desk &amp; FAQs</Link>
@@ -389,7 +397,7 @@ export default function Layout({ children }) {
                         Privacy &amp; Data Protection (DPDP Act, 2023)
                     </div>
                     <p className="text-white/90 leading-relaxed">
-                        We use essential storage for bag, session security, and Razorpay checkout. Read our{' '}
+                        We use essential storage for bag, session security, and encrypted online checkout. Read our{' '}
                         <Link to="/pages/privacy-policy" className="underline text-[#CEE9D9]">Privacy Policy</Link> &amp;{' '}
                         <Link to="/pages/grievance-compliance" className="underline text-[#CEE9D9]">Grievance Charter</Link>.
                     </p>

@@ -49,8 +49,11 @@ export const calcPlatformAddon = (basePrice, platform, customPlatformPrice = nul
     if (customPlatformPrice !== null && customPlatformPrice !== undefined && customPlatformPrice !== '') {
         return Math.round(Math.max(0, Number(customPlatformPrice)) * 100) / 100;
     }
-    const flat = Math.max(0, Number(platform?.platform_price_flat || 0));
-    const pct = Math.max(0, Math.min(200, Number(platform?.platform_price_percent || 0)));
+    const includeShipping = platform?.include_shipping_in_website_price !== false;
+    const shipAdd = includeShipping ? Math.max(0, Number(platform?.standard_shipping_fee ?? 70)) : 0;
+    const flat = Math.max(0, Number(platform?.platform_price_flat || 0)) + shipAdd;
+    const pct = Math.max(0, Math.min(200, Number(platform?.platform_price_percent || 0)))
+        + Math.max(0, Math.min(90, Number(platform?.platform_commission_percent || 0)));
     return Math.round(((base * (pct / 100)) + flat) * 100) / 100;
 };
 

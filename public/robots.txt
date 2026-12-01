@@ -8,4 +8,4 @@ Disallow: /login
 Disallow: /register
 Disallow: /api/
 
-Sitemap: /sitemap.xml
+Sitemap: https://riyanshliving.in/sitemap.xml

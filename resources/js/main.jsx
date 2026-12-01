@@ -80,6 +80,8 @@ function StorefrontRoutes() {
                     <Route path="/track-order" element={<TrackOrderPage />} />
                     <Route path="/help-desk" element={<HelpDeskPage />} />
                     <Route path="/support" element={<HelpDeskPage />} />
+                    <Route path="/faq" element={<HelpDeskPage />} />
+                    <Route path="/how-it-works" element={<CmsPage forcedSlug="how-it-works" />} />
                     <Route path="/pages/:slug" element={<CmsPage />} />
                     <Route path="*" element={<NotFoundPage />} />
                 </Routes>

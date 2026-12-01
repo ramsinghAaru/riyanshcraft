@@ -119,7 +119,7 @@ class SeoService
         $baseUrl = rtrim($request->getSchemeAndHttpHost(), '/');
         $canonical = $baseUrl . ($path === '/' ? '' : $path);
         $defaultImage = $baseUrl . '/images/riyansh-craft-studio-logo.png';
-        $platform = PlatformSetting::resolvedMap();
+        $platform = PlatformSetting::publicResolvedMap();
 
         $seo = [
             'title' => $platform['seo_default_title'] ?? 'RIYANSH LIVING — Handcrafted Indian Wooden Decor & Macrame Marketplace',
@@ -176,12 +176,12 @@ class SeoService
                 $seo['keywords'] = 'forgot password, reset password, account recovery, Riyansh Living';
             } elseif ($path === '/register/vendor') {
                 $seo['title'] = 'Open Your Digital Craft Studio (Vendor Registration) — RIYANSH LIVING';
-                $seo['description'] = 'Register your Indian craft studio or artisan workshop on RIYANSH LIVING and sell handmade woodwork & macrame pan-India.';
-                $seo['keywords'] = 'vendor registration, sell handicrafts online, artisan seller onboarding, Riyansh Living';
+                $seo['description'] = 'Register your Indian craft studio with KYC proof, ₹0 monthly subscription, 6 kg max weight standard, and direct Bank Transfer payouts on riyanshliving.in.';
+                $seo['keywords'] = 'vendor registration, sell handicrafts online, artisan seller onboarding, KYC, Riyansh Living';
             } else {
                 $seo['title'] = 'Create Customer Account — RIYANSH LIVING';
-                $seo['description'] = 'Create your free RIYANSH LIVING account to track artisan orders, save wishlist crafts, and earn referral wallet rewards.';
-                $seo['keywords'] = 'customer signup, create account, handmade home decor India, Riyansh Living';
+                $seo['description'] = 'Create your free 18+ RIYANSH LIVING customer account for Free Checkout Shipping, ₹100 referral Store Wallet rewards, and 6-step order tracking.';
+                $seo['keywords'] = 'customer signup, create account, store wallet referral, handmade home decor India, Riyansh Living';
             }
 
             return $seo;
@@ -198,11 +198,15 @@ class SeoService
         } elseif ($path === '/track-order') {
             $seo['title'] = 'Track Your Order Live (AWB & Delivery Steps) — RIYANSH LIVING';
             $seo['description'] = 'Enter your RIYANSH LIVING order number to check live courier AWB tracking updates from studio packing to doorstep delivery.';
-            $seo['keywords'] = 'track order, courier AWB tracking, Shadowfax tracking, Shiprocket tracking, Riyansh Living';
-        } elseif ($path === '/help-desk' || $path === '/support') {
-            $seo['title'] = 'Web Help Desk & Customer Care — RIYANSH LIVING';
-            $seo['description'] = 'Get assistance with orders, courier tracking, returns, vendor onboarding, or Indian E-Commerce compliance grievances.';
-            $seo['keywords'] = 'help desk, customer support, grievance officer, order help, Riyansh Living';
+            $seo['keywords'] = 'track order, courier AWB tracking, doorstep delivery tracking, sub-order status, Riyansh Living';
+        } elseif ($path === '/how-it-works') {
+            $seo['title'] = 'How It Works & Vendor / Customer Registration Process — RIYANSH LIVING';
+            $seo['description'] = 'Step-by-step guide to customer signup, vendor KYC onboarding, all-inclusive free shipping pricing, 6 kg weight limit, bank payouts, and 7-day returns.';
+            $seo['keywords'] = 'how it works, vendor registration process, customer registration, free shipping, 6 kg limit, Riyansh Living';
+        } elseif ($path === '/help-desk' || $path === '/support' || $path === '/faq') {
+            $seo['title'] = 'Web Help Desk, FAQs & Customer Care — RIYANSH LIVING';
+            $seo['description'] = 'Search customer & vendor FAQs (free checkout shipping, 6 kg limit, ₹157 return settlement, KYC & DPDP security) or submit a tracked ticket.';
+            $seo['keywords'] = 'help desk, FAQ, customer support, vendor support, grievance officer, Riyansh Living';
         } elseif (preg_match('#^/products/([^/]+)$#', $path, $m)) {
             $product = Product::with(['shop:id,name,slug,city,state', 'category:id,name,slug', 'images'])
                 ->where('slug', $m[1])

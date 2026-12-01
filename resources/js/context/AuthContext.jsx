@@ -18,6 +18,13 @@ export function AuthProvider({ children }) {
         admin_phone: '9203861341',
         online_payment_discount_percent: 5,
         online_payment_discount_max: 500,
+        standard_shipping_fee: 70,
+        express_shipping_fee: 120,
+        return_fixed_payout_deduction: 157,
+        platform_commission_percent: 0,
+        max_vendor_product_weight_kg: 6,
+        fixed_courier_charge_enabled: false,
+        include_shipping_in_website_price: true,
     });
     const [toast, setToast] = useState(null);
 

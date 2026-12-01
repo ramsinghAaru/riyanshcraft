@@ -292,6 +292,9 @@ class VendorDashboardController extends Controller
             return response()->json(['message' => $quota['message'], 'quota' => $quota], 403);
         }
 
+        $maxWeightKg = PlatformSetting::maxVendorProductWeightKg();
+        $maxWeightGrams = PlatformSetting::maxVendorProductWeightGrams();
+
         $validated = $request->validate([
             'category_id' => ['required', 'integer', 'exists:categories,id'],
             'name' => ['required', 'string', 'max:200'],
@@ -310,7 +313,7 @@ class VendorDashboardController extends Controller
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
             'stock_quantity' => ['required', 'integer', 'min:0'],
-            'weight_grams' => ['nullable', 'numeric', 'min:0', 'max:500000'],
+            'weight_grams' => ['nullable', 'numeric', 'min:0', 'max:' . $maxWeightGrams],
             'length_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
             'breadth_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
             'height_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
@@ -331,10 +334,24 @@ class VendorDashboardController extends Controller
             'variants.*.price_adjustment' => ['nullable', 'numeric'],
             'variants.*.stock_quantity' => ['nullable', 'integer', 'min:0'],
             'variants.*.is_active' => ['nullable', 'boolean'],
+        ], [
+            'weight_grams.max' => "Vendor product weight cannot exceed {$maxWeightKg} kg ({$maxWeightGrams} grams).",
         ]);
 
-        if (isset($validated['sale_price']) && $validated['sale_price'] !== null && (float) $validated['sale_price'] > 0 && (float) $validated['sale_price'] >= (float) $validated['regular_price']) {
-            return response()->json(['message' => 'Sale price must be strictly less than Regular MRP.'], 422);
+        $saleErr = $this->validateWebsiteSaleWithinMrp(
+            (float) $validated['regular_price'],
+            isset($validated['sale_price']) && $validated['sale_price'] !== null ? (float) $validated['sale_price'] : null
+        );
+        if ($saleErr !== null) {
+            return response()->json(['message' => $saleErr], 422);
+        }
+
+        $variantBase = isset($validated['sale_price']) && $validated['sale_price'] !== null && (float) $validated['sale_price'] > 0
+            ? (float) $validated['sale_price']
+            : (float) $validated['regular_price'];
+        $variantErr = $this->validateVariantPriceAdjustments($variantBase, $validated['variants'] ?? []);
+        if ($variantErr !== null) {
+            return response()->json(['message' => $variantErr], 422);
         }
 
         if (Product::where('vendor_profile_id', $vendor->id)->where('sku', $validated['sku'])->exists()) {
@@ -448,6 +465,9 @@ class VendorDashboardController extends Controller
         $vendor = $request->user()->vendorProfile()->firstOrFail();
         $product = Product::where('vendor_profile_id', $vendor->id)->where('id', $id)->firstOrFail();
 
+        $maxWeightKg = PlatformSetting::maxVendorProductWeightKg();
+        $maxWeightGrams = PlatformSetting::maxVendorProductWeightGrams();
+
         $validated = $request->validate([
             'category_id' => ['sometimes', 'integer', 'exists:categories,id'],
             'name' => ['sometimes', 'string', 'max:200'],
@@ -468,7 +488,7 @@ class VendorDashboardController extends Controller
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
             'stock_quantity' => ['sometimes', 'integer', 'min:0'],
-            'weight_grams' => ['nullable', 'numeric', 'min:0', 'max:500000'],
+            'weight_grams' => ['nullable', 'numeric', 'min:0', 'max:' . $maxWeightGrams],
             'length_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
             'breadth_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
             'height_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
@@ -488,11 +508,27 @@ class VendorDashboardController extends Controller
             'variants.*.price_adjustment' => ['nullable', 'numeric'],
             'variants.*.stock_quantity' => ['nullable', 'integer', 'min:0'],
             'variants.*.is_active' => ['nullable', 'boolean'],
+        ], [
+            'weight_grams.max' => "Vendor product weight cannot exceed {$maxWeightKg} kg ({$maxWeightGrams} grams).",
         ]);
 
         $effectiveRegular = (float) ($validated['regular_price'] ?? $product->regular_price);
-        if (array_key_exists('sale_price', $validated) && $validated['sale_price'] !== null && (float) $validated['sale_price'] > 0 && (float) $validated['sale_price'] >= $effectiveRegular) {
-            return response()->json(['message' => 'Sale price must be strictly less than Regular MRP.'], 422);
+        $effectiveSale = array_key_exists('sale_price', $validated)
+            ? ($validated['sale_price'] !== null ? (float) $validated['sale_price'] : null)
+            : ($product->sale_price !== null ? (float) $product->sale_price : null);
+        if (array_key_exists('sale_price', $validated) || array_key_exists('regular_price', $validated)) {
+            $saleErr = $this->validateWebsiteSaleWithinMrp($effectiveRegular, $effectiveSale, $product->platform_price);
+            if ($saleErr !== null) {
+                return response()->json(['message' => $saleErr], 422);
+            }
+        }
+
+        if (! empty($validated['variants'])) {
+            $variantBase = $effectiveSale !== null && $effectiveSale > 0 ? $effectiveSale : $effectiveRegular;
+            $variantErr = $this->validateVariantPriceAdjustments($variantBase, $validated['variants']);
+            if ($variantErr !== null) {
+                return response()->json(['message' => $variantErr], 422);
+            }
         }
 
         if (isset($validated['sku']) && $validated['sku'] !== $product->sku) {
@@ -756,6 +792,9 @@ class VendorDashboardController extends Controller
             return response()->json(['message' => $quota['message'], 'quota' => $quota], 403);
         }
 
+        $maxWeightKg = PlatformSetting::maxVendorProductWeightKg();
+        $maxWeightGrams = PlatformSetting::maxVendorProductWeightGrams();
+
         $validated = $request->validate([
             'category_id' => ['required', 'integer', 'exists:categories,id'],
             'csv_file' => ['nullable', 'file', 'mimes:csv,txt', 'max:4096'],
@@ -766,7 +805,7 @@ class VendorDashboardController extends Controller
             'items.*.sale_price' => ['nullable', 'numeric', 'min:0'],
             'items.*.prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
             'items.*.stock_quantity' => ['required_with:items', 'integer', 'min:0'],
-            'items.*.weight_grams' => ['nullable', 'numeric', 'min:0'],
+            'items.*.weight_grams' => ['nullable', 'numeric', 'min:0', 'max:' . $maxWeightGrams],
             'items.*.length_cm' => ['nullable', 'numeric', 'min:0'],
             'items.*.breadth_cm' => ['nullable', 'numeric', 'min:0'],
             'items.*.height_cm' => ['nullable', 'numeric', 'min:0'],
@@ -836,8 +875,11 @@ class VendorDashboardController extends Controller
             if ($regPrice < 1) {
                 return response()->json(['message' => "SKU {$rowSku}: Regular MRP must be at least ₹1."], 422);
             }
-            if (! empty($row['sale_price']) && (float) $row['sale_price'] >= $regPrice) {
-                return response()->json(['message' => "SKU {$rowSku}: Sale price must be strictly less than Regular MRP."], 422);
+            if (! empty($row['sale_price'])) {
+                $saleErr = $this->validateWebsiteSaleWithinMrp($regPrice, (float) $row['sale_price']);
+                if ($saleErr !== null) {
+                    return response()->json(['message' => "SKU {$rowSku}: {$saleErr}"], 422);
+                }
             }
             if (isset($row['stock_quantity']) && $row['stock_quantity'] !== '' && (int) $row['stock_quantity'] < 0) {
                 return response()->json(['message' => "SKU {$rowSku}: Stock quantity cannot be negative."], 422);
@@ -846,6 +888,11 @@ class VendorDashboardController extends Controller
                 if (isset($row[$field]) && $row[$field] !== '' && (float) $row[$field] < 0) {
                     return response()->json(['message' => "SKU {$rowSku}: {$label} cannot be negative."], 422);
                 }
+            }
+            if (isset($row['weight_grams']) && $row['weight_grams'] !== '' && (float) $row['weight_grams'] > $maxWeightGrams) {
+                return response()->json([
+                    'message' => "SKU {$rowSku}: Product weight cannot exceed {$maxWeightKg} kg ({$maxWeightGrams} grams).",
+                ], 422);
             }
         }
 
@@ -963,6 +1010,33 @@ class VendorDashboardController extends Controller
         return \App\Support\SecurityHelper::sanitizeRichHtml($html);
     }
 
+    protected function validateWebsiteSaleWithinMrp(float $regularPrice, ?float $salePrice, ?float $customPlatformPrice = null): ?string
+    {
+        if ($salePrice === null || $salePrice <= 0) {
+            return null;
+        }
+
+        if ($salePrice >= $regularPrice) {
+            return 'Sale price must be strictly less than Regular MRP.';
+        }
+
+        if ($customPlatformPrice !== null) {
+            $addon = round(max(0.0, $customPlatformPrice), 2);
+        } else {
+            $rule = PlatformSetting::websitePricingRule();
+            $pct = (float) ($rule['percent'] ?? 0.0) + (float) ($rule['commission_percent'] ?? 0.0);
+            $flat = (float) ($rule['flat'] ?? 0.0) + (float) ($rule['shipping_included_amount'] ?? 0.0);
+            $addon = round(max(0.0, ($salePrice * ($pct / 100)) + $flat), 2);
+        }
+
+        $websiteSale = round($salePrice + $addon, 2);
+        if ($websiteSale > $regularPrice) {
+            return "Selling price (₹{$salePrice}) + Shipping & Admin Commission (₹{$addon}) = ₹{$websiteSale} exceeds Regular MRP (₹{$regularPrice}). New sale price cannot be more than MRP.";
+        }
+
+        return null;
+    }
+
     public function deleteProduct(Request $request, int $id): JsonResponse
     {
         $vendor = $request->user()->vendorProfile()->firstOrFail();
@@ -1076,51 +1150,70 @@ class VendorDashboardController extends Controller
 
     protected function applyVendorOrderStatusUpdate(VendorOrder $vendorOrder, string $status, array $options = []): VendorOrder
     {
-        $now = Carbon::now('Asia/Kolkata');
-        $updates = ['status' => $status];
-        if ($status === 'confirmed') {
-            $updates['confirmed_at'] = $vendorOrder->confirmed_at ?? $now;
-        }
+        return DB::transaction(function () use ($vendorOrder, $status) {
+            $lockedVo = VendorOrder::with(['shipment', 'shop', 'order.user'])
+                ->where('id', $vendorOrder->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $vendorOrder->update($updates);
+            $allowedFrom = match ($status) {
+                'confirmed' => ['pending', 'confirmed'],
+                'processing' => ['pending', 'confirmed', 'processing'],
+                default => [],
+            };
 
-        $shipment = $vendorOrder->shipment;
-        $location = $vendorOrder->shop?->city ?? 'Seller Atelier';
-        if ($shipment) {
-            $timeline = is_array($shipment->shipping_timeline) ? $shipment->shipping_timeline : [];
-            if ($status === 'confirmed') {
-                $timeline[] = [
-                    'status' => 'confirmed',
-                    'label' => 'Order Accepted by Seller Studio',
-                    'location' => $location,
-                    'timestamp' => $now->toIso8601String(),
-                ];
-                $shipment->update(['shipping_timeline' => $timeline]);
-            } elseif ($status === 'processing') {
-                $timeline[] = [
-                    'status' => 'packed',
-                    'label' => 'Ready to Pick — Packed by Seller Studio',
-                    'location' => $location,
-                    'timestamp' => $now->toIso8601String(),
-                ];
-                $shipment->update([
-                    'status' => 'packed',
-                    'shipping_timeline' => $timeline,
-                ]);
+            if (! in_array($lockedVo->status, $allowedFrom, true)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                    'message' => "Order {$lockedVo->sub_order_number} cannot transition from {$lockedVo->status} to {$status}.",
+                ], 422));
             }
-        }
 
-        if ($vendorOrder->order?->user) {
-            $title = $status === 'confirmed'
-                ? "Order Accepted ({$vendorOrder->sub_order_number})"
-                : "Ready for Pickup ({$vendorOrder->sub_order_number})";
-            $body = $status === 'confirmed'
-                ? "{$vendorOrder->shop?->name} has accepted your order and begun preparation."
-                : "{$vendorOrder->shop?->name} has packed your order and marked it Ready to Pick.";
-            $vendorOrder->order->user->notify(new MarketplaceAlertNotification($title, $body, 'order_status', ['vendor_order_id' => $vendorOrder->id]));
-        }
+            $now = Carbon::now('Asia/Kolkata');
+            $updates = ['status' => $status];
+            if ($status === 'confirmed') {
+                $updates['confirmed_at'] = $lockedVo->confirmed_at ?? $now;
+            }
 
-        return $vendorOrder->fresh('shipment', 'items');
+            $lockedVo->update($updates);
+
+            $shipment = $lockedVo->shipment;
+            $location = $lockedVo->shop?->city ?? 'Seller Atelier';
+            if ($shipment) {
+                $timeline = is_array($shipment->shipping_timeline) ? $shipment->shipping_timeline : [];
+                if ($status === 'confirmed') {
+                    $timeline[] = [
+                        'status' => 'confirmed',
+                        'label' => 'Order Accepted by Seller Studio',
+                        'location' => $location,
+                        'timestamp' => $now->toIso8601String(),
+                    ];
+                    $shipment->update(['shipping_timeline' => $timeline]);
+                } elseif ($status === 'processing') {
+                    $timeline[] = [
+                        'status' => 'packed',
+                        'label' => 'Ready to Pick — Packed by Seller Studio',
+                        'location' => $location,
+                        'timestamp' => $now->toIso8601String(),
+                    ];
+                    $shipment->update([
+                        'status' => 'packed',
+                        'shipping_timeline' => $timeline,
+                    ]);
+                }
+            }
+
+            if ($lockedVo->order?->user) {
+                $title = $status === 'confirmed'
+                    ? "Order Accepted ({$lockedVo->sub_order_number})"
+                    : "Ready for Pickup ({$lockedVo->sub_order_number})";
+                $body = $status === 'confirmed'
+                    ? "{$lockedVo->shop?->name} has accepted your order and begun preparation."
+                    : "{$lockedVo->shop?->name} has packed your order and marked it Ready to Pick.";
+                $lockedVo->order->user->notify(new MarketplaceAlertNotification($title, $body, 'order_status', ['vendor_order_id' => $lockedVo->id]));
+            }
+
+            return $lockedVo->fresh('shipment', 'items');
+        });
     }
 
     public function updateShipment(Request $request, int $vendorOrderId): JsonResponse
@@ -1607,5 +1700,22 @@ class VendorDashboardController extends Controller
         MarketplaceEvent::clearRuntimeCache();
 
         return response()->json(['message' => 'Product removed from event.']);
+    }
+
+    protected function validateVariantPriceAdjustments(float $basePrice, array $variants): ?string
+    {
+        foreach ($variants as $variant) {
+            if (! is_array($variant)) {
+                continue;
+            }
+            $adj = (float) ($variant['price_adjustment'] ?? 0);
+            if ($basePrice + $adj < 1.0) {
+                $name = (string) ($variant['name'] ?? 'Variant');
+
+                return "Price adjustment for '{$name}' cannot reduce the final unit price below ₹1.";
+            }
+        }
+
+        return null;
     }
 }

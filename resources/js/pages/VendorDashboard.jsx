@@ -45,6 +45,27 @@ import VendorInventoryPanel from '../components/operations/VendorInventoryPanel'
 import VendorReturnsPanel from '../components/operations/VendorReturnsPanel';
 import { applySeoMeta, generateProductSeoFromFields, mergeAutoSeoFields } from '../utils/seo';
 
+const MENU_ICON_PNG = {
+    overview: '/images/icons/overview.png',
+    crm: '/images/icons/crm.png',
+    events: '/images/icons/coupons.png',
+    shop: '/images/icons/shops.png',
+    customize: '/images/icons/cms.png',
+    products: '/images/icons/plans.png',
+    inventory: '/images/icons/categories.png',
+    add_product: '/images/icons/plans.png',
+    bulk_upload: '/images/icons/categories.png',
+    categories: '/images/icons/categories.png',
+    orders: '/images/icons/orders.png',
+    returns: '/images/icons/orders.png',
+    customers: '/images/icons/vendors.png',
+    reports: '/images/icons/payments.png',
+    notifications: '/images/icons/cms.png',
+    profile: '/images/icons/account.png',
+    kyc: '/images/icons/logs.png',
+    support: '/images/icons/support.png',
+};
+
 const MENU = [
     ['overview', 'Atelier Overview', LayoutDashboard],
     ['crm', 'Customer CRM', Users],
@@ -708,7 +729,7 @@ export default function VendorDashboard() {
                     <div className="w-12 h-12 mx-auto rounded-lg bg-[#10271D] text-white flex items-center justify-center font-serif font-bold text-lg">R</div>
                     <div className="text-[10px] uppercase tracking-[0.16em] text-[#765438] font-semibold">Atelier &amp; Vendor Portal</div>
                     <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C]">Vendor Operational Studio</h1>
-                    <p className="text-sm text-[#424844]">Sign in with a verified Vendor account to manage your handcrafted catalogue, Shiprocket &amp; XpressBees shipments, and earnings.</p>
+                    <p className="text-sm text-[#424844]">Sign in with a verified Vendor account to manage your handcrafted catalogue, 4×6 courier label dispatches, and Bank Transfer payouts.</p>
                     <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-2">
                         <Link to="/login" className="rounded bg-[#10271D] text-white px-7 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#263D32]">
                             Sign In to Studio
@@ -766,17 +787,37 @@ export default function VendorDashboard() {
         const sellerBase = sale > 0 && sale < mrp ? sale : mrp;
         const customPlat = form.platform_price !== undefined && form.platform_price !== null && form.platform_price !== '' ? Number(form.platform_price) : null;
         const platAddon = calcPlatformAddon(sellerBase, platform, customPlat);
+        const computedWebsiteSale = Math.round((sellerBase + platAddon) * 100) / 100;
+        const exceedsMrp = sale > 0 && computedWebsiteSale > mrp;
+        const fixedRetDed = Number(platform?.return_fixed_payout_deduction ?? 157);
         return (
-            <div className="sm:col-span-2 rounded-xl bg-emerald-50/90 border border-emerald-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-emerald-900">
-                    Website Show Price for Sale: <strong className="text-sm">{formatINR(sellerBase + platAddon)}</strong>
-                </span>
-                <span className="text-emerald-700">
-                    Your Price: {formatINR(sellerBase)} + Platform Price: {formatINR(platAddon)}
-                </span>
+            <div className={`sm:col-span-2 rounded-xl border px-4 py-2.5 flex flex-col gap-1 text-xs ${
+                exceedsMrp ? 'bg-rose-50 border-rose-300' : 'bg-emerald-50/90 border-emerald-200'
+            }`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={`font-semibold ${exceedsMrp ? 'text-rose-900' : 'text-emerald-900'}`}>
+                        Your Selling Price: <strong className="text-sm">{formatINR(sellerBase)}</strong>{' '}
+                        <span className="text-xs opacity-80">(MRP: {formatINR(mrp)})</span>
+                    </span>
+                    <span className={`font-bold ${exceedsMrp ? 'text-rose-800' : 'text-emerald-800'}`}>
+                        Bank Transfer Amount: {formatINR(sellerBase)}
+                    </span>
+                </div>
+                {exceedsMrp ? (
+                    <div className="text-[11px] font-semibold text-rose-700">
+                        Selling price + platform shipping/commission ({formatINR(computedWebsiteSale)}) cannot exceed MRP ({formatINR(mrp)}). Increase MRP or reduce Selling Price.
+                    </div>
+                ) : (
+                    <div className="text-[11px] text-amber-800 font-medium">
+                        Bank transfer settles full selling price on delivery • Customer return after dispatch deducts fixed <strong>{formatINR(fixedRetDed)}</strong>.
+                    </div>
+                )}
             </div>
         );
     };
+
+    const maxWeightKg = Math.max(0.5, Number(platform?.max_vendor_product_weight_kg ?? 6));
+    const maxWeightGrams = Math.round(maxWeightKg * 1000);
 
     const validateProductFields = (form) => {
         if (!form.category_id) return 'Please select a product category.';
@@ -788,6 +829,10 @@ export default function VendorDashboard() {
             const sale = Number(form.sale_price);
             if (!Number.isFinite(sale) || sale <= 0) return 'Sale price must be greater than ₹0.';
             if (sale >= mrp) return 'Sale price must be strictly less than Regular MRP.';
+            const addon = calcPlatformAddon(sale, platform, form.platform_price);
+            if (sale + addon > mrp) {
+                return `Selling price + Shipping & Commission (${formatINR(sale + addon)}) cannot exceed Regular MRP (${formatINR(mrp)}). Increase MRP or reduce Selling Price.`;
+            }
         }
         if (form.prepaid_discount_percent !== '' && form.prepaid_discount_percent !== null && form.prepaid_discount_percent !== undefined) {
             const pp = Number(form.prepaid_discount_percent);
@@ -797,6 +842,7 @@ export default function VendorDashboard() {
         if (!Number.isInteger(stock) || stock < 0) return 'Stock quantity must be 0 or greater.';
         const weight = Number(form.weight_grams);
         if (!Number.isFinite(weight) || weight < 50) return 'Product weight must be at least 50 grams.';
+        if (weight > maxWeightGrams) return `Product weight cannot exceed ${maxWeightKg} kg (${maxWeightGrams}g).`;
         for (const [k, lbl] of [['length_cm', 'Length'], ['breadth_cm', 'Breadth'], ['height_cm', 'Height']]) {
             const dim = Number(form[k]);
             if (!Number.isFinite(dim) || dim < 1) return `Package ${lbl} (cm) must be at least 1 cm.`;
@@ -1008,14 +1054,23 @@ export default function VendorDashboard() {
                     }
                     if (r.sale_price !== '' && r.sale_price !== null) {
                         const sale = Number(r.sale_price);
+                        const addon = calcPlatformAddon(sale, platform);
                         if (!Number.isFinite(sale) || sale <= 0 || sale >= mrp) {
                             notify(`${rowTag}: Sale price must be > 0 and strictly less than MRP.`, 'error');
+                            return;
+                        }
+                        if (sale + addon > mrp) {
+                            notify(`${rowTag}: Selling price + Shipping & Commission (${formatINR(sale + addon)}) cannot exceed MRP (${formatINR(mrp)}).`, 'error');
                             return;
                         }
                     }
                     const weight = Number(r.weight_grams);
                     if (!Number.isFinite(weight) || weight < 50) {
                         notify(`${rowTag}: Product weight must be at least 50g.`, 'error');
+                        return;
+                    }
+                    if (weight > maxWeightGrams) {
+                        notify(`${rowTag}: Product weight cannot exceed ${maxWeightKg} kg (${maxWeightGrams}g).`, 'error');
                         return;
                     }
                     if (Number(r.length_cm) < 1 || Number(r.breadth_cm) < 1 || Number(r.height_cm) < 1) {
@@ -1230,9 +1285,9 @@ export default function VendorDashboard() {
             {/* Brand Header */}
             <div className="px-5 py-5 border-b border-[#E9DFD0] flex items-center gap-3 shrink-0">
                 <img
-                    src="/images/riyansh-logo.jpg"
+                    src="/images/icons/app-icon.png"
                     alt="RIYANSH"
-                    className="w-9 h-9 rounded object-cover border border-[#E9DFD0] shrink-0"
+                    className="w-9 h-9 rounded-lg object-cover border border-[#E9DFD0] shrink-0"
                     onError={(e) => {
                         e.currentTarget.style.display = 'none';
                     }}
@@ -1264,7 +1319,11 @@ export default function VendorDashboard() {
                             }`}
                         >
                             <span className="flex items-center gap-2.5 min-w-0">
-                                <Icon className="w-4 h-4 shrink-0" />
+                                {MENU_ICON_PNG[key] ? (
+                                    <img src={MENU_ICON_PNG[key]} alt="" className="w-4 h-4 rounded shrink-0 object-contain" />
+                                ) : (
+                                    <Icon className="w-4 h-4 shrink-0" />
+                                )}
                                 <span className="truncate">{label}</span>
                             </span>
                             {key === 'notifications' && unreadNotifCount > 0 && (
@@ -1465,16 +1524,10 @@ export default function VendorDashboard() {
                                 <div>
                                     <div className="font-semibold text-sm text-[#1B1C1C]">Application Status: {vendor?.approval_status?.toUpperCase()}</div>
                                     <p className="text-xs text-[#424844]">
-                                        Your shop will unlock product uploads and storefront selling once Super Admin approves your registration. Zero subscription fee required!
+                                        Your shop will unlock product uploads and storefront selling once Super Admin approves your KYC registration (no email OTP required; ₹0 monthly subscription fee).
                                     </p>
                                 </div>
                             </div>
-                            {!vendor?.email_verified && (
-                                <form onSubmit={handleVerifyContact} className="flex gap-2">
-                                    <input value={verifyCode} onChange={(e) => setVerifyCode(e.target.value)} placeholder="6-digit OTP" className="w-28 rounded border border-[#E9DFD0] bg-white px-3 py-1.5 text-xs" />
-                                    <button type="submit" className="rounded bg-[#10271D] text-white px-3 py-1.5 text-xs font-semibold">Verify</button>
-                                </form>
-                            )}
                         </div>
                     ) : (
                         <div className="rounded-xl p-5 border bg-white border-[#E9DFD0] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1492,7 +1545,7 @@ export default function VendorDashboard() {
                                         </span>
                                     </div>
                                     <p className="text-xs text-[#424844]">
-                                        Your atelier is approved with unlimited product listings. Current website platform charge: {formatINR(stats.platform_price_flat || 0)} + {Number(stats.platform_price_percent || 0)}% per unit.
+                                        Your atelier is approved with unlimited product listings (max {maxWeightKg} kg per product). Delivered orders credit your bank transfer payout balance cleanly.
                                     </p>
                                 </div>
                             </div>
@@ -1781,8 +1834,8 @@ export default function VendorDashboard() {
                                                 <span className="font-semibold text-[#1B1C1C]">{overview?.shop?.pincode || '—'}</span>
                                             </div>
                                             <div className="flex justify-between gap-2">
-                                                <span className="text-[#727974]">Dispatch Partner</span>
-                                                <span className="font-semibold text-[#10271D]">Shiprocket &amp; XpressBees</span>
+                                                <span className="text-[#727974]">Dispatch Workflow</span>
+                                                <span className="font-semibold text-[#10271D]">Platform Managed Logistics (4×6 Labels)</span>
                                             </div>
                                         </div>
                                         <button
@@ -2091,18 +2144,18 @@ export default function VendorDashboard() {
                                 },
                                 {
                                     key: 'regular_price',
-                                    label: 'Website Sale / Your Price',
+                                    label: 'Price / Bank Transfer',
                                     sortKey: 'regular_price',
                                     render: (p) => {
-                                        const { websiteSale, platformAddon } = getWebsitePrices(p);
+                                        const mrpVal = Number(p.regular_price || 0);
+                                        const saleVal = Number(p.sale_price || 0);
+                                        const sellerPrice = saleVal > 0 && saleVal < mrpVal ? saleVal : mrpVal;
                                         return (
                                             <div className="text-xs">
-                                                <div className="font-bold text-[#2E4F3E]">{formatINR(websiteSale)}</div>
-                                                {platformAddon > 0 && (
-                                                    <div className="text-[10px] text-[#6B5B4D]">
-                                                        You: {formatINR(p.sale_price || p.regular_price)} + Plat: {formatINR(platformAddon)}
-                                                    </div>
-                                                )}
+                                                <div className="font-bold text-[#2E4F3E]">{formatINR(sellerPrice)}</div>
+                                                <div className="text-[10px] text-[#6B5B4D]">
+                                                    MRP: {formatINR(mrpVal)} • Bank Transfer: {formatINR(sellerPrice)}
+                                                </div>
                                             </div>
                                         );
                                     },
@@ -2260,8 +2313,8 @@ export default function VendorDashboard() {
                             </div>
                             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                                 <div>
-                                    <label className="block text-[11px] font-semibold text-[#2C241E] mb-1">Weight (grams) *</label>
-                                    <input required type="number" min={50} placeholder="500" value={editingProduct.weight_grams} onChange={(e) => setEditingProduct({ ...editingProduct, weight_grams: e.target.value })} className="w-full rounded-lg border border-[#D9CBB8] bg-white px-3 py-2 text-xs" />
+                                    <label className="block text-[11px] font-semibold text-[#2C241E] mb-1">Weight (grams, max {maxWeightKg} kg / {maxWeightGrams}g) *</label>
+                                    <input required type="number" min={50} max={maxWeightGrams} placeholder="500" value={editingProduct.weight_grams} onChange={(e) => setEditingProduct({ ...editingProduct, weight_grams: e.target.value })} className="w-full rounded-lg border border-[#D9CBB8] bg-white px-3 py-2 text-xs" />
                                 </div>
                                 <div>
                                     <label className="block text-[11px] font-semibold text-[#2C241E] mb-1">Length (cm) *</label>
@@ -2482,7 +2535,7 @@ export default function VendorDashboard() {
                                                 <td className="p-1.5"><input aria-label="Sale Price" type="number" min={1} placeholder="799" value={row.sale_price} onChange={(e) => { const n = [...bulkRows]; n[idx].sale_price = e.target.value; setBulkRows(n); }} className="w-20 rounded border border-[#D9CBB8] px-2 py-1" /></td>
                                                 <td className="p-1.5"><input aria-label="Prepaid Discount Percent" type="number" min={0} max={90} step="0.5" placeholder="5" value={row.prepaid_discount_percent} onChange={(e) => { const n = [...bulkRows]; n[idx].prepaid_discount_percent = e.target.value; setBulkRows(n); }} className="w-16 rounded border border-[#D9CBB8] px-2 py-1" /></td>
                                                 <td className="p-1.5"><input aria-label="Stock" type="number" min={0} value={row.stock_quantity} onChange={(e) => { const n = [...bulkRows]; n[idx].stock_quantity = e.target.value; setBulkRows(n); }} className="w-16 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Weight in grams" type="number" min={50} placeholder="500" value={row.weight_grams} onChange={(e) => { const n = [...bulkRows]; n[idx].weight_grams = e.target.value; setBulkRows(n); }} className="w-20 rounded border border-[#D9CBB8] px-2 py-1" /></td>
+                                                <td className="p-1.5"><input aria-label="Weight in grams" type="number" min={50} max={maxWeightGrams} placeholder="500" value={row.weight_grams} onChange={(e) => { const n = [...bulkRows]; n[idx].weight_grams = e.target.value; setBulkRows(n); }} className="w-20 rounded border border-[#D9CBB8] px-2 py-1" /></td>
                                                 <td className="p-1.5">
                                                     <div className="flex gap-1">
                                                         <input aria-label="Length cm" type="number" min={1} placeholder="L" value={row.length_cm} onChange={(e) => { const n = [...bulkRows]; n[idx].length_cm = e.target.value; setBulkRows(n); }} className="w-12 rounded border border-[#D9CBB8] px-1.5 py-1" />
@@ -2592,8 +2645,8 @@ export default function VendorDashboard() {
                             </div>
                             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                                 <div>
-                                    <label className="block text-[11px] font-semibold text-[#2C241E] mb-1">Weight (grams) *</label>
-                                    <input required type="number" min={50} placeholder="500" value={prodForm.weight_grams} onChange={(e) => setProdForm({ ...prodForm, weight_grams: e.target.value })} className="w-full rounded-lg border border-[#D9CBB8] bg-white px-3 py-2 text-xs" />
+                                    <label className="block text-[11px] font-semibold text-[#2C241E] mb-1">Weight (grams, max {maxWeightKg} kg / {maxWeightGrams}g) *</label>
+                                    <input required type="number" min={50} max={maxWeightGrams} placeholder="500" value={prodForm.weight_grams} onChange={(e) => setProdForm({ ...prodForm, weight_grams: e.target.value })} className="w-full rounded-lg border border-[#D9CBB8] bg-white px-3 py-2 text-xs" />
                                 </div>
                                 <div>
                                     <label className="block text-[11px] font-semibold text-[#2C241E] mb-1">Length (cm) *</label>
@@ -2951,14 +3004,14 @@ export default function VendorDashboard() {
                                 },
                                 {
                                     key: 'grand_total',
-                                    label: 'Amount',
-                                    sortKey: 'grand_total',
+                                    label: 'Bank Transfer',
+                                    sortKey: 'vendor_net_amount',
                                     render: (o) => (
                                         <div>
-                                            <span className="font-bold text-xs text-[#2E4F3E]">{formatINR(o.grand_total)}</span>
+                                            <span className="font-bold text-xs text-[#2E4F3E]">{formatINR(o.vendor_net_amount ?? o.grand_total)}</span>
                                             {Number(o.return_payout_deduction || 0) > 0 && (
                                                 <div className="text-[10px] font-semibold text-rose-700">
-                                                    Return Deduct: -{formatINR(o.return_payout_deduction)} (SAC {o.return_gst_sac_code})
+                                                    Return Deduct: -{formatINR(o.return_payout_deduction)}
                                                 </div>
                                             )}
                                         </div>

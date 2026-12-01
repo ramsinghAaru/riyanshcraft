@@ -18,9 +18,11 @@ Route::get('/sitemap.xml', function (Request $request) {
         ['/marketplace', 'daily', '0.9'],
         ['/shops', 'daily', '0.9'],
         ['/track-order', 'weekly', '0.8'],
-        ['/vendor-plans', 'weekly', '0.8'],
+        ['/how-it-works', 'weekly', '0.8'],
+        ['/faq', 'weekly', '0.8'],
         ['/help-desk', 'weekly', '0.8'],
         ['/pages/about-us', 'monthly', '0.6'],
+        ['/pages/how-it-works', 'weekly', '0.7'],
         ['/pages/shipping-returns', 'monthly', '0.6'],
         ['/pages/privacy-policy', 'monthly', '0.5'],
         ['/pages/terms-conditions', 'monthly', '0.5'],
@@ -87,6 +89,24 @@ Route::get('/sitemap.xml', function (Request $request) {
 
 Route::get('/s/{token}', [AdminSocialController::class, 'publicClickRedirect'])
     ->middleware('throttle:api-public-browse');
+
+Route::get('/storage/{path}', function (string $path) {
+    $normalized = str_replace('\\', '/', ltrim($path, '/'));
+    if ($normalized === '' || str_contains($normalized, '..') || str_contains($normalized, "\0")) {
+        abort(403);
+    }
+
+    $root = realpath(storage_path('app/public'));
+    $full = $root ? realpath($root . DIRECTORY_SEPARATOR . $normalized) : false;
+
+    if (! $root || ! $full || ! str_starts_with($full, $root . DIRECTORY_SEPARATOR) || ! is_file($full)) {
+        abort(404);
+    }
+
+    return response()->file($full, [
+        'Cache-Control' => 'public, max-age=604800',
+    ]);
+})->where('path', '.*');
 
 Route::get('/{any?}', function (Request $request, SeoService $seoService) {
     return view('app', ['seo' => $seoService->resolveForRequest($request)]);

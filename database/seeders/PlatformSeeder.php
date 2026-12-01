@@ -16,6 +16,7 @@ use App\Models\Shop;
 use App\Models\ShopSetting;
 use App\Models\User;
 use App\Models\VendorProfile;
+use App\Support\MarketplaceCmsDefaults;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -68,7 +69,7 @@ class PlatformSeeder extends Seeder
         // 2. Platform Settings (Owner: RIYANSH TECH SOLUTIONS / Praveen Singh)
         $settings = [
             ['marketplace_name', 'RIYANSH LIVING', 'string', 'branding', 'Marketplace Name'],
-            ['tagline', 'HOME DECOR • WOODEN CRAFTS • HANDMADE', 'string', 'branding', 'Brand Tagline'],
+            ['tagline', 'HOME DECOR • WOODEN CRAFTS • HANDMADE — DIRECT ARTISAN MARKETPLACE', 'string', 'branding', 'Brand Tagline'],
             ['owner_company', 'RIYANSH TECH SOLUTIONS', 'string', 'branding', 'Company Name'],
             ['admin_shop_name', 'Riyansh Craft Studio', 'string', 'admin_details', 'Shop Name'],
             ['admin_name', 'Praveen Singh', 'string', 'admin_details', 'Platform Admin Name'],
@@ -427,103 +428,7 @@ class PlatformSeeder extends Seeder
         }
 
         // 8. CMS Pages, Hero Banners, Announcements & FAQs
-        $cmsSeed = [
-            [
-                'slug' => 'home-hero-primary',
-                'block_type' => 'banner',
-                'title' => 'Handcrafted Warmth for Mindful Homes',
-                'subtitle' => 'HOME DECOR • WOODEN CRAFTS • HANDMADE',
-                'content' => 'Discover independent Indian artisans crafting solid Sheesham desk organizers, ergonomic laptop stands, and hand-knotted 4mm cotton macrame wall decor.',
-                'cta_label' => 'Explore Collection',
-                'cta_url' => '/marketplace',
-                'placement' => 'home_hero',
-                'sort_order' => 1,
-                'is_active' => true,
-            ],
-            [
-                'slug' => 'top-announcement-bar',
-                'block_type' => 'announcement',
-                'title' => 'HOME DECOR • WOODEN CRAFTS • HANDMADE — PAN-INDIA TRACKED COURIER DELIVERY',
-                'content' => 'Direct from Riyansh Craft Studio & verified Indian makers.',
-                'placement' => 'top_bar',
-                'sort_order' => 1,
-                'is_active' => true,
-            ],
-            [
-                'slug' => 'about-us',
-                'block_type' => 'page',
-                'title' => 'About RIYANSH LIVING',
-                'subtitle' => 'Powered by RIYANSH TECH SOLUTIONS',
-                'content' => "RIYANSH LIVING is a curated Indian multi-vendor craft marketplace connecting skilled artisans with mindful homes.\n\nOperated by RIYANSH TECH SOLUTIONS (Riyansh Craft Studio) under Praveen Singh from 14 Ahirkhedi, Hawabangla, Indore (Support: Online Help Desk at /help-desk), we empower craft studios with independent storefronts, transparent platform pricing, and pan-India commerce.",
-                'meta_title' => 'About RIYANSH LIVING',
-                'meta_description' => 'Learn about RIYANSH LIVING, Riyansh Craft Studio, and RIYANSH TECH SOLUTIONS in Indore.',
-                'placement' => 'footer',
-                'sort_order' => 1,
-                'is_active' => true,
-                'show_in_footer' => true,
-            ],
-            [
-                'slug' => 'shipping-returns',
-                'block_type' => 'page',
-                'title' => 'Shipping & Replacement Policy',
-                'subtitle' => 'Careful Eco-Safe Packaging',
-                'content' => "Orders are dispatched within 48–72 hours across India via NimbusPost tracked couriers (Standard ₹60 / Express ₹120 per workshop consignment).\n\nEvery handmade wooden and 4mm cotton macrame item carries a 7-day replacement guarantee for transit damage or manufacturing defects.",
-                'placement' => 'footer',
-                'sort_order' => 2,
-                'is_active' => true,
-                'show_in_footer' => true,
-            ],
-            [
-                'slug' => 'privacy-policy',
-                'block_type' => 'page',
-                'title' => 'Privacy Policy (DPDP Act, 2023 Compliant)',
-                'subtitle' => 'Data Protection & User Rights',
-                'content' => "RIYANSH LIVING and RIYANSH TECH SOLUTIONS process personal data strictly in compliance with India's Digital Personal Data Protection Act, 2023 (DPDP Act) and IT Security Rules.\n\n1. Purpose Limitation: We collect only essential shipping, GST invoicing, order fulfillment, and vendor KYC verification details.\n2. Payment Security: Card/UPI credentials are never stored on our servers and are tokenized securely via Razorpay.\n3. Data Principal Rights: Registered patrons and vendors may request inspection, correction, grievance redressal, or erasure via /help-desk or our Grievance Officer.",
-                'meta_title' => 'Privacy Policy — DPDP Act 2023 — RIYANSH LIVING',
-                'meta_description' => 'Privacy and data protection policy under India DPDP Act 2023 for RIYANSH LIVING.',
-                'placement' => 'footer',
-                'sort_order' => 3,
-                'is_active' => true,
-                'show_in_footer' => true,
-            ],
-            [
-                'slug' => 'terms-conditions',
-                'block_type' => 'page',
-                'title' => 'Terms & Conditions of Use',
-                'subtitle' => 'IT Act 2000 & Marketplace Terms',
-                'content' => "Welcome to RIYANSH LIVING, operated by RIYANSH TECH SOLUTIONS (14 Ahirkhedi, Hawabangla, Indore, Madhya Pradesh, India).\n\n1. Seller Accountability: Independent artisans declare authentic handmade craft descriptions, Country of Origin (India), GST-inclusive MRP, and dispatch timelines.\n2. Prohibited Conduct: Automated scraping, brute-force attacks, counterfeit listings, and fraudulent orders are prohibited under the IT Act, 2000.\n3. Governing Law: Laws of India; courts at Indore, Madhya Pradesh have exclusive jurisdiction.",
-                'meta_title' => 'Terms & Conditions — RIYANSH LIVING',
-                'meta_description' => 'Terms of use, IT Rules 2021 compliance, and artisan charter for RIYANSH LIVING.',
-                'placement' => 'footer',
-                'sort_order' => 4,
-                'is_active' => true,
-                'show_in_footer' => true,
-            ],
-            [
-                'slug' => 'grievance-compliance',
-                'block_type' => 'page',
-                'title' => 'Grievance Redressal & Consumer E-Commerce Compliance',
-                'subtitle' => 'Consumer Protection (E-Commerce) Rules, 2020',
-                'content' => "In compliance with India's Consumer Protection (E-Commerce) Rules, 2020 and IT (Intermediary Guidelines) Rules, 2021:\n\n• Legal Entity: RIYANSH TECH SOLUTIONS (Marketplace: RIYANSH LIVING)\n• Country of Origin & Seller Details: Displayed transparently on every product detail page.\n• Designated Grievance & Nodal Officer: Praveen Singh\n• Registered Office: 14 Ahirkhedi, Hawabangla, Indore, Madhya Pradesh, India\n• Online Grievance & Support Desk: /help-desk (Mon–Sat, 10:00 AM – 7:00 PM IST; Acknowledgement within 48 hours; resolution within 1 month).\n\nNational Consumer Helpline Escalation: Dial 1915 or visit consumerhelpline.gov.in.",
-                'meta_title' => 'Grievance Redressal & Govt Compliance — RIYANSH LIVING',
-                'meta_description' => 'Designated Grievance Officer and Indian E-Commerce Rules 2020 compliance disclosures.',
-                'placement' => 'footer',
-                'sort_order' => 5,
-                'is_active' => true,
-                'show_in_footer' => true,
-            ],
-            [
-                'slug' => 'faq-macrame-care',
-                'block_type' => 'faq',
-                'title' => 'How do I clean a 4mm cotton macrame wall hanging?',
-                'content' => 'Dust gently using a soft dry brush or lint roller. For spot cleaning, dab mildly with cool water and let air dry flat away from direct harsh sunlight.',
-                'placement' => 'faq_section',
-                'sort_order' => 1,
-                'is_active' => true,
-            ],
-        ];
-
-        foreach ($cmsSeed as $cmsData) {
+        foreach (MarketplaceCmsDefaults::cmsBlocks() as $cmsData) {
             CmsBlock::updateOrCreate(['slug' => $cmsData['slug']], $cmsData);
         }
 

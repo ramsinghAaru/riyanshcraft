@@ -713,13 +713,20 @@ class AdminController extends Controller
         $schema = PlatformSetting::siteContentSchema();
 
         foreach ($validated['settings'] as $key => $value) {
-            if ($key === 'online_payment_discount_percent') {
+            if (PlatformSetting::isSensitiveKey((string) $key)) {
+                continue;
+            }
+            if ($key === 'online_payment_discount_percent' || $key === 'platform_commission_percent') {
                 $value = (string) max(0, min(90, (float) $value));
             } elseif ($key === 'platform_price_percent') {
                 $value = (string) max(0, min(200, (float) $value));
             } elseif ($key === 'return_courier_gst_percent') {
                 $value = (string) max(0, min(28, (float) $value));
-            } elseif (in_array($key, ['online_payment_discount_max', 'standard_shipping_fee', 'express_shipping_fee', 'platform_price_flat'], true)) {
+            } elseif ($key === 'max_vendor_product_weight_kg') {
+                $value = (string) max(0.5, min(100, (float) $value));
+            } elseif ($key === 'fixed_courier_charge_enabled' || $key === 'include_shipping_in_website_price') {
+                $value = filter_var($value, FILTER_VALIDATE_BOOL) ? '1' : '0';
+            } elseif (in_array($key, ['online_payment_discount_max', 'standard_shipping_fee', 'express_shipping_fee', 'platform_price_flat', 'return_fixed_payout_deduction'], true)) {
                 $value = (string) max(0, (float) $value);
             }
 
@@ -841,6 +848,13 @@ class AdminController extends Controller
             'service_charge' => ['nullable', 'array'],
             'service_charge.flat_fee' => ['nullable', 'numeric', 'min:0'],
             'service_charge.percent' => ['nullable', 'numeric', 'min:0', 'max:50'],
+            'courier_rules' => ['nullable', 'array'],
+            'courier_rules.include_shipping_in_website_price' => ['nullable', 'boolean'],
+            'courier_rules.fixed_courier_charge_enabled' => ['nullable', 'boolean'],
+            'courier_rules.standard_shipping_fee' => ['nullable', 'numeric', 'min:0'],
+            'courier_rules.express_shipping_fee' => ['nullable', 'numeric', 'min:0'],
+            'courier_rules.return_fixed_payout_deduction' => ['nullable', 'numeric', 'min:0'],
+            'courier_rules.max_vendor_product_weight_kg' => ['nullable', 'numeric', 'min:0.5', 'max:100'],
         ]);
 
         $existing = $this->courierService->getPublicConfig();
@@ -911,7 +925,8 @@ class AdminController extends Controller
                 $validated['origin_pincode'],
                 $validated['destination_pincode'],
                 (float) $validated['weight_grams'],
-                $validated['payment_method'] ?? 'razorpay'
+                $validated['payment_method'] ?? 'razorpay',
+                true
             )
         );
     }

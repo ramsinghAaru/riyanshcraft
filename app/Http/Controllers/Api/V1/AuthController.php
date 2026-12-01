@@ -150,6 +150,7 @@ class AuthController extends Controller
         ]);
 
         $result = DB::transaction(function () use ($request, $validated) {
+            $nowIst = Carbon::now('Asia/Kolkata');
             $profileImagePath = $request->hasFile('profile_image')
                 ? $this->mediaStorage->storePublicMedia($request->file('profile_image'), 'vendors/profiles')
                 : null;
@@ -170,11 +171,12 @@ class AuthController extends Controller
                 'state' => $validated['state'],
                 'pincode' => $validated['pincode'],
                 'date_of_birth' => $validated['date_of_birth'],
-                'terms_accepted_at' => Carbon::now('Asia/Kolkata'),
+                'terms_accepted_at' => $nowIst,
+                'email_verified_at' => $nowIst,
+                'phone_verified_at' => $nowIst,
             ]);
             $user->assignRole('vendor');
 
-            $verificationCode = (string) random_int(100000, 999999);
             $vendorCode = 'RL-VND-' . strtoupper(Str::random(6));
 
             $vendor = VendorProfile::create([
@@ -195,7 +197,9 @@ class AuthController extends Controller
                 'business_logo' => $businessLogoPath,
                 'approval_status' => 'pending',
                 'kyc_status' => $request->hasFile('kyc_document') ? 'submitted' : 'pending',
-                'verification_code' => $verificationCode,
+                'email_verified' => true,
+                'mobile_verified' => true,
+                'verification_code' => null,
             ]);
 
             if ($request->hasFile('kyc_document')) {
@@ -240,9 +244,8 @@ class AuthController extends Controller
 
             $user->notify(new MarketplaceAlertNotification(
                 'Vendor Registration Received',
-                "Thank you for registering {$vendor->business_name} on RIYANSH LIVING. Verify your contact using code {$verificationCode} while Super Admin reviews your application.",
-                'vendor_registration',
-                ['verification_code' => $verificationCode]
+                "Thank you for registering {$vendor->business_name} on RIYANSH LIVING. Your application has been submitted (no email OTP needed) and is under Super Admin review.",
+                'vendor_registration'
             ));
 
             $admins = User::whereHas('roles', fn ($q) => $q->where('name', 'super_admin'))->get();
@@ -255,15 +258,14 @@ class AuthController extends Controller
                 ));
             }
 
-            return compact('user', 'vendor', 'verificationCode');
+            return compact('user', 'vendor');
         });
 
         $token = $this->issueRoleToken($result['user'], 'vendor-spa');
 
         return response()->json([
-            'message' => 'Vendor registration submitted. Please verify your email/mobile and await Super Admin approval.',
+            'message' => 'Vendor registration submitted successfully. Awaiting Super Admin KYC approval.',
             'token' => $token,
-            'verification_hint' => app()->environment('local', 'testing') ? $result['verificationCode'] : null,
             'user' => $this->formatUserPayload($result['user']),
         ], 201);
     }
@@ -470,7 +472,7 @@ class AuthController extends Controller
 
         if (! $user) {
             return response()->json([
-                'message' => 'If an account matches that email or mobile number, a 6-digit password reset code has been issued.',
+                'message' => 'If an account matches that email or mobile number, a 6-digit Email OTP has been sent to the registered email address.',
             ]);
         }
 
@@ -489,19 +491,19 @@ class AuthController extends Controller
         $brand = config('marketplace.brand_name', 'RIYANSH LIVING');
         try {
             Mail::raw(
-                "Hello {$user->name},\n\nYour {$brand} password reset code is: {$code}\nThis code expires in 30 minutes.\n\nIf you did not request this, ignore this email.",
+                "Hello {$user->name},\n\nYour {$brand} Password Reset Email OTP is: {$code}\nThis OTP expires in 30 minutes.\n\nIf you did not request this password reset, please ignore this email.",
                 function ($msg) use ($user, $brand) {
-                    $msg->to($user->email)->subject("{$brand} Password Reset Code");
+                    $msg->to($user->email)->subject("{$brand} Password Reset Email OTP");
                 }
             );
         } catch (\Throwable) {
             // Mail transport may not be configured in offline/sandbox environments; keep DB token valid.
         }
 
-        ActivityLog::record($user->id, 'auth.password_reset_requested', $user, 'Requested password reset code');
+        ActivityLog::record($user->id, 'auth.password_reset_requested', $user, 'Requested 6-digit Email OTP for password reset');
 
         $payload = [
-            'message' => 'A 6-digit password reset code has been sent to your registered email address.',
+            'message' => 'A 6-digit Email OTP has been sent to your registered email address.',
         ];
 
         // Expose reset code ONLY when running tests or using non-production log/array mail driver

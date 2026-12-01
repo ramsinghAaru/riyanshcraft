@@ -1,6 +1,6 @@
 export function launchRazorpayCheckout({ keyId, order, prefill, description, onSuccess, onFailure }) {
     if (order?.mode === 'test_keys_unset' || !window.Razorpay || !keyId || keyId === 'rzp_test_local_key') {
-        onFailure?.('Razorpay live API keys are not configured in .env (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET). Set them in cPanel or .env to launch live Razorpay Checkout.');
+        onFailure?.('Online payment gateway is currently unavailable on this environment. Please choose Cash on Delivery or contact support.');
         return;
     }
 
@@ -24,7 +24,7 @@ export function launchRazorpayCheckout({ keyId, order, prefill, description, onS
     });
 
     rzp.on('payment.failed', function (response) {
-        onFailure?.(response.error?.description || 'Razorpay payment failed.');
+        onFailure?.(response.error?.description || 'Online payment failed or was cancelled.');
     });
 
     rzp.open();

@@ -133,8 +133,8 @@ class Product extends Model
         }
 
         $rule = PlatformSetting::websitePricingRule();
-        $percent = (float) ($rule['percent'] ?? 0.0);
-        $flat = (float) ($rule['flat'] ?? 0.0);
+        $percent = (float) ($rule['percent'] ?? 0.0) + (float) ($rule['commission_percent'] ?? 0.0);
+        $flat = (float) ($rule['flat'] ?? 0.0) + (float) ($rule['shipping_included_amount'] ?? 0.0);
 
         return round(max(0.0, ($basePrice * ($percent / 100)) + $flat), 2);
     }
@@ -147,7 +147,10 @@ class Product extends Model
     public function effectivePrice(): float
     {
         $base = $this->vendorBasePrice();
-        $afterPlatform = round($base + $this->platformPriceFor($base), 2);
+        $mrp = (float) $this->regular_price;
+        $computed = round($base + $this->platformPriceFor($base), 2);
+        $afterPlatform = $mrp > 0 ? min($mrp, $computed) : $computed;
+
         $evt = $this->activeEventData();
         if ($evt && ($evt['discount_percent'] ?? 0) > 0) {
             return max(1.0, round($afterPlatform * (1 - (min(90.0, (float) $evt['discount_percent']) / 100)), 2));
@@ -163,14 +166,17 @@ class Product extends Model
 
     public function getWebsiteRegularPriceAttribute(): float
     {
-        $mrp = (float) $this->regular_price;
-
-        return round($mrp + $this->platformPriceFor($mrp), 2);
+        return round((float) $this->regular_price, 2);
     }
 
     public function getPlatformPriceAmountAttribute(): float
     {
-        return $this->platformPriceFor($this->vendorBasePrice());
+        $base = $this->vendorBasePrice();
+        $mrp = (float) $this->regular_price;
+        $computed = round($base + $this->platformPriceFor($base), 2);
+        $capped = $mrp > 0 ? min($mrp, $computed) : $computed;
+
+        return round(max(0.0, $capped - $base), 2);
     }
 
     public function resolvedPrepaidDiscountPercent(): float

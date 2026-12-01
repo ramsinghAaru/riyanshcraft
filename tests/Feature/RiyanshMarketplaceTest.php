@@ -102,6 +102,8 @@ class RiyanshMarketplaceTest extends TestCase
             'business_type' => 'Proprietorship',
         ]);
         $res1->assertCreated();
+        $this->assertNull($res1->json('verification_hint'));
+        $this->assertTrue((bool) $res1->json('user.vendor_profile.email_verified'));
 
         $res2 = $this->postJson('/api/v1/auth/register/vendor', [
             'full_name' => 'Neha Joshi',
@@ -403,7 +405,7 @@ class RiyanshMarketplaceTest extends TestCase
         $vendorOrder = VendorOrder::where('order_id', $orderId)->firstOrFail();
 
         $this->assertSame('express', $checkoutRes->json('order.shipping_method'));
-        $this->assertSame(120.0, (float) $checkoutRes->json('order.shipping_total'));
+        $this->assertSame(0.0, (float) $checkoutRes->json('order.shipping_total'));
 
         $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
 
@@ -732,16 +734,71 @@ class RiyanshMarketplaceTest extends TestCase
         ])->assertUnauthorized();
         $this->assertTrue(ActivityLog::where('action', 'auth.login_failed')->exists());
 
-        // 6. Verify statutory Indian Govt compliance pages are seeded & served
+        // 6. Verify statutory Indian Govt compliance pages, How It Works, FAQs & clean routes are seeded & served
         $this->getJson('/api/v1/cms/pages/grievance-compliance')
             ->assertOk()
             ->assertJsonPath('page.slug', 'grievance-compliance');
-        $this->getJson('/api/v1/cms/pages/privacy-policy')
+
+        $privacyRes = $this->getJson('/api/v1/cms/pages/privacy-policy')
             ->assertOk()
             ->assertJsonPath('page.slug', 'privacy-policy');
-        $this->getJson('/api/v1/cms/pages/terms-conditions')
+        $privacyContent = (string) $privacyRes->json('page.content');
+        $this->assertStringContainsString('riyanshliving.in', $privacyContent);
+        $this->assertStringNotContainsStringIgnoringCase('razorpay', $privacyContent);
+
+        $termsRes = $this->getJson('/api/v1/cms/pages/terms-conditions')
             ->assertOk()
             ->assertJsonPath('page.slug', 'terms-conditions');
+        $termsContent = (string) $termsRes->json('page.content');
+        $this->assertStringContainsString('6 kg', $termsContent);
+        $this->assertStringContainsString('157', $termsContent);
+
+        $shipRes = $this->getJson('/api/v1/cms/pages/shipping-returns')
+            ->assertOk()
+            ->assertJsonPath('page.slug', 'shipping-returns');
+        $shipContent = (string) $shipRes->json('page.content');
+        $this->assertStringNotContainsStringIgnoringCase('shiprocket', $shipContent);
+        $this->assertStringNotContainsStringIgnoringCase('xpressbees', $shipContent);
+
+        $howRes = $this->getJson('/api/v1/cms/pages/how-it-works')
+            ->assertOk()
+            ->assertJsonPath('page.slug', 'how-it-works');
+        $howContent = (string) $howRes->json('page.content');
+        $this->assertStringContainsString('/register/customer', $howContent);
+        $this->assertStringContainsString('/register/vendor', $howContent);
+        $this->assertStringContainsString('157', $howContent);
+
+        $helpRes = $this->getJson('/api/v1/help-desk')->assertOk();
+        $faqSlugs = collect($helpRes->json('faqs'))->pluck('slug')->all();
+        $this->assertContains('faq-free-shipping-pricing', $faqSlugs);
+        $this->assertContains('faq-customer-registration', $faqSlugs);
+        $this->assertContains('faq-vendor-registration', $faqSlugs);
+        $this->assertContains('faq-vendor-weight-limit', $faqSlugs);
+        $this->assertContains('faq-vendor-payout-and-returns', $faqSlugs);
+
+        $this->get('/how-it-works')->assertOk()->assertSee('How It Works', false);
+        $this->get('/faq')->assertOk()->assertSee('FAQs', false);
+        $sitemapRes->assertSee('/how-it-works', false);
+        $sitemapRes->assertSee('/faq', false);
+
+        // 7. Verify live /api/v1/health, CORS for www/apex, and /storage fallback file serving
+        $this->getJson('/api/v1/health')
+            ->assertOk()
+            ->assertJsonPath('status', 'ok')
+            ->assertJsonPath('database', 'ok');
+
+        $corsRes = $this->getJson('/api/v1/marketplace/home', [
+            'Origin' => 'https://www.riyanshliving.in',
+        ])->assertOk();
+        $this->assertSame('https://www.riyanshliving.in', $corsRes->headers->get('Access-Control-Allow-Origin'));
+
+        \Illuminate\Support\Facades\Storage::disk('public')->put('test-live-check.txt', 'riyanshliving');
+        try {
+            $this->get('/storage/test-live-check.txt')->assertOk();
+            $this->get('/storage/../.env')->assertStatus(403);
+        } finally {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete('test-live-check.txt');
+        }
     }
 
     public function test_full_category_catalog_seeder_populates_all_categories_with_flipkart_amazon_details(): void
@@ -989,7 +1046,7 @@ class RiyanshMarketplaceTest extends TestCase
             ->assertJsonPath('platform.online_payment_discount_percent', 5)
             ->assertJsonPath('platform.online_payment_discount_max', 500);
 
-        // 2. COD order gets NO online payment discount (2 * 1000 + 60 shipping = 2060)
+        // 2. COD order gets NO online payment discount (2 * 1000 + Free ₹0 shipping = 2000)
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
             'product_id' => $product->id,
             'quantity' => 2,
@@ -1003,9 +1060,9 @@ class RiyanshMarketplaceTest extends TestCase
 
         $this->assertSame(0.0, (float) $codRes->json('order.online_payment_discount'));
         $this->assertSame(0.0, (float) $codRes->json('order.discount_total'));
-        $this->assertSame(2060.0, (float) $codRes->json('order.grand_total'));
+        $this->assertSame(2000.0, (float) $codRes->json('order.grand_total'));
 
-        // 3. Razorpay Online Payment order gets 5% off product subtotal only (2000 -> 100 off; shipping 60 unchanged => 1960)
+        // 3. Razorpay Online Payment order gets 5% off product subtotal only (2000 -> 100 off; Free ₹0 shipping => 1900)
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
             'product_id' => $product->id,
             'quantity' => 2,
@@ -1019,8 +1076,8 @@ class RiyanshMarketplaceTest extends TestCase
 
         $this->assertSame(100.0, (float) $onlineRes->json('order.online_payment_discount'));
         $this->assertSame(100.0, (float) $onlineRes->json('order.discount_total'));
-        $this->assertSame(1960.0, (float) $onlineRes->json('order.grand_total'));
-        $this->assertSame(196000, (int) $onlineRes->json('razorpay_order.amount'));
+        $this->assertSame(1900.0, (float) $onlineRes->json('order.grand_total'));
+        $this->assertSame(190000, (int) $onlineRes->json('razorpay_order.amount'));
 
         // 4. Super Admin updates online payment discount to 10% capped at ₹150
         $this->actingAs($admin)->putJson('/api/v1/admin/settings', [
@@ -1042,7 +1099,7 @@ class RiyanshMarketplaceTest extends TestCase
         ])->assertCreated();
 
         $this->assertSame(150.0, (float) $cappedRes->json('order.online_payment_discount'));
-        $this->assertSame(1910.0, (float) $cappedRes->json('order.grand_total'));
+        $this->assertSame(1850.0, (float) $cappedRes->json('order.grand_total'));
 
         // 5. Vendor-defined prepaid_discount_percent overrides platform default per product when adding/updating product
         $customRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
@@ -1124,6 +1181,9 @@ class RiyanshMarketplaceTest extends TestCase
             'service_charge' => [
                 'flat_fee' => 10,
                 'percent' => 0,
+            ],
+            'courier_rules' => [
+                'include_shipping_in_website_price' => false,
             ],
         ])->assertOk()
             ->assertJsonPath('couriers.shiprocket.enabled', true)
@@ -1314,7 +1374,7 @@ class RiyanshMarketplaceTest extends TestCase
                     'name' => 'Heritage Standing Jhula',
                     'regular_price' => 14500,
                     'stock_quantity' => 2,
-                    'weight_grams' => 18000,
+                    'weight_grams' => 5800,
                     'length_cm' => 150,
                     'breadth_cm' => 80,
                     'height_cm' => 90,
@@ -1514,15 +1574,15 @@ class RiyanshMarketplaceTest extends TestCase
             ],
         ])->assertOk();
 
-        // Storefront detail shows website_sale_price = 800 + (80 + 50) = 930, website_regular_price = 1000 + (100 + 50) = 1150
+        // Storefront detail includes ₹70 shipping + (₹80 + ₹50) = ₹200 addon => website_sale_price = 1000 (capped <= MRP 1000)
         $this->getJson("/api/v1/marketplace/products/{$product->slug}")
             ->assertOk()
-            ->assertJsonPath('product.platform_price_amount', 130)
-            ->assertJsonPath('product.website_sale_price', 930)
-            ->assertJsonPath('product.website_regular_price', 1150);
+            ->assertJsonPath('product.platform_price_amount', 200)
+            ->assertJsonPath('product.website_sale_price', 1000)
+            ->assertJsonPath('product.website_regular_price', 1000);
 
         // Price filter uses combined website sale price
-        $this->getJson('/api/v1/marketplace/products?q=PLAT-PRICE-01&min_price=900&max_price=950')
+        $this->getJson('/api/v1/marketplace/products?q=PLAT-PRICE-01&min_price=950&max_price=1050')
             ->assertOk()
             ->assertJsonCount(1, 'data');
 
@@ -2010,27 +2070,27 @@ class RiyanshMarketplaceTest extends TestCase
             ->assertJsonPath('vendor_order.status', 'returned')
             ->assertJsonPath('vendor_order.return_gst_sac_code', '996511');
 
-        // Forward ₹60 + Return ₹60 = ₹120 + 18% GST (₹21.60) = ₹141.60 deducted from vendor payout
-        $this->assertEquals(60.0, (float) $retRes->json('vendor_order.return_forward_shipping'));
-        $this->assertEquals(60.0, (float) $retRes->json('vendor_order.return_reverse_shipping'));
-        $this->assertEquals(21.6, (float) $retRes->json('vendor_order.return_gst_amount'));
-        $this->assertEquals(141.6, (float) $retRes->json('vendor_order.return_payout_deduction'));
+        // Fixed Return Deduction ₹157.00 (Forward ₹70.00 + Reverse ₹63.05 + 18% GST ₹23.95) deducted from vendor payout
+        $this->assertEquals(70.0, (float) $retRes->json('vendor_order.return_forward_shipping'));
+        $this->assertEquals(63.05, (float) $retRes->json('vendor_order.return_reverse_shipping'));
+        $this->assertEquals(23.95, (float) $retRes->json('vendor_order.return_gst_amount'));
+        $this->assertEquals(157.0, (float) $retRes->json('vendor_order.return_payout_deduction'));
 
-        // Vendor payout balance reflects delivered ₹1060.00 minus ₹141.60 = ₹918.40
+        // Vendor payout balance reflects delivered ₹930.00 (1000 minus 70 shipping) minus fixed ₹157.00 = ₹773.00
         $payoutRes = $this->actingAs($vendor->user)->getJson('/api/v1/vendor/payouts')
             ->assertOk();
-        $this->assertEquals(1060.0, (float) $payoutRes->json('delivered_earned'));
-        $this->assertEquals(141.6, (float) $payoutRes->json('return_deductions'));
-        $this->assertEquals(918.4, (float) $payoutRes->json('available_balance'));
+        $this->assertEquals(930.0, (float) $payoutRes->json('delivered_earned'));
+        $this->assertEquals(157.0, (float) $payoutRes->json('return_deductions'));
+        $this->assertEquals(773.0, (float) $payoutRes->json('available_balance'));
 
-        // Requesting more than net available ₹918.40 fails with 422; exact ₹918.40 succeeds
+        // Requesting more than net available ₹773.00 fails with 422; exact ₹773.00 succeeds
         $this->actingAs($vendor->user)->postJson('/api/v1/vendor/payouts', [
-            'amount' => 950,
+            'amount' => 800,
             'payout_method' => 'bank_transfer',
         ])->assertStatus(422);
 
         $this->actingAs($vendor->user)->postJson('/api/v1/vendor/payouts', [
-            'amount' => 918.4,
+            'amount' => 773.0,
             'payout_method' => 'bank_transfer',
         ])->assertCreated();
     }
@@ -2114,8 +2174,8 @@ class RiyanshMarketplaceTest extends TestCase
             ->assertJsonPath('vendor_order.return_awb', 'RTO-AWB-999')
             ->assertJsonPath('vendor_order.restock_inventory', true);
 
-        // Forward 60 + Reverse 80 = 140 + 18% GST (25.20) = 165.20
-        $this->assertEquals(165.2, (float) $rtoRes->json('vendor_order.return_payout_deduction'));
+        // Custom reverse ₹80 override: Forward 70 + Reverse 80 = 150 + 18% GST (27.00) = 177.00
+        $this->assertEquals(177.0, (float) $rtoRes->json('vendor_order.return_payout_deduction'));
         // Restocked back to 10!
         $this->assertSame(10, (int) $product->fresh()->stock_quantity);
 
@@ -2123,12 +2183,12 @@ class RiyanshMarketplaceTest extends TestCase
         $this->actingAs($admin)->getJson('/api/v1/admin/returns?scope=rto')
             ->assertOk()
             ->assertJsonPath('summary.rto_count', 1)
-            ->assertJsonPath('summary.total_payout_deductions', 165.2);
+            ->assertJsonPath('summary.total_payout_deductions', 177);
 
         $this->actingAs($vendor->user)->getJson('/api/v1/vendor/returns?status=rto')
             ->assertOk()
             ->assertJsonPath('summary.rto', 1)
-            ->assertJsonPath('summary.total_deductions', 165.2);
+            ->assertJsonPath('summary.total_deductions', 177);
 
         // 4. Customer Return request can also be rejected cleanly by Admin
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
@@ -2980,10 +3040,10 @@ class RiyanshMarketplaceTest extends TestCase
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p1->id, 'quantity' => 1])->assertOk();
         for ($k = 2; $k <= 10; $k++) {
             $extraProd = $this->createActiveProductForVendor($vendor, null, "BULK-ITEM-{$k}", "Craft Item {$k}");
-            $extraProd->update(['regular_price' => 199, 'sale_price' => 149]);
+            $extraProd->update(['regular_price' => 199, 'sale_price' => 109]);
             $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $extraProd->id, 'quantity' => 1])->assertOk();
         }
-        $ord1 = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', ['address_id' => $address->id, 'payment_method' => 'cod'])->assertCreated();
+        $ord1 = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', ['address_id' => $address->id, 'payment_method' => 'razorpay'])->assertCreated();
         $voId1 = (int) $ord1->json('order.vendor_orders.0.id');
 
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p2->id, 'quantity' => 1])->assertOk();
@@ -3204,5 +3264,423 @@ class RiyanshMarketplaceTest extends TestCase
         $this->assertStringNotContainsString('<script', (string) $cleanHtml);
         $this->assertStringNotContainsString('onclick', (string) $cleanHtml);
         $this->assertStringNotContainsString('javascript:', (string) $cleanHtml);
+    }
+
+    public function test_seller_500_product_adds_70_shipping_admin_commission_and_157_fixed_return_deduction(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $cat = Category::firstOrFail();
+
+        // 1. Verify default ₹70 shipping included in price, Free ₹0 checkout shipping & ₹157 return deduction
+        $this->getJson('/api/v1/marketplace/home')
+            ->assertOk()
+            ->assertJsonPath('platform.standard_shipping_fee', 70)
+            ->assertJsonPath('platform.include_shipping_in_website_price', true)
+            ->assertJsonPath('platform.return_fixed_payout_deduction', 157);
+
+        // 2. Admin sets 10% Admin Commission on orders & keeps ₹70 shipping (baked into Website Sale Price; Checkout shipping = ₹0)
+        $this->actingAs($admin)->putJson('/api/v1/admin/settings', [
+            'settings' => [
+                'platform_commission_percent' => '10',
+                'standard_shipping_fee' => '70',
+                'include_shipping_in_website_price' => '1',
+                'return_fixed_payout_deduction' => '157',
+            ],
+        ])->assertOk();
+
+        // 3. New Sale Price cannot exceed Regular MRP: Seller ₹500 + ₹70 ship + ₹50 comm = ₹620 > ₹600 MRP => rejected (422)
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'sku' => 'MRP-EXCEED-500',
+            'name' => 'Test Over MRP Craft',
+            'regular_price' => 600.0,
+            'sale_price' => 500.0,
+            'stock_quantity' => 5,
+            'weight_grams' => 500,
+        ])->assertStatus(422);
+
+        // 4. With MRP ₹799 >= ₹620, Seller creates product at selling price ₹500 => Website Sale Price = ₹620
+        $prodRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'sku' => 'SELL-500-COMM',
+            'name' => 'Hand-Turned Teak Spice Bowl',
+            'regular_price' => 799.0,
+            'sale_price' => 500.0,
+            'stock_quantity' => 10,
+            'weight_grams' => 500,
+        ])->assertCreated()
+            ->assertJsonPath('product.website_sale_price', 620)
+            ->assertJsonPath('product.website_regular_price', 799);
+
+        $product = Product::findOrFail((int) $prodRes->json('product.id'));
+        $this->actingAs($admin)->postJson("/api/v1/admin/products/{$product->id}/approve")->assertOk();
+
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Aarti Verma',
+            'phone' => '9826098765',
+            'address_line_1' => '22 Palasia Square',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'is_default' => true,
+        ]);
+
+        // 5. Customer shipping quote shows FREE (₹0) & NO courier company name (generic standard)
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $quoteRes = $this->actingAs($customer)->postJson('/api/v1/customer/shipping-quotes', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+        ])->assertOk();
+        $this->assertEquals(0.0, (float) $quoteRes->json('lowest_shipping_cost'));
+        $this->assertSame('standard', $quoteRes->json('recommended_courier'));
+
+        // 6. Checkout charges ₹620 subtotal + ₹0 shipping = ₹620; Seller Bank Transfer (vendor_net_amount) = exact ₹500
+        $orderRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+
+        $this->assertEquals(620.0, (float) $orderRes->json('order.subtotal'));
+        $this->assertEquals(0.0, (float) $orderRes->json('order.shipping_total'));
+        $this->assertEquals(620.0, (float) $orderRes->json('order.grand_total'));
+
+        $vo = $orderRes->json('order.vendor_orders.0');
+        $this->assertEquals(120.0, (float) $vo['platform_fee']);
+        $this->assertEquals(500.0, (float) $vo['vendor_net_amount']);
+
+        // 7. When customer returns this shipped order, exact fixed ₹157.00 is deducted from vendor payout
+        $voId = (int) $vo['id'];
+        $this->actingAs($admin)->postJson('/api/v1/admin/orders/bulk-action', [
+            'vendor_order_ids' => [$voId],
+            'action' => 'shipped',
+        ])->assertOk();
+
+        $retRes = $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId}/mark-returned", [
+            'reason' => 'Customer returned product after delivery',
+        ])->assertOk()
+            ->assertJsonPath('vendor_order.status', 'returned');
+
+        $this->assertEquals(157.0, (float) $retRes->json('vendor_order.return_payout_deduction'));
+    }
+
+    public function test_vendor_6kg_product_weight_limit_and_admin_fixed_courier_and_return_settings(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $cat = Category::firstOrFail();
+
+        // 1. Vendor cannot add a product > 6 kg (6000g)
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'sku' => 'WT-OVER-6KG',
+            'name' => 'Oversized Heavy Wooden Almirah',
+            'regular_price' => 2500,
+            'stock_quantity' => 5,
+            'weight_grams' => 6500,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['weight_grams']);
+
+        // Bulk upload also blocks > 6000g products
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk', [
+            'category_id' => $cat->id,
+            'items' => [[
+                'sku' => 'WT-BULK-OVER-6KG',
+                'name' => 'Heavy Bulk Craft Crate',
+                'regular_price' => 1500,
+                'stock_quantity' => 4,
+                'weight_grams' => 6001,
+            ]],
+        ])->assertStatus(422);
+
+        // 2. Vendor CAN add product right at 6 kg (6000g), and Admin can approve it
+        $okRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'sku' => 'WT-EXACT-6KG',
+            'name' => '6kg Sheesham Craft Chest',
+            'regular_price' => 999,
+            'sale_price' => 500,
+            'stock_quantity' => 8,
+            'weight_grams' => 6000,
+        ])->assertCreated();
+        $prodId = (int) $okRes->json('product.id');
+
+        // Updating weight > 6000g is also rejected for Vendor
+        $this->actingAs($vendor->user)->postJson("/api/v1/vendor/products/{$prodId}", [
+            'weight_grams' => 6200,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['weight_grams']);
+
+        $this->actingAs($admin)->postJson("/api/v1/admin/products/{$prodId}/approve")->assertOk();
+
+        // 3. Admin configures Separate Fixed Courier Shipping Charge (₹70), Fixed Return Deduction (₹157), and Weight Limit (6 kg)
+        $this->actingAs($admin)->putJson('/api/v1/admin/courier-settings', [
+            'shiprocket' => ['enabled' => true, 'mode' => 'testing'],
+            'courier_rules' => [
+                'include_shipping_in_website_price' => false,
+                'fixed_courier_charge_enabled' => true,
+                'standard_shipping_fee' => 70,
+                'express_shipping_fee' => 120,
+                'return_fixed_payout_deduction' => 157,
+                'max_vendor_product_weight_kg' => 6,
+            ],
+        ])->assertOk()
+            ->assertJsonPath('couriers.courier_rules.fixed_courier_charge_enabled', true)
+            ->assertJsonPath('couriers.courier_rules.standard_shipping_fee', 70)
+            ->assertJsonPath('couriers.courier_rules.return_fixed_payout_deduction', 157)
+            ->assertJsonPath('couriers.courier_rules.max_vendor_product_weight_kg', 6);
+
+        // 4. Even with Shiprocket enabled & valid pincode, Fixed Courier Mode charges fixed ₹70 instead of dynamic freight
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Meera Nair',
+            'phone' => '9826011122',
+            'address_line_1' => '18 MG Road',
+            'city' => 'Mumbai',
+            'state' => 'Maharashtra',
+            'pincode' => '400001',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $prodId,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $quoteRes = $this->actingAs($customer)->postJson('/api/v1/customer/shipping-quotes', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+        ])->assertOk();
+        $this->assertEquals(70.0, (float) $quoteRes->json('lowest_shipping_cost'));
+
+        $orderRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'courier_partner' => 'shiprocket',
+        ])->assertCreated();
+        $this->assertEquals(70.0, (float) $orderRes->json('order.shipping_total'));
+        $this->assertEquals(570.0, (float) $orderRes->json('order.grand_total'));
+
+        // 5. Raising Admin max weight limit to 8 kg dynamically allows 7500g vendor products
+        $this->actingAs($admin)->putJson('/api/v1/admin/courier-settings', [
+            'courier_rules' => ['max_vendor_product_weight_kg' => 8],
+        ])->assertOk();
+
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'sku' => 'WT-UNDER-8KG',
+            'name' => '7.5kg Artisan Bench',
+            'regular_price' => 3500,
+            'stock_quantity' => 3,
+            'weight_grams' => 7500,
+        ])->assertCreated();
+    }
+
+    public function test_public_endpoints_never_leak_secrets_or_trigger_live_courier_apis(): void
+    {
+        Http::fake();
+
+        PlatformSetting::setValue('shiprocket_enabled', 'true');
+        PlatformSetting::setValue('shiprocket_mode', 'live');
+        PlatformSetting::setValue('shiprocket_api_token', 'SR_LIVE_TOKEN_SECRET_9911');
+        PlatformSetting::setValue('shiprocket_password', 'SR_LIVE_PASS_SECRET_9911');
+        PlatformSetting::setValue('storage_s3_secret', 'AWS_S3_SECRET_9911');
+        PlatformSetting::setValue('social_gemini_api_key', 'AIza_FAKE_GEMINI_SECRET_9911');
+        PlatformSetting::setValue('courier_webhook_secret', 'WEBHOOK_SECRET_9911');
+        PlatformSetting::setValue('admin_phone', '9999988888');
+
+        $homeRes = $this->getJson('/api/v1/marketplace/home')->assertOk();
+        $helpRes = $this->getJson('/api/v1/help-desk')->assertOk();
+
+        foreach ([$homeRes, $helpRes] as $res) {
+            $body = (string) $res->getContent();
+            $this->assertStringNotContainsString('SR_LIVE_TOKEN_SECRET_9911', $body);
+            $this->assertStringNotContainsString('SR_LIVE_PASS_SECRET_9911', $body);
+            $this->assertStringNotContainsString('AWS_S3_SECRET_9911', $body);
+            $this->assertStringNotContainsString('AIza_FAKE_GEMINI_SECRET_9911', $body);
+            $this->assertStringNotContainsString('WEBHOOK_SECRET_9911', $body);
+            $this->assertStringNotContainsString('9999988888', $body);
+            $res->assertJsonMissingPath('platform.shiprocket_api_token');
+            $res->assertJsonMissingPath('platform.admin_phone');
+        }
+
+        // Generic admin settings endpoint must also ignore sensitive keys
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $this->actingAs($admin)->putJson('/api/v1/admin/settings', [
+            'settings' => [
+                'shiprocket_api_token' => 'OVERWRITTEN_VIA_GENERIC_ENDPOINT',
+                'social_gemini_api_key' => 'OVERWRITTEN_GEMINI_KEY',
+            ],
+        ])->assertOk();
+        $this->assertSame('SR_LIVE_TOKEN_SECRET_9911', PlatformSetting::getValue('shiprocket_api_token'));
+        $this->assertSame('AIza_FAKE_GEMINI_SECRET_9911', PlatformSetting::getValue('social_gemini_api_key'));
+
+        // Public shipping estimate and guest shipping quotes must NEVER call external live courier endpoints
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $product = $this->createActiveProductForVendor($vendor, null, 'SEC-SHIP-01', 'Handwoven Rug');
+
+        $this->postJson('/api/v1/marketplace/shipping-estimate', [
+            'product_id' => $product->id,
+            'pincode' => '400001',
+            'quantity' => 1,
+        ])->assertOk();
+
+        $this->postJson('/api/v1/marketplace/guest-shipping-quotes', [
+            'pincode' => '400001',
+            'payment_method' => 'razorpay',
+            'items' => [['product_id' => $product->id, 'quantity' => 1]],
+        ])->assertOk();
+
+        Http::assertNothingSent();
+    }
+
+    public function test_price_tampering_payment_replay_and_invalid_order_transitions_are_blocked(): void
+    {
+        $vendorUser = User::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $otherCustomer = User::create([
+            'name' => 'Other Customer',
+            'email' => 'othercustomer@riyanshliving.com',
+            'password' => bcrypt('Secret@123'),
+            'status' => 'active',
+        ]);
+        $custRoleId = DB::table('roles')->where('name', 'customer')->value('id');
+        $otherCustomer->roles()->sync([$custRoleId]);
+        $cat = Category::firstOrFail();
+
+        // 1. Vendor cannot assign a negative variant adjustment that drops unit price below ₹1
+        $this->actingAs($vendorUser)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'sku' => 'SEC-VAR-NEG',
+            'name' => 'Brass Lantern',
+            'regular_price' => 1000,
+            'stock_quantity' => 5,
+            'variants' => [
+                ['name' => 'Tampered Discount Variant', 'price_adjustment' => -1200, 'stock_quantity' => 2],
+            ],
+        ])->assertStatus(422);
+
+        $product = $this->createActiveProductForVendor($vendor, $cat, 'SEC-ORD-01', 'Terracotta Vase');
+        $product->update(['regular_price' => 1200, 'sale_price' => 1000, 'platform_price' => 0, 'stock_quantity' => 10]);
+
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Aarav',
+            'phone' => '9893099999',
+            'address_line_1' => '10 Residency Road',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'is_default' => true,
+        ]);
+
+        // 2. Client price / discount / wallet tampering during cart & checkout is ignored server-side
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+            'unit_price' => 1,
+            'price' => 1,
+        ])->assertOk()
+            ->assertJsonPath('subtotal', 1000);
+
+        $ord1Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'razorpay',
+            'shipping_method' => 'standard',
+            'subtotal' => 1,
+            'grand_total' => 1,
+            'discount_total' => 999,
+            'wallet_amount' => 999,
+        ])->assertCreated();
+
+        $order1Id = (int) $ord1Res->json('order.id');
+        $rzpOrder1Id = (string) $ord1Res->json('order.razorpay_order_id');
+        $this->assertEquals(1000.0, (float) $ord1Res->json('order.subtotal'));
+        $this->assertEquals(0.0, (float) $ord1Res->json('order.wallet_amount_used'));
+        $this->assertNotEquals(999.0, (float) $ord1Res->json('order.discount_total'));
+        $this->assertGreaterThanOrEqual(900.0, (float) $ord1Res->json('order.grand_total'));
+
+        // Forged payment signature fails
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order1Id}/verify-payment", [
+            'razorpay_order_id' => $rzpOrder1Id,
+            'razorpay_payment_id' => 'pay_forged_123',
+            'razorpay_signature' => 'invalid_sig_abc',
+        ])->assertStatus(422);
+
+        // Valid signature settles Order 1
+        $razorpaySvc = app(RazorpayService::class);
+        $sharedPaymentId = 'pay_real_shared_001';
+        $sig1 = $razorpaySvc->generatePaymentSignature($rzpOrder1Id, $sharedPaymentId);
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order1Id}/verify-payment", [
+            'razorpay_order_id' => $rzpOrder1Id,
+            'razorpay_payment_id' => $sharedPaymentId,
+            'razorpay_signature' => $sig1,
+        ])->assertOk()
+            ->assertJsonPath('order.payment_status', 'paid');
+
+        // 3. Replaying the same gateway_payment_id on Order 2 must fail even with valid signature
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $ord2Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'razorpay',
+        ])->assertCreated();
+
+        $order2Id = (int) $ord2Res->json('order.id');
+        $rzpOrder2Id = (string) $ord2Res->json('order.razorpay_order_id');
+        $sig2 = $razorpaySvc->generatePaymentSignature($rzpOrder2Id, $sharedPaymentId);
+
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order2Id}/verify-payment", [
+            'razorpay_order_id' => $rzpOrder2Id,
+            'razorpay_payment_id' => $sharedPaymentId,
+            'razorpay_signature' => $sig2,
+        ])->assertStatus(422);
+
+        // 4. Another customer cannot cancel Customer 1's order; Customer 1 cannot double-cancel to inflate stock
+        $this->actingAs($otherCustomer)->postJson("/api/v1/customer/orders/{$order2Id}/cancel")
+            ->assertStatus(404);
+
+        $stockBeforeCancel = $product->fresh()->stock_quantity;
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order2Id}/cancel")->assertOk();
+        $stockAfterCancel = $product->fresh()->stock_quantity;
+        $this->assertSame($stockBeforeCancel + 1, $stockAfterCancel);
+
+        // Second cancel attempt returns 422 and never increments stock twice
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order2Id}/cancel")->assertStatus(422);
+        $this->assertSame($stockAfterCancel, $product->fresh()->stock_quantity);
+
+        // Payment verification on a cancelled order is rejected
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order2Id}/verify-payment", [
+            'razorpay_order_id' => $rzpOrder2Id,
+            'razorpay_payment_id' => 'pay_fresh_after_cancel',
+            'razorpay_signature' => $razorpaySvc->generatePaymentSignature($rzpOrder2Id, 'pay_fresh_after_cancel'),
+        ])->assertStatus(422);
+
+        // 5. Vendor cannot revert delivered or cancelled vendor orders back to confirmed/processing
+        $vo1 = VendorOrder::where('order_id', $order1Id)->firstOrFail();
+        $vo1->update(['status' => 'delivered']);
+        $this->actingAs($vendorUser)->patchJson("/api/v1/vendor/orders/{$vo1->id}/status", [
+            'status' => 'confirmed',
+        ])->assertStatus(422);
+
+        $vo2 = VendorOrder::where('order_id', $order2Id)->firstOrFail();
+        $this->actingAs($vendorUser)->patchJson("/api/v1/vendor/orders/{$vo2->id}/status", [
+            'status' => 'processing',
+        ])->assertStatus(422);
     }
 }

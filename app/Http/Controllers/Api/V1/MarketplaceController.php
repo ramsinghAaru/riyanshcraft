@@ -163,10 +163,11 @@ class MarketplaceController extends Controller
         }
 
         $rule = PlatformSetting::websitePricingRule();
-        $pct = (float) ($rule['percent'] ?? 0.0);
-        $flat = (float) ($rule['flat'] ?? 0.0);
+        $pct = (float) ($rule['percent'] ?? 0.0) + (float) ($rule['commission_percent'] ?? 0.0);
+        $flat = (float) ($rule['flat'] ?? 0.0) + (float) ($rule['shipping_included_amount'] ?? 0.0);
         $baseSql = '(CASE WHEN sale_price IS NOT NULL AND sale_price > 0 AND sale_price < regular_price THEN sale_price ELSE regular_price END)';
-        $websitePriceSql = "({$baseSql} + COALESCE(platform_price, ({$baseSql} * {$pct} / 100.0) + {$flat}))";
+        $rawPriceSql = "({$baseSql} + COALESCE(platform_price, ({$baseSql} * {$pct} / 100.0) + {$flat}))";
+        $websitePriceSql = "(CASE WHEN regular_price > 0 AND {$rawPriceSql} > regular_price THEN regular_price ELSE {$rawPriceSql} END)";
 
         if ($min = $request->query('min_price')) {
             $query->whereRaw("{$websitePriceSql} >= ?", [(float) $min]);
@@ -516,13 +517,47 @@ class MarketplaceController extends Controller
         $weightGrams = $this->courierService->billableProductWeightGrams($product) * $qty;
 
         if (! ($product->courier_enabled ?? true)) {
+            $rule = PlatformSetting::websitePricingRule();
+            $freeShipping = ! empty($rule['include_shipping_in_price']);
             return response()->json([
                 'courier_enabled' => false,
                 'courier_note' => $product->courier_note,
                 'pincode' => $validated['pincode'],
                 'weight_grams' => $weightGrams,
+                'free_shipping' => $freeShipping,
                 'rates' => [],
-                'message' => $product->courier_note ?: 'External courier disabled for this item (direct studio arrangement).',
+                'message' => $freeShipping
+                    ? 'FREE Delivery (₹0 Shipping) • Standard Tracked Dispatch'
+                    : ($product->courier_note ?: 'Standard Studio Handling'),
+            ]);
+        }
+
+        $rule = PlatformSetting::websitePricingRule();
+        if (! empty($rule['include_shipping_in_price'])) {
+            $billableKg = round(max(0.5, ceil((max(100.0, $weightGrams) / 1000) * 2) / 2), 2);
+            return response()->json([
+                'courier_enabled' => true,
+                'courier_note' => $product->courier_note,
+                'free_shipping' => true,
+                'origin_pincode' => (string) ($product->shop?->pincode ?? '452001'),
+                'destination_pincode' => $validated['pincode'],
+                'weight_grams' => round(max(100.0, $weightGrams), 2),
+                'billable_weight_kg' => $billableKg,
+                'lowest_provider' => 'standard',
+                'lowest_cost' => 0.0,
+                'rates' => [[
+                    'provider' => 'standard',
+                    'label' => 'Standard Delivery (3–5 Days)',
+                    'enabled' => true,
+                    'mode' => 'included',
+                    'is_lowest' => true,
+                    'cost' => 0.0,
+                    'base_freight' => 0.0,
+                    'service_charge' => 0.0,
+                    'eta' => '3–5 Days',
+                    'days' => 5,
+                    'zone' => 'pan-india',
+                ]],
             ]);
         }
 
@@ -530,12 +565,14 @@ class MarketplaceController extends Controller
             (string) ($product->shop?->pincode ?? '452001'),
             $validated['pincode'],
             $weightGrams,
-            $validated['payment_method'] ?? 'razorpay'
+            $validated['payment_method'] ?? 'razorpay',
+            false
         );
 
         return response()->json([
             'courier_enabled' => true,
             'courier_note' => $product->courier_note,
+            'free_shipping' => false,
             ...$breakdown,
         ]);
     }
@@ -904,14 +941,13 @@ class MarketplaceController extends Controller
 
     protected function platformInfo(): array
     {
-        return array_merge(PlatformSetting::resolvedMap(), [
+        return array_merge(PlatformSetting::publicResolvedMap(), [
             'marketplace_name' => PlatformSetting::getValue('marketplace_name', config('marketplace.brand_name')),
             'tagline' => PlatformSetting::getValue('tagline', config('marketplace.tagline')),
             'owner_company' => PlatformSetting::getValue('owner_company', config('marketplace.owner_company')),
             'admin_shop_name' => PlatformSetting::getValue('admin_shop_name', config('marketplace.admin_shop_name')),
             'admin_name' => PlatformSetting::getValue('admin_name', config('marketplace.admin_name')),
             'admin_address' => PlatformSetting::getValue('admin_address', config('marketplace.admin_address')),
-            'admin_phone' => PlatformSetting::getValue('admin_phone', config('marketplace.admin_phone')),
             'support_email' => PlatformSetting::getValue('support_email', config('marketplace.admin_email')),
             'timezone' => 'Asia/Kolkata',
         ]);

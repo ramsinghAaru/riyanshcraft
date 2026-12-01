@@ -115,8 +115,8 @@ export default function ShopsDirectoryPage() {
                             <div className="bg-white border border-[#E9DFD0] px-4 py-2.5 rounded-lg shadow-xs flex items-center gap-3">
                                 <Truck className="w-5 h-5 text-[#10271D]" />
                                 <div>
-                                    <p className="text-[10px] uppercase tracking-wider font-semibold text-[#424844]">Logistics Partner</p>
-                                    <p className="text-sm font-bold text-[#10271D]">Pan-India Dispatch</p>
+                                    <p className="text-[10px] uppercase tracking-wider font-semibold text-[#424844]">Fulfillment</p>
+                                    <p className="text-sm font-bold text-[#10271D]">Direct Studio Dispatch</p>
                                 </div>
                             </div>
                         </div>
@@ -522,8 +522,8 @@ export default function ShopsDirectoryPage() {
                     <div className="flex items-start gap-3">
                         <Truck className="w-6 h-6 text-[#765438] shrink-0" />
                         <div>
-                            <h4 className="font-semibold text-sm text-[#10271D]">Insured Pan-India Transit</h4>
-                            <p className="text-xs text-[#424844] mt-1">Protected delivery workflows with AWB courier updates per sub-order.</p>
+                            <h4 className="font-semibold text-sm text-[#10271D]">Insured Doorstep Transit</h4>
+                            <p className="text-xs text-[#424844] mt-1">Protected delivery workflows with live order updates per sub-order.</p>
                         </div>
                     </div>
                     <div className="flex items-start gap-3">

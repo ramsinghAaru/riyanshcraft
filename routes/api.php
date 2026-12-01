@@ -8,9 +8,26 @@ use App\Http\Controllers\Api\V1\CustomerController;
 use App\Http\Controllers\Api\V1\MarketplaceController;
 use App\Http\Controllers\Api\V1\VendorDashboardController;
 use App\Http\Controllers\Api\V1\WebhookController;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
+    Route::get('/health', function (\Illuminate\Http\Request $request) {
+        $dbOk = true;
+        try {
+            DB::select('SELECT 1');
+        } catch (\Throwable) {
+            $dbOk = false;
+        }
+
+        return response()->json([
+            'status' => $dbOk ? 'ok' : 'degraded',
+            'app' => config('app.name', 'RIYANSH LIVING'),
+            'host' => $request->getSchemeAndHttpHost(),
+            'database' => $dbOk ? 'ok' : 'error',
+            'timestamp_ist' => now('Asia/Kolkata')->toIso8601String(),
+        ], $dbOk ? 200 : 503);
+    })->middleware('throttle:api-public-browse');
     // Public Auth (strict brute-force & OTP rate limits)
     Route::post('/auth/register/customer', [AuthController::class, 'registerCustomer'])->middleware('throttle:api-auth-otp');
     Route::post('/auth/register/vendor', [AuthController::class, 'registerVendor'])->middleware('throttle:api-auth-otp');
@@ -44,7 +61,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/marketplace/newsletter', [MarketplaceController::class, 'subscribeNewsletter']);
     });
     Route::post('/marketplace/cod-otp', [MarketplaceController::class, 'sendCodOtp'])->middleware('throttle:api-auth-otp');
-    Route::post('/marketplace/guest-checkout', [MarketplaceController::class, 'guestCheckout'])->middleware('throttle:api-customer-sensitive');
+    Route::post('/marketplace/guest-checkout', [MarketplaceController::class, 'guestCheckout'])->middleware('throttle:api-guest-checkout');
 
     // Razorpay & Courier Webhooks (signature-verified + rate limited)
     Route::middleware('throttle:api-webhooks')->group(function () {

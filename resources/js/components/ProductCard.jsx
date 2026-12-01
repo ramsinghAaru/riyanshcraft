@@ -6,9 +6,11 @@ import { useAuth } from '../context/AuthContext';
 
 export default function ProductCard({ product }) {
     const navigate = useNavigate();
-    const { user, refreshCartCount, notify } = useAuth();
+    const { user, refreshCartCount, notify, platform } = useAuth();
     const image = product.images?.[0]?.image_path || product.category?.image_path || '/images/craft-placeholder.svg';
     const { hasSale, websiteSale: activePrice, websiteMrp, discountPct, activeEvent } = getWebsitePrices(product);
+    const includeShippingInPrice = platform?.include_shipping_in_website_price !== false;
+    const stdShippingFee = includeShippingInPrice ? 0 : Number(platform?.standard_shipping_fee ?? 70);
     const isUnavailable = product.status === 'paused' || product.status === 'out_of_stock' || Number(product.stock_quantity || 0) < 1;
 
     const handleAddToCart = async (e) => {
@@ -125,6 +127,9 @@ export default function ProductCard({ product }) {
                                 {formatINR(websiteMrp)}
                             </span>
                         )}
+                        <span className="text-[10px] font-medium text-[#10271D] whitespace-nowrap mt-0.5">
+                            {stdShippingFee === 0 ? 'Free Shipping (₹0)' : `+ ${formatINR(stdShippingFee)} shipping`}
+                        </span>
                     </div>
                     {isUnavailable ? (
                         <span className="inline-flex items-center justify-center rounded bg-[#F0EDED] border border-[#E9DFD0] text-[#727974] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider shrink-0">

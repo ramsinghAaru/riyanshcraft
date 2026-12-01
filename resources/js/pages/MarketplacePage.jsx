@@ -168,8 +168,8 @@ export default function MarketplacePage() {
                             <div className="bg-white border border-[#E9DFD0] px-4 py-2.5 rounded-lg shadow-xs flex items-center gap-3">
                                 <Truck className="w-5 h-5 text-[#10271D]" />
                                 <div>
-                                    <p className="text-[10px] uppercase tracking-wider font-semibold text-[#424844]">Dispatch</p>
-                                    <p className="text-sm font-bold text-[#10271D]">Pan-India Tracked</p>
+                                    <p className="text-[10px] uppercase tracking-wider font-semibold text-[#424844]">Shipping</p>
+                                    <p className="text-sm font-bold text-[#10271D]">Free Delivery</p>
                                 </div>
                             </div>
                         </div>
@@ -480,8 +480,8 @@ export default function MarketplacePage() {
                     <div className="flex items-start gap-3">
                         <Truck className="w-6 h-6 text-[#765438] shrink-0" />
                         <div>
-                            <h4 className="font-semibold text-sm text-[#10271D]">Tracked Pan-India Delivery</h4>
-                            <p className="text-xs text-[#424844] mt-1">Tracked Pan-India standard &amp; express delivery with real-time courier milestone updates.</p>
+                            <h4 className="font-semibold text-sm text-[#10271D]">Free Doorstep Delivery</h4>
+                            <p className="text-xs text-[#424844] mt-1">Safe doorstep delivery directly from verified craft workshops with live order updates.</p>
                         </div>
                     </div>
                     <div className="flex items-start gap-3">
@@ -526,7 +526,7 @@ export default function MarketplacePage() {
                         <div className="flex flex-wrap items-center gap-5 pt-4 border-t border-white/15 text-[11px] text-[#B2CDBD]">
                             <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-[#EBBE9B]" /> Independent Storefront URL</span>
                             <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-[#EBBE9B]" /> Category Bulk Upload</span>
-                            <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-[#EBBE9B]" /> Pan-India Courier Sync</span>
+                            <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-[#EBBE9B]" /> Automated Order Dispatch</span>
                         </div>
                     </div>
                 </div>

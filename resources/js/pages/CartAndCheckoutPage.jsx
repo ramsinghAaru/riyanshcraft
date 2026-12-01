@@ -146,15 +146,16 @@ export default function CartAndCheckoutPage() {
             .finally(() => setQuoteLoading(false));
     }, [user?.id, cart.items.length, cart.subtotal, selectedAddressId, activeAddress?.pincode, guestForm.pincode, previewPincode, paymentMethod]);
 
-    const stdFee = Number(platform?.standard_shipping_fee ?? 60);
+    const includeShippingInPrice = platform?.include_shipping_in_website_price !== false;
+    const stdFee = Number(platform?.standard_shipping_fee ?? 70);
     const expFee = Number(platform?.express_shipping_fee ?? 120);
     const vendorCount = Math.max(1, new Set(cart.items.map((i) => i.vendor_profile_id)).size);
     const quoteOptions = shippingQuote?.options || [];
     const selectedCourierOption = quoteOptions.find((o) => o.code === courierPartner) || quoteOptions[0];
-    const shipping = cart.items.length === 0
+    const shipping = cart.items.length === 0 || includeShippingInPrice
         ? 0
         : selectedCourierOption
-            ? Number(selectedCourierOption.shipping_cost || 0)
+            ? Number(selectedCourierOption.shipping_cost > 0 ? selectedCourierOption.shipping_cost : vendorCount * stdFee)
             : (shippingMethod === 'express' ? vendorCount * expFee : vendorCount * stdFee);
 
     const onlineDiscountMax = Math.max(0, Number(platform?.online_payment_discount_max ?? 500));
@@ -422,7 +423,7 @@ export default function CartAndCheckoutPage() {
                     </h1>
                 </div>
                 <div className="text-xs text-[#424844]">
-                    Pan-India Shiprocket &amp; XpressBees Tracked Shipping • Razorpay Protected
+                    100% Buyer Protection • Secure Checkout
                 </div>
             </div>
 
@@ -629,10 +630,10 @@ export default function CartAndCheckoutPage() {
                                     </div>
                                 )}
                                 <div className="flex justify-between">
-                                    <span>
-                                        Shipping {selectedCourierOption?.label ? `(${selectedCourierOption.provider === 'shiprocket' ? 'Shiprocket' : selectedCourierOption.provider === 'xpressbees_surface' ? 'XpressBees' : selectedCourierOption.provider})` : ''}
+                                    <span>Shipping</span>
+                                    <span className={shipping === 0 ? 'font-semibold text-emerald-700' : ''}>
+                                        {shipping === 0 ? 'Free (₹0.00)' : formatINR(shipping)}
                                     </span>
-                                    <span>{formatINR(shipping)}</span>
                                 </div>
                                 {Number(selectedCourierOption?.service_charge || 0) > 0 && (
                                     <div className="flex justify-between text-[11px] text-[#727974]">
@@ -668,10 +669,11 @@ export default function CartAndCheckoutPage() {
                                 )}
                             </div>
 
+                            {!includeShippingInPrice && (
                             <div className="space-y-2">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[#765438]">
-                                        Courier Partner &amp; Lowest Rate by Pincode
+                                        Delivery &amp; Shipping Method
                                     </div>
                                     {shippingQuote && (
                                         <span className="text-[10px] font-semibold text-[#424844]">
@@ -687,14 +689,14 @@ export default function CartAndCheckoutPage() {
                                             maxLength={6}
                                             value={previewPincode}
                                             onChange={(e) => setPreviewPincode(e.target.value.replace(/\D/g, ''))}
-                                            placeholder="Enter 6-digit pincode to calculate lowest shipping..."
+                                            placeholder="Enter 6-digit pincode for delivery estimate..."
                                             className="flex-1 rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-1.5 text-xs font-mono"
                                         />
                                     </div>
                                 )}
 
                                 {quoteLoading ? (
-                                    <div className="text-xs text-[#727974] py-2">Calculating lowest Shiprocket &amp; XpressBees shipping rate...</div>
+                                    <div className="text-xs text-[#727974] py-2">Checking shipping availability...</div>
                                 ) : quoteOptions.length > 0 ? (
                                     quoteOptions.map((opt) => (
                                         <label
@@ -718,22 +720,15 @@ export default function CartAndCheckoutPage() {
                                                 />
                                                 <span>
                                                     <span className="font-medium text-[#1B1C1C] flex flex-wrap items-center gap-1.5">
-                                                        <span>{opt.label}</span>
-                                                        {opt.is_lowest && (
-                                                            <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[9px] font-bold uppercase">
-                                                                Lowest Rate
-                                                            </span>
-                                                        )}
+                                                        <span>{opt.code === 'express' ? 'Express Priority Delivery' : 'Standard Tracked Delivery'}</span>
                                                     </span>
                                                     <span className="text-[10px] text-[#727974] block">
-                                                        ETA: {opt.eta} • {opt.billable_weight_kg} kg billable • Zone: {opt.zone}
-                                                        {Number(opt.service_charge || 0) > 0 && ` • Base ₹${opt.base_freight} + Service ₹${opt.service_charge}`}
-                                                        {opt.mode && opt.mode !== 'flat' && ` • ${opt.mode.toUpperCase()}`}
+                                                        ETA: {opt.eta} • {opt.billable_weight_kg} kg billable
                                                     </span>
                                                 </span>
                                             </span>
-                                            <span className="text-xs font-bold text-[#10271D] shrink-0">
-                                                {Number(opt.shipping_cost) === 0 ? 'Free / Direct' : formatINR(opt.shipping_cost)}
+                                            <span className="text-xs font-bold text-emerald-700 shrink-0">
+                                                {Number(opt.shipping_cost) <= 0 ? 'Free (₹0.00)' : formatINR(opt.shipping_cost)}
                                             </span>
                                         </label>
                                     ))
@@ -756,13 +751,14 @@ export default function CartAndCheckoutPage() {
                                     </>
                                 )}
                             </div>
+                            )}
 
                             <div className="space-y-2">
                                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#765438]">Payment Method</div>
                                 <label className={`flex items-center justify-between gap-2 p-2.5 rounded border text-xs sm:text-sm cursor-pointer ${paymentMethod === 'razorpay' ? 'border-[#10271D] bg-[#FCF9F8]' : 'border-[#E9DFD0]'}`}>
                                     <span className="flex items-center gap-2">
                                         <input type="radio" checked={paymentMethod === 'razorpay'} onChange={() => setPaymentMethod('razorpay')} className="accent-[#10271D]" />
-                                        <span>Online Payment (Razorpay UPI / Cards / NetBanking)</span>
+                                        <span>Online Payment (UPI / Cards / NetBanking)</span>
                                     </span>
                                     {potentialOnlineDiscount > 0 && (
                                         <span className="shrink-0 rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-bold">

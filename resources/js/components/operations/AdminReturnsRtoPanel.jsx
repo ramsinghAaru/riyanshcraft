@@ -84,11 +84,10 @@ export default function AdminReturnsRtoPanel({ notify, onChanged }) {
 
     const openProcessModal = (vo, mode = 'returned') => {
         setTargetVo(vo);
-        const fwd = Number(vo.shipping_amount || vo.shipment?.shipping_cost || 0);
         setForm({
             status: mode,
             return_type: mode === 'rto' ? 'rto' : 'customer_return',
-            return_reverse_shipping: String(fwd),
+            return_reverse_shipping: '',
             return_courier_name: vo.return_courier_name || vo.shipment?.courier_name || '',
             return_awb: vo.return_awb || '',
             reason: vo.return_reason || (mode === 'rto' ? 'Courier RTO — Undelivered Return to Origin' : ''),
@@ -257,11 +256,12 @@ export default function AdminReturnsRtoPanel({ notify, onChanged }) {
                             </select>
                         </div>
                         <div>
-                            <label className="block font-semibold text-slate-700 mb-1">Return / RTO Shipping Charge (₹)</label>
+                            <label className="block font-semibold text-slate-700 mb-1">Custom Return Ship Override (₹, blank = fixed ₹157 deduction)</label>
                             <input
                                 type="number"
                                 min={0}
                                 step="any"
+                                placeholder="Leave blank for fixed ₹157 deduction"
                                 value={form.return_reverse_shipping}
                                 onChange={(e) => setForm({ ...form, return_reverse_shipping: e.target.value })}
                                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"

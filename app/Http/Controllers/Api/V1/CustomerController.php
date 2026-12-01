@@ -363,41 +363,65 @@ class CustomerController extends Controller
             'reason' => ['nullable', 'string', 'max:400'],
         ]);
 
-        $order = Order::with(['vendorOrders.items.product', 'vendorOrders.items'])
-            ->where('user_id', $request->user()->id)
+        $order = Order::where('user_id', $request->user()->id)
             ->where('id', $id)
             ->firstOrFail();
 
-        if (! in_array($order->order_status, ['pending', 'confirmed'], true)) {
-            return response()->json([
-                'message' => 'Orders can only be cancelled before dispatch. Please use Return Request for shipped items.',
-            ], 422);
-        }
+        $blockedResponse = null;
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($order, $validated, $request) {
+        \Illuminate\Support\Facades\DB::transaction(function () use ($order, $validated, $request, &$blockedResponse) {
+            $lockedOrder = Order::with(['vendorOrders.items'])
+                ->where('user_id', $request->user()->id)
+                ->where('id', $order->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $hasDispatched = $lockedOrder->vendorOrders->contains(
+                fn ($vo) => in_array($vo->status, ['shipped', 'delivered', 'return_requested', 'returned', 'rto'], true)
+            );
+
+            if (! in_array($lockedOrder->order_status, ['pending', 'confirmed'], true) || $hasDispatched) {
+                $blockedResponse = response()->json([
+                    'message' => 'Orders can only be cancelled before dispatch. Please use Return Request for shipped items.',
+                ], 422);
+
+                return;
+            }
+
             $now = Carbon::now('Asia/Kolkata');
 
-            foreach ($order->vendorOrders as $vo) {
-                if (in_array($vo->status, ['cancelled', 'refunded'], true)) {
+            foreach ($lockedOrder->vendorOrders as $vo) {
+                $lockedVo = VendorOrder::with('items')
+                    ->where('id', $vo->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (! $lockedVo || in_array($lockedVo->status, ['cancelled', 'refunded'], true)) {
                     continue;
                 }
-                foreach ($vo->items as $item) {
+
+                foreach ($lockedVo->items as $item) {
                     if ($item->product_variant_id) {
                         \App\Models\ProductVariant::where('id', $item->product_variant_id)->increment('stock_quantity', $item->quantity);
                     } elseif ($item->product_id) {
                         Product::where('id', $item->product_id)->increment('stock_quantity', $item->quantity);
                     }
                 }
-                $vo->update([
+
+                $lockedVo->update([
                     'status' => 'cancelled',
                     'return_reason' => $validated['reason'] ?? 'Cancelled by customer before dispatch',
                     'cancelled_at' => $now,
                 ]);
             }
 
-            $order->update(['order_status' => 'cancelled']);
-            \App\Models\ActivityLog::record($request->user()->id, 'order.cancelled', $order, "Customer cancelled order {$order->order_number}");
+            $lockedOrder->update(['order_status' => 'cancelled']);
+            \App\Models\ActivityLog::record($request->user()->id, 'order.cancelled', $lockedOrder, "Customer cancelled order {$lockedOrder->order_number}");
         });
+
+        if ($blockedResponse) {
+            return $blockedResponse;
+        }
 
         return response()->json([
             'message' => 'Order cancelled and inventory restored cleanly.',
@@ -415,17 +439,31 @@ class CustomerController extends Controller
             ->where('id', $vendorOrderId)
             ->firstOrFail();
 
-        if (! in_array($vendorOrder->status, ['delivered', 'shipped'], true)) {
-            return response()->json(['message' => 'Return can only be requested for shipped or delivered items.'], 422);
+        $blockedResponse = null;
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($vendorOrder, $validated, &$blockedResponse) {
+            $lockedVo = VendorOrder::where('id', $vendorOrder->id)->lockForUpdate()->firstOrFail();
+
+            if (! in_array($lockedVo->status, ['delivered', 'shipped'], true)) {
+                $blockedResponse = response()->json([
+                    'message' => 'Return can only be requested for shipped or delivered items.',
+                ], 422);
+
+                return;
+            }
+
+            $lockedVo->update([
+                'status' => 'return_requested',
+                'return_reason' => $validated['reason'],
+                'return_requested_at' => Carbon::now('Asia/Kolkata'),
+            ]);
+        });
+
+        if ($blockedResponse) {
+            return $blockedResponse;
         }
 
-        $vendorOrder->update([
-            'status' => 'return_requested',
-            'return_reason' => $validated['reason'],
-            'return_requested_at' => Carbon::now('Asia/Kolkata'),
-        ]);
-
-        return response()->json(['message' => 'Return request submitted.', 'vendor_order' => $vendorOrder]);
+        return response()->json(['message' => 'Return request submitted.', 'vendor_order' => $vendorOrder->fresh()]);
     }
 
     public function submitReview(Request $request, int $productId): JsonResponse

@@ -188,7 +188,7 @@ export default function CustomerPortalPage() {
                 <div className="artisanal-card rounded-xl p-10 space-y-4">
                     <div className="text-[10px] uppercase tracking-[0.16em] text-[#765438] font-semibold">Patron Archive</div>
                     <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C]">Sign In to Your Sanctuary</h1>
-                    <p className="text-sm text-[#424844]">Access your curated craft orders, Shiprocket &amp; XpressBees delivery timelines, and saved wishlist pieces.</p>
+                    <p className="text-sm text-[#424844]">Access your curated craft orders, delivery updates, and saved wishlist pieces.</p>
                     <Link to="/login" className="inline-block rounded-lg bg-[#10271D] text-white px-7 py-3 text-xs font-semibold uppercase tracking-wider hover:bg-[#263D32]">
                         Sign In to Account
                     </Link>
@@ -426,7 +426,7 @@ export default function CustomerPortalPage() {
                                                 </span>
                                             </div>
                                             <div className="text-xs text-[#424844] mt-0.5">
-                                                Placed {formatIST(order.created_at)} • Courier: <strong className="uppercase">{order.courier_partner || order.shipping_method || 'standard'}</strong> • Payment: <strong className="uppercase">{order.payment_method}</strong>
+                                                Placed {formatIST(order.created_at)} • Shipping: <strong className="uppercase">{Number(order.shipping_total || 0) <= 0 ? 'Free (₹0)' : formatINR(order.shipping_total)}</strong> • Payment: <strong className="uppercase">{order.payment_method}</strong>
                                             </div>
                                         </div>
                                         <div className="text-right space-y-1">
@@ -856,12 +856,12 @@ export default function CustomerPortalPage() {
 
                         <div className="space-y-1.5">
                             {[
-                                ['orders', 'Order History & Tracking', Package],
-                                ['wallet', `Wallet (${formatINR(walletData.wallet_balance || 0)})`, Wallet],
-                                ['wishlist', `Curated Wishlist (${wishlist.length})`, Heart],
-                                ['profile', 'Profile, Addresses & Password', User],
-                                ['support', `Help Desk (${tickets.length})`, HelpCircle],
-                            ].map(([id, label, Icon]) => (
+                                ['orders', 'Order History & Tracking', '/images/icons/orders.png'],
+                                ['wallet', `Wallet (${formatINR(walletData.wallet_balance || 0)})`, '/images/icons/wallet.png'],
+                                ['wishlist', `Curated Wishlist (${wishlist.length})`, '/images/icons/coupons.png'],
+                                ['profile', 'Profile, Addresses & Password', '/images/icons/account.png'],
+                                ['support', `Help Desk (${tickets.length})`, '/images/icons/support.png'],
+                            ].map(([id, label, iconPng]) => (
                                 <button
                                     key={id}
                                     type="button"
@@ -872,7 +872,7 @@ export default function CustomerPortalPage() {
                                             : 'text-[#424844] hover:bg-[#F6F3F2] hover:text-[#10271D]'
                                     }`}
                                 >
-                                    <Icon className="w-4 h-4 shrink-0" />
+                                    <img src={iconPng} alt="" className="w-4 h-4 rounded shrink-0 object-contain" />
                                     <span>{label}</span>
                                 </button>
                             ))}
@@ -907,7 +907,7 @@ export default function CustomerPortalPage() {
                             </li>
                             <li className="flex items-start gap-2">
                                 <CheckCircle2 className="w-4 h-4 text-[#CEE9D9] shrink-0 mt-0.5" />
-                                <span>Insured Shiprocket &amp; XpressBees courier handling with milestone telemetry and AWB tracking.</span>
+                                <span>Insured doorstep delivery with live order updates and tracking.</span>
                             </li>
                             <li className="flex items-start gap-2">
                                 <CheckCircle2 className="w-4 h-4 text-[#CEE9D9] shrink-0 mt-0.5" />

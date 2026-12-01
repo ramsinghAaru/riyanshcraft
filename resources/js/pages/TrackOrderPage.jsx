@@ -65,7 +65,7 @@ export default function TrackOrderPage() {
         applySeoMeta({
             title: 'Track Your Order Live (AWB & Delivery Steps) — RIYANSH LIVING',
             description: 'Enter your RIYANSH LIVING order number to check live courier AWB tracking updates from studio packing to doorstep delivery.',
-            keywords: 'track order, courier AWB tracking, Shadowfax tracking, Shiprocket tracking, Riyansh Living',
+            keywords: 'track order, courier AWB tracking, doorstep delivery tracking, sub-order status, Riyansh Living',
             canonicalPath: '/track-order',
         });
     }, []);

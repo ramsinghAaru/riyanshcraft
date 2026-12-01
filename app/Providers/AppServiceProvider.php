@@ -5,6 +5,7 @@ namespace App\Providers;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -22,6 +23,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if (str_starts_with((string) config('app.url'), 'https://')) {
+            URL::forceScheme('https');
+        }
+
         $limitResponse = function (string $label) {
             return function (Request $request, array $headers) use ($label) {
                 $retryAfter = (int) ($headers['Retry-After'] ?? 60);
@@ -69,6 +74,11 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('api-customer-sensitive', fn (Request $request) =>
             Limit::perMinute(15)->by($userOrIpKey($request, 'cust-sens'))->response($limitResponse('checkout / order actions'))
         );
+
+        RateLimiter::for('api-guest-checkout', fn (Request $request) => [
+            Limit::perMinute(5)->by('guest-chk-min:' . $request->ip())->response($limitResponse('guest checkout')),
+            Limit::perHour(15)->by('guest-chk-hr:' . $request->ip())->response($limitResponse('hourly guest checkout')),
+        ]);
 
         RateLimiter::for('api-vendor', fn (Request $request) =>
             Limit::perMinute(120)->by($userOrIpKey($request, 'vend'))->response($limitResponse('vendor dashboard'))

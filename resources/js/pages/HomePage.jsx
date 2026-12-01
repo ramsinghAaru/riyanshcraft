@@ -161,8 +161,8 @@ export default function HomePage() {
                     <div className="flex items-center gap-3">
                         <Truck className="w-5 h-5 text-[#CEE9D9] shrink-0" />
                         <div>
-                            <div className="font-semibold tracking-wider uppercase text-[11px]">Pan-India Dispatch</div>
-                            <div className="text-[#B2CDBD] text-[11px]">Live order &amp; AWB tracking</div>
+                            <div className="font-semibold tracking-wider uppercase text-[11px]">Doorstep Delivery</div>
+                            <div className="text-[#B2CDBD] text-[11px]">Live order tracking</div>
                         </div>
                     </div>
                 </div>

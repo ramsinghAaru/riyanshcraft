@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -67,10 +68,57 @@ class RazorpayService
             ]);
 
         if (! $response->successful()) {
-            throw new RuntimeException('Unable to create Razorpay order: ' . $response->body());
+            Log::error('Razorpay order creation failed.', [
+                'status' => $response->status(),
+                'receipt' => $receipt,
+                'response' => $response->body(),
+            ]);
+
+            throw new RuntimeException('Unable to initialize online payment right now. Please try again.');
         }
 
         return $response->json();
+    }
+
+    /**
+     * When live Razorpay credentials are active, verify directly with Razorpay
+     * that the captured/authorized payment matches the order and expected amount.
+     */
+    public function verifyPaymentAmountIfLive(string $razorpayOrderId, string $razorpayPaymentId, int $expectedPaise): bool
+    {
+        if ($expectedPaise <= 0) {
+            return true;
+        }
+
+        if (! $this->isLiveConfigured()) {
+            return app()->environment('local', 'testing');
+        }
+
+        $response = Http::withBasicAuth($this->keyId(), $this->keySecret())
+            ->timeout(15)
+            ->get('https://api.razorpay.com/v1/payments/' . urlencode($razorpayPaymentId));
+
+        if (! $response->successful()) {
+            Log::warning('Razorpay payment verification lookup failed.', [
+                'razorpay_order_id' => $razorpayOrderId,
+                'razorpay_payment_id' => $razorpayPaymentId,
+                'status' => $response->status(),
+            ]);
+
+            return false;
+        }
+
+        $payment = $response->json();
+        $gatewayOrderId = (string) ($payment['order_id'] ?? '');
+        $gatewayAmount = (int) ($payment['amount'] ?? 0);
+        $gatewayCurrency = strtoupper((string) ($payment['currency'] ?? 'INR'));
+        $gatewayStatus = strtolower((string) ($payment['status'] ?? ''));
+
+        return $gatewayOrderId !== ''
+            && hash_equals($razorpayOrderId, $gatewayOrderId)
+            && $gatewayAmount >= $expectedPaise
+            && $gatewayCurrency === 'INR'
+            && in_array($gatewayStatus, ['captured', 'authorized'], true);
     }
 
     /**
@@ -97,6 +145,10 @@ class RazorpayService
      */
     public function generatePaymentSignature(string $orderId, string $paymentId): string
     {
+        if (! app()->environment('local', 'testing') && $this->keySecret() === '') {
+            throw new RuntimeException('Razorpay secret is not configured.');
+        }
+
         $secret = $this->keySecret() !== '' ? $this->keySecret() : 'riyansh_local_test_secret';
 
         return hash_hmac('sha256', $orderId . '|' . $paymentId, $secret);

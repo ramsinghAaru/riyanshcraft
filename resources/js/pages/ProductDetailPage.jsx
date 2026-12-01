@@ -452,7 +452,7 @@ export default function ProductDetailPage() {
                             <div><strong className="text-[#1B1C1C]">Packer / Maker:</strong> {product.shop?.name || product.brand_name || 'RIYANSH LIVING'}</div>
                             <div><strong className="text-[#1B1C1C]">Replacement Window:</strong> {product.return_days ?? 7} Days from delivery</div>
                             <div><strong className="text-[#1B1C1C]">Parcel Weight:</strong> {product.weight_grams ? `${product.weight_grams}g` : '500g est.'}</div>
-                            <div><strong className="text-[#1B1C1C]">Courier Delivery:</strong> {product.courier_enabled === false ? 'Studio Direct Only' : 'Shiprocket / XpressBees Surface'}</div>
+                            <div><strong className="text-[#1B1C1C]">Delivery:</strong> {platform?.include_shipping_in_website_price !== false ? 'Free Delivery (₹0 Shipping)' : 'Standard Doorstep Delivery'}</div>
                             {product.dimensions?.length_cm && product.dimensions?.breadth_cm && product.dimensions?.height_cm && (
                                 <div><strong className="text-[#1B1C1C]">Package Size:</strong> {product.dimensions.length_cm} × {product.dimensions.breadth_cm} × {product.dimensions.height_cm} cm</div>
                             )}
@@ -516,7 +516,9 @@ export default function ProductDetailPage() {
                                 </span>
                             )}
                         </div>
-                        <div className="text-xs text-[#424844]">Inclusive of all applicable taxes (GST) • Pan-India tracked shipping</div>
+                        <div className="text-xs text-[#424844]">
+                            Inclusive of all applicable taxes (GST) • {platform?.include_shipping_in_website_price !== false ? 'Free Shipping (₹0)' : `+ ${formatINR(Number(platform?.standard_shipping_fee ?? 70))} Standard Shipping`}
+                        </div>
                         {!isUnavailable && onlineSave > 0 && (
                             <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 rounded bg-[#CEE9D9]/60 border border-[#10271D]/15 px-3 py-1.5 text-xs font-medium text-[#10271D]">
                                 <span>Pay Online Only &amp; Save {onlineDiscountPct}%:</span>
@@ -655,14 +657,23 @@ export default function ProductDetailPage() {
                                         pincode: clean,
                                         quantity: qty,
                                     });
+                                    if (data.free_shipping || platform?.include_shipping_in_website_price !== false) {
+                                        setPincodeInfo({
+                                            ok: true,
+                                            text: `Serviceable at ${clean} • Free Shipping (₹0) • Est. Delivery in 3–5 Days`,
+                                        });
+                                        return;
+                                    }
                                     if (!data.courier_enabled) {
                                         setPincodeInfo({ ok: true, text: `Direct Studio Delivery for ${clean} • ${data.message}` });
                                         return;
                                     }
                                     const activeRates = (data.rates || []).filter((r) => r.enabled);
+                                    const stdRate = Number(platform?.standard_shipping_fee ?? 70);
+                                    const expRate = Number(platform?.express_shipping_fee ?? 120);
                                     const summary = activeRates.length > 0
-                                        ? activeRates.map((r) => `${r.is_lowest ? 'Lowest: ' : ''}${r.label}: ₹${r.cost} (${r.eta})`).join(' • ')
-                                        : `Dispatched in ${product.estimated_dispatch_days || 2}d (Est. Standard ₹60 / Express ₹120)`;
+                                        ? activeRates.map((r) => `Standard Tracked Delivery: ₹${r.cost} (${r.eta})`).slice(0, 1).join(' • ')
+                                        : `Dispatched in ${product.estimated_dispatch_days || 2}d (Standard ₹${stdRate} / Express ₹${expRate})`;
                                     setPincodeInfo({
                                         ok: true,
                                         text: `Serviceable at ${clean} (${data.billable_weight_kg} kg billable): ${summary}`,

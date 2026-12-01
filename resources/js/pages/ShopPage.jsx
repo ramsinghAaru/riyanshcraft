@@ -279,7 +279,7 @@ export default function ShopPage() {
                                     <span className="w-1 h-1 rounded-full bg-[#C2C8C3]" />
                                     <div className="flex items-center gap-1 text-[#10271D]">
                                         <Truck className="w-3.5 h-3.5" />
-                                        <span className="font-semibold">Pan-India Tracked Dispatch</span>
+                                        <span className="font-semibold">Direct Artisan Dispatch</span>
                                     </div>
                                 </div>
                             </div>
@@ -821,7 +821,7 @@ export default function ShopPage() {
                             </div>
                             <h4 className="font-semibold text-sm text-[#10271D] mb-1">Shipping &amp; Dispatch</h4>
                             <p className="text-xs text-[#424844] leading-relaxed">
-                                {shop.settings?.shipping_policy || 'Insured pan-India dispatch with live shipment tracking within 2–3 business days.'}
+                                {shop.settings?.shipping_policy || 'Insured doorstep dispatch with live shipment tracking within 2–3 business days.'}
                             </p>
                         </div>
 

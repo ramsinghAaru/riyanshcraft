@@ -174,6 +174,14 @@ export default function AdminDashboard() {
             testing_url: 'https://dale.staging.shadowfax.in', live_url: 'https://dale.shadowfax.in',
         },
         service_charge: { flat_fee: 0, percent: 0 },
+        courier_rules: {
+            include_shipping_in_website_price: true,
+            fixed_courier_charge_enabled: false,
+            standard_shipping_fee: 70,
+            express_shipping_fee: 120,
+            return_fixed_payout_deduction: 157,
+            max_vendor_product_weight_kg: 6,
+        },
     });
     const [courierTestResult, setCourierTestResult] = useState(null);
     const [courierTesting, setCourierTesting] = useState('');
@@ -189,8 +197,10 @@ export default function AdminDashboard() {
                     xpressbees_surface: { ...nextConfig.xpressbees_surface, ...data.couriers.xpressbees_surface, password: '', api_token: '' },
                     shadowfax: { ...nextConfig.shadowfax, ...data.couriers.shadowfax, testing_token: '', live_token: '', api_token: '' },
                     service_charge: { ...nextConfig.service_charge, ...(data.couriers.service_charge || {}) },
+                    courier_rules: { ...nextConfig.courier_rules, ...(data.couriers.courier_rules || {}) },
                 });
             }
+            await refreshPlatform();
             const msg = customMessage || data.message || 'Courier API settings saved cleanly.';
             notify(msg);
             setCourierTestResult({ ok: true, message: msg });
@@ -287,6 +297,7 @@ export default function AdminDashboard() {
                         xpressbees_surface: { ...prev.xpressbees_surface, ...crRes.data.couriers.xpressbees_surface, password: '', api_token: '' },
                         shadowfax: { ...prev.shadowfax, ...crRes.data.couriers.shadowfax, testing_token: '', live_token: '', api_token: '' },
                         service_charge: { ...prev.service_charge, ...(crRes.data.couriers.service_charge || {}) },
+                        courier_rules: { ...prev.courier_rules, ...(crRes.data.couriers.courier_rules || {}) },
                     }));
                 }
             } else if (activeTab === 'support') {
@@ -857,17 +868,23 @@ export default function AdminDashboard() {
                                         <input type="number" min={0} step="any" value={editingProd.platform_price ?? ''} onChange={(e) => setEditingProd({ ...editingProd, platform_price: e.target.value })} placeholder="Auto from Global Platform Settings" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                                     </div>
                                     {(() => {
-                                        const baseVal = editingProd.sale_price && Number(editingProd.sale_price) > 0 && Number(editingProd.sale_price) < Number(editingProd.regular_price)
+                                        const mrpVal = Number(editingProd.regular_price || 0);
+                                        const baseVal = editingProd.sale_price && Number(editingProd.sale_price) > 0 && Number(editingProd.sale_price) < mrpVal
                                             ? Number(editingProd.sale_price)
-                                            : Number(editingProd.regular_price || 0);
+                                            : mrpVal;
                                         const addon = calcPlatformAddon(baseVal, platform, editingProd.platform_price);
+                                        const rawWebsiteSale = Math.round((baseVal + addon) * 100) / 100;
+                                        const finalWebsiteSale = mrpVal > 0 ? Math.min(mrpVal, rawWebsiteSale) : rawWebsiteSale;
+                                        const freeCheckout = platform?.include_shipping_in_website_price !== false;
+                                        const fixedRet = Number(platform?.return_fixed_payout_deduction ?? 157);
                                         return (
                                             <div className="sm:col-span-3 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                                                 <span className="font-semibold text-emerald-900">
-                                                    Website Show Price for Sale: <strong className="text-sm">{formatINR(baseVal + addon)}</strong>
+                                                    New Website Sale Price: <strong className="text-sm">{formatINR(finalWebsiteSale)}</strong> (MRP {formatINR(mrpVal)}){' '}
+                                                    • {freeCheckout ? 'Free Shipping (₹0) Checkout' : `+ ${formatINR(platform?.standard_shipping_fee ?? 70)} Checkout Shipping`}
                                                 </span>
                                                 <span className="text-emerald-700">
-                                                    Seller Base: {formatINR(baseVal)} + Platform Price: {formatINR(addon)}
+                                                    Seller Bank Transfer Base: {formatINR(baseVal)} + Shipping/Admin Fee: {formatINR(addon)} • Return Deduct: -{formatINR(fixedRet)}
                                                 </span>
                                             </div>
                                         );
@@ -1962,7 +1979,8 @@ export default function AdminDashboard() {
                             ['brand', 'Brand, Header & Navigation', 'Marketplace name, subtitle, top utility bar tagline, and header search copy'],
                             ['home', 'Home Page Sections & Craft Manifesto', 'Hero headings, showcase captions, department titles, CTA banner, and manifesto copy'],
                             ['footer', 'Footer, Artisanal Gazette & Legal Strip', 'Newsletter signup text, footer brand story, and compliance footer banner'],
-                            ['commerce', 'Shipping Rates, Platform Price, Online Discount & Support Hours', 'Standard & Express shipping rates, global website Platform Price (₹ flat & % markup), prepaid online-payment discount, and Help Desk hours'],
+                            ['commerce', 'Shipping Rates, Return Deduction, Admin Platform Price & Support Hours', 'Standard (₹70) & Express shipping rates, fixed ₹157 customer return vendor deduction, global website Platform Price (₹ flat & % markup), online discount, and Help Desk hours'],
+                            ['finance', 'Admin Order Commission & Vendor Payout Controls', 'Global Admin Order Commission (%) deducted on vendor settlement and vendor payout requests toggle'],
                             ['seo', 'Global SEO Defaults', 'Sitewide default meta title, meta description, and search keywords'],
                             ['compliance', 'Govt Compliance & Grievance Officer', 'E-Commerce Rules 2020 & IT Rules 2021 statutory entity and grievance contact details'],
                         ];
@@ -2028,6 +2046,19 @@ export default function AdminDashboard() {
                                                                     }}
                                                                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                                                                 />
+                                                            ) : s.type === 'boolean' ? (
+                                                                <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={s.value === true || s.value === 1 || String(s.value).toLowerCase() === 'true' || String(s.value) === '1'}
+                                                                        onChange={(e) => {
+                                                                            const next = [...settings];
+                                                                            next[idx] = { ...s, value: e.target.checked ? '1' : '0' };
+                                                                            setSettings(next);
+                                                                        }}
+                                                                    />
+                                                                    <span>{s.value === true || s.value === 1 || String(s.value).toLowerCase() === 'true' || String(s.value) === '1' ? 'Enabled' : 'Disabled'}</span>
+                                                                </label>
                                                             ) : (
                                                                 <input
                                                                     type={s.type === 'float' || s.type === 'integer' ? 'number' : 'text'}
@@ -2194,7 +2225,7 @@ export default function AdminDashboard() {
                                         <input
                                             value={storageConfig.aws_url}
                                             onChange={(e) => setStorageConfig({ ...storageConfig, aws_url: e.target.value })}
-                                            placeholder="https://cdn.riyanshliving.com"
+                                            placeholder="https://cdn.riyanshliving.in"
                                             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
                                         />
                                     </div>
@@ -2280,6 +2311,130 @@ export default function AdminDashboard() {
                                     <button type="submit" disabled={courierSaving} className="rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-5 py-2 text-xs font-semibold disabled:opacity-60">
                                         {courierSaving ? 'Saving...' : 'Save Courier API Settings'}
                                     </button>
+                                </div>
+
+                                {/* Fixed Courier Mode, Fixed Return Deduction & Vendor 6kg Weight Limit */}
+                                <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                                        <div>
+                                            <h3 className="font-bold text-sm text-slate-900">
+                                                Fixed Courier Charge, Return Charge &amp; Vendor Weight Limit
+                                            </h3>
+                                            <p className="text-[11px] text-slate-500">
+                                                Control fixed courier shipping charge (no free shipping), fixed return payout deduction, and max kg limit allowed for vendor products.
+                                            </p>
+                                        </div>
+                                        <div className="flex flex-wrap gap-2">
+                                            <label className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={Boolean(courierConfig.courier_rules?.include_shipping_in_website_price ?? true)}
+                                                    onChange={(e) => {
+                                                        const nextConfig = {
+                                                            ...courierConfig,
+                                                            courier_rules: {
+                                                                ...courierConfig.courier_rules,
+                                                                include_shipping_in_website_price: e.target.checked,
+                                                            },
+                                                        };
+                                                        setCourierConfig(nextConfig);
+                                                        saveCourierSettings(
+                                                            nextConfig,
+                                                            e.target.checked
+                                                                ? 'Shipping + Commission included in Website Sale Price & FREE (₹0) Checkout Shipping enabled!'
+                                                                : 'Separate Checkout Shipping mode enabled!'
+                                                        );
+                                                    }}
+                                                />
+                                                <span>Free Checkout Shipping (Add Shipping + Comm to Sale Price)</span>
+                                            </label>
+                                            <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={Boolean(courierConfig.courier_rules?.fixed_courier_charge_enabled)}
+                                                    onChange={(e) => {
+                                                        const nextConfig = {
+                                                            ...courierConfig,
+                                                            courier_rules: {
+                                                                ...courierConfig.courier_rules,
+                                                                fixed_courier_charge_enabled: e.target.checked,
+                                                            },
+                                                        };
+                                                        setCourierConfig(nextConfig);
+                                                        saveCourierSettings(
+                                                            nextConfig,
+                                                            e.target.checked
+                                                                ? 'Fixed Courier Shipping Mode enabled & saved!'
+                                                                : 'Dynamic Courier Quote Mode enabled & saved!'
+                                                        );
+                                                    }}
+                                                />
+                                                <span>Use Fixed Courier Shipping Charge</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                                        <div>
+                                            <label className="block font-semibold text-slate-600 mb-1">Fixed Standard Courier Charge (₹)</label>
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                step="any"
+                                                value={courierConfig.courier_rules?.standard_shipping_fee ?? 70}
+                                                onChange={(e) => setCourierConfig({
+                                                    ...courierConfig,
+                                                    courier_rules: { ...courierConfig.courier_rules, standard_shipping_fee: e.target.value },
+                                                })}
+                                                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block font-semibold text-slate-600 mb-1">Express Courier Charge (₹)</label>
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                step="any"
+                                                value={courierConfig.courier_rules?.express_shipping_fee ?? 120}
+                                                onChange={(e) => setCourierConfig({
+                                                    ...courierConfig,
+                                                    courier_rules: { ...courierConfig.courier_rules, express_shipping_fee: e.target.value },
+                                                })}
+                                                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block font-semibold text-slate-600 mb-1">Fixed Customer Return Deduction (₹)</label>
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                step="any"
+                                                value={courierConfig.courier_rules?.return_fixed_payout_deduction ?? 157}
+                                                onChange={(e) => setCourierConfig({
+                                                    ...courierConfig,
+                                                    courier_rules: { ...courierConfig.courier_rules, return_fixed_payout_deduction: e.target.value },
+                                                })}
+                                                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block font-semibold text-slate-600 mb-1">Vendor Max Product Weight Limit (kg)</label>
+                                            <input
+                                                type="number"
+                                                min={0.5}
+                                                max={100}
+                                                step="any"
+                                                value={courierConfig.courier_rules?.max_vendor_product_weight_kg ?? 6}
+                                                onChange={(e) => setCourierConfig({
+                                                    ...courierConfig,
+                                                    courier_rules: { ...courierConfig.courier_rules, max_vendor_product_weight_kg: e.target.value },
+                                                })}
+                                                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                                            />
+                                            <span className="text-[10px] text-slate-500">
+                                                = {Math.round(Number(courierConfig.courier_rules?.max_vendor_product_weight_kg ?? 6) * 1000)} grams max
+                                            </span>
+                                        </div>
+                                    </div>
                                 </div>
 
                                 {/* Platform Shipping Service Charge Box */}

@@ -75,6 +75,14 @@ class CourierService
                 'flat_fee' => max(0.0, (float) PlatformSetting::getValue('courier_service_charge_flat', 0.0)),
                 'percent' => max(0.0, min(50.0, (float) PlatformSetting::getValue('courier_service_charge_percent', 0.0))),
             ],
+            'courier_rules' => [
+                'include_shipping_in_website_price' => (bool) PlatformSetting::getValue('include_shipping_in_website_price', true),
+                'fixed_courier_charge_enabled' => (bool) PlatformSetting::getValue('fixed_courier_charge_enabled', false),
+                'standard_shipping_fee' => max(0.0, (float) PlatformSetting::getValue('standard_shipping_fee', 70.0)),
+                'express_shipping_fee' => max(0.0, (float) PlatformSetting::getValue('express_shipping_fee', 120.0)),
+                'return_fixed_payout_deduction' => max(0.0, (float) PlatformSetting::getValue('return_fixed_payout_deduction', 157.0)),
+                'max_vendor_product_weight_kg' => PlatformSetting::maxVendorProductWeightKg(),
+            ],
         ];
     }
 
@@ -155,6 +163,64 @@ class CourierService
             $pct = max(0.0, min(50.0, (float) ($input['service_charge']['percent'] ?? 0.0)));
             PlatformSetting::setValue('courier_service_charge_flat', (string) $flat, 'float', 'courier', 'Shipping Service Charge Flat (₹)');
             PlatformSetting::setValue('courier_service_charge_percent', (string) $pct, 'float', 'courier', 'Shipping Service Charge (%)');
+        }
+
+        if (isset($input['courier_rules']) && is_array($input['courier_rules'])) {
+            $rules = $input['courier_rules'];
+            if (array_key_exists('include_shipping_in_website_price', $rules)) {
+                PlatformSetting::setValue(
+                    'include_shipping_in_website_price',
+                    filter_var($rules['include_shipping_in_website_price'], FILTER_VALIDATE_BOOL) ? '1' : '0',
+                    'boolean',
+                    'commerce',
+                    'Add Shipping + Admin Commission to Website Sale Price (Show FREE ₹0 Checkout Shipping)'
+                );
+            }
+            if (array_key_exists('fixed_courier_charge_enabled', $rules)) {
+                PlatformSetting::setValue(
+                    'fixed_courier_charge_enabled',
+                    filter_var($rules['fixed_courier_charge_enabled'], FILTER_VALIDATE_BOOL) ? '1' : '0',
+                    'boolean',
+                    'commerce',
+                    'Enable Fixed Courier Shipping Charge (Override dynamic courier quotes)'
+                );
+            }
+            if (isset($rules['standard_shipping_fee']) && $rules['standard_shipping_fee'] !== '') {
+                PlatformSetting::setValue(
+                    'standard_shipping_fee',
+                    (string) max(0.0, (float) $rules['standard_shipping_fee']),
+                    'float',
+                    'commerce',
+                    'Standard Shipping Fee (₹ per studio)'
+                );
+            }
+            if (isset($rules['express_shipping_fee']) && $rules['express_shipping_fee'] !== '') {
+                PlatformSetting::setValue(
+                    'express_shipping_fee',
+                    (string) max(0.0, (float) $rules['express_shipping_fee']),
+                    'float',
+                    'commerce',
+                    'Express Shipping Fee (₹ per studio)'
+                );
+            }
+            if (isset($rules['return_fixed_payout_deduction']) && $rules['return_fixed_payout_deduction'] !== '') {
+                PlatformSetting::setValue(
+                    'return_fixed_payout_deduction',
+                    (string) max(0.0, (float) $rules['return_fixed_payout_deduction']),
+                    'float',
+                    'commerce',
+                    'Fixed Vendor Payout Deduction on Customer Return (₹)'
+                );
+            }
+            if (isset($rules['max_vendor_product_weight_kg']) && $rules['max_vendor_product_weight_kg'] !== '') {
+                PlatformSetting::setValue(
+                    'max_vendor_product_weight_kg',
+                    (string) max(0.5, min(100.0, (float) $rules['max_vendor_product_weight_kg'])),
+                    'float',
+                    'commerce',
+                    'Vendor Max Product Weight Limit (kg, e.g. 6 = 6000g)'
+                );
+            }
         }
 
         return $this->getPublicConfig();
@@ -311,25 +377,46 @@ class CourierService
             ->filter(fn ($p) => (bool) PlatformSetting::getValue($this->settingPrefix($p) . '_enabled', self::RATE_MATRIX[$p]['default_enabled']))
             ->values()
             ->all();
+        $fixedCourierMode = (bool) PlatformSetting::getValue('fixed_courier_charge_enabled', false);
+        $includeShippingInPrice = (bool) PlatformSetting::getValue('include_shipping_in_website_price', true);
 
-        if (! $hasCourierEnabledItem && $cart->items->isNotEmpty()) {
+        if ($includeShippingInPrice && $cart->items->isNotEmpty()) {
             $options[] = [
-                'code' => 'studio_direct',
-                'label' => 'Direct Studio Handling (No External Courier)',
-                'provider' => 'studio_direct',
-                'mode' => 'direct',
+                'code' => 'standard',
+                'label' => 'Standard Delivery (3–5 Days)',
+                'provider' => 'standard',
+                'mode' => 'included',
                 'serviceable' => true,
                 'base_freight' => 0.0,
                 'service_charge' => 0.0,
                 'shipping_cost' => 0.0,
-                'eta' => 'Studio Arranged',
+                'eta' => '3–5 Days',
                 'eta_days' => 5,
-                'zone' => 'direct',
+                'zone' => 'pan-india',
+                'billable_weight_kg' => round(max(500, $totalWeightGrams) / 1000, 2),
+                'is_lowest' => true,
+            ];
+        } elseif (! $hasCourierEnabledItem && $cart->items->isNotEmpty()) {
+            $stdFee = (float) PlatformSetting::getValue('standard_shipping_fee', 70.0);
+            $vCount = max(1, count($vendorSummaries));
+            $directShipping = round($vCount * max(0.0, $stdFee), 2);
+            $options[] = [
+                'code' => 'studio_direct',
+                'label' => 'Standard Studio Shipping (Tracked Dispatch)',
+                'provider' => 'studio_direct',
+                'mode' => 'direct',
+                'serviceable' => true,
+                'base_freight' => $directShipping,
+                'service_charge' => 0.0,
+                'shipping_cost' => $directShipping,
+                'eta' => '3–5 Days',
+                'eta_days' => 5,
+                'zone' => 'standard',
                 'billable_weight_kg' => round($totalWeightGrams / 1000, 2),
                 'is_lowest' => true,
-                'notes' => 'Products marked as direct studio delivery / non-courier by Admin or Vendor.',
+                'notes' => 'Standard platform shipping applies on all orders (no free shipping).',
             ];
-        } elseif ($validPincode && ! empty($enabledProviders)) {
+        } elseif (! $fixedCourierMode && $validPincode && ! empty($enabledProviders)) {
             foreach ($enabledProviders as $provider) {
                 $cfg = $this->getProviderRuntimeConfig($provider);
                 $sumCost = 0.0;
@@ -349,7 +436,8 @@ class CourierService
                         $cleanPin,
                         $vs['courier_weight_grams'],
                         $paymentMethod,
-                        $cfg
+                        $cfg,
+                        false
                     );
                     $sumBaseFreight += $route['base_freight'];
                     $sumServiceCharge += $route['service_charge'];
@@ -390,7 +478,7 @@ class CourierService
             }
         } else {
             // Flat platform fallback when pincode isn't entered yet or all courier APIs are disabled
-            $stdFee = (float) PlatformSetting::getValue('standard_shipping_fee', 60.0);
+            $stdFee = (float) PlatformSetting::getValue('standard_shipping_fee', 70.0);
             $expFee = (float) PlatformSetting::getValue('express_shipping_fee', 120.0);
             $vCount = max(1, count($vendorSummaries));
 
@@ -447,15 +535,24 @@ class CourierService
         string $originPincode,
         string $destinationPincode,
         float $weightGrams,
-        string $paymentMethod = 'razorpay'
+        string $paymentMethod = 'razorpay',
+        bool $allowLiveExternalLookup = false
     ): array {
         $origin = $this->sanitizePincode($originPincode) ?? '452001';
         $dest = $this->sanitizePincode($destinationPincode) ?? '452001';
+        $fixedCourierMode = (bool) PlatformSetting::getValue('fixed_courier_charge_enabled', false);
+        $fixedStdFee = round(max(0.0, (float) PlatformSetting::getValue('standard_shipping_fee', 70.0)), 2);
         $rates = [];
 
         foreach (self::PROVIDERS as $provider) {
             $cfg = $this->getProviderRuntimeConfig($provider);
-            $calc = $this->calculateProviderRouteRate($provider, $origin, $dest, $weightGrams, $paymentMethod, $cfg);
+            $calc = $this->calculateProviderRouteRate($provider, $origin, $dest, $weightGrams, $paymentMethod, $cfg, $allowLiveExternalLookup);
+            if ($fixedCourierMode) {
+                $calc['base_freight'] = $fixedStdFee;
+                $calc['service_charge'] = 0.0;
+                $calc['cost'] = $fixedStdFee;
+                $calc['zone'] = 'fixed';
+            }
             $rates[] = [
                 'provider' => $provider,
                 'label' => self::RATE_MATRIX[$provider]['label'],
@@ -843,7 +940,8 @@ class CourierService
         string $destinationPincode,
         float $weightGrams,
         string $paymentMethod,
-        array $cfg
+        array $cfg,
+        bool $allowLiveExternalLookup = false
     ): array {
         $zone = $this->resolveZone($originPincode, $destinationPincode);
         $billableKg = max(0.5, ceil((max(100.0, $weightGrams) / 1000) * 2) / 2);
@@ -855,7 +953,7 @@ class CourierService
         $codFee = $paymentMethod === 'cod' ? $matrix['cod_fee'] : 0.0;
         $baseFreight = round($freight + $codFee, 2);
 
-        if ($cfg['mode'] === 'live' && $this->hasLiveCredentials($provider, $cfg)) {
+        if ($allowLiveExternalLookup && $cfg['mode'] === 'live' && $this->hasLiveCredentials($provider, $cfg)) {
             $liveCost = $this->fetchLiveRate($provider, $cfg, $originPincode, $destinationPincode, $billableKg, $paymentMethod);
             if ($liveCost !== null && $liveCost > 0) {
                 $baseFreight = round($liveCost, 2);

@@ -177,10 +177,12 @@ export function CustomerRegisterPage() {
             noindex: true,
         });
     }, []);
-    const { refreshMe, notify } = useAuth();
+    const { refreshMe, notify, platform } = useAuth();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const maxAdultDob = getMaxAdultDob();
+    const referralBonus = Number(platform?.referral_bonus_amount ?? 100);
+    const onlineDiscount = Number(platform?.online_payment_discount_percent ?? 5);
     const [form, setForm] = useState({
         name: '', email: '', phone: '', date_of_birth: '', password: '', password_confirmation: '', address_line_1: '', city: '', state: '', pincode: '', referral_code: searchParams.get('ref') || '',
     });
@@ -251,6 +253,23 @@ export function CustomerRegisterPage() {
                 <div className="text-center space-y-1">
                     <div className="text-[11px] uppercase tracking-[0.12em] font-semibold text-[#765438]">Patron Registry</div>
                     <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C]">Create Customer Account</h1>
+                </div>
+
+                <div className="rounded-xl bg-[#FCF9F8] border border-[#E9DFD0] p-4 space-y-2 text-xs text-[#424844]">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#10271D] uppercase tracking-wider text-[10px]">
+                            Customer Registration Process (4 Quick Steps)
+                        </span>
+                        <Link to="/pages/how-it-works" className="text-[11px] font-semibold text-[#765438] underline">
+                            Full Guide →
+                        </Link>
+                    </div>
+                    <ol className="list-decimal pl-4 space-y-1">
+                        <li>Enter your Name, Email, 10-digit Mobile &amp; <strong>18+ Date of Birth</strong> (plus optional address &amp; PIN).</li>
+                        <li>Add a Referral Code (optional) for <strong>₹{referralBonus} instant Store Wallet</strong> credit &amp; accept DPDP/Terms.</li>
+                        <li>Shop crafts priced strictly <strong>≤ MRP</strong> with <strong>Free (₹0.00) Checkout Shipping</strong>{onlineDiscount > 0 ? ` & ${onlineDiscount}% online prepaid savings` : ''}.</li>
+                        <li>Track orders in 6 live steps, download GST invoices &amp; request 7-day replacements anytime.</li>
+                    </ol>
                 </div>
                 <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="sm:col-span-2">
@@ -330,9 +349,12 @@ export function VendorRegisterPage() {
             noindex: true,
         });
     }, []);
-    const { refreshMe, notify } = useAuth();
+    const { refreshMe, notify, platform } = useAuth();
     const navigate = useNavigate();
     const maxAdultDob = getMaxAdultDob();
+    const maxWeightKg = Math.max(0.5, Number(platform?.max_vendor_product_weight_kg ?? 6));
+    const fixedReturnDeduction = Number(platform?.return_fixed_payout_deduction ?? 157);
+    const stdShippingFee = Number(platform?.standard_shipping_fee ?? 70);
     const [form, setForm] = useState({
         full_name: '',
         business_name: '',
@@ -408,7 +430,7 @@ export function VendorRegisterPage() {
             });
             localStorage.setItem('rl_token', data.token);
             await refreshMe();
-            notify('Vendor application submitted! Verify your contact and await Admin review.');
+            notify('Vendor application submitted! Awaiting Admin KYC review — no email OTP required.');
             navigate('/vendor/dashboard');
         } catch (err) {
             const errs = err.response?.data?.errors;
@@ -428,12 +450,30 @@ export function VendorRegisterPage() {
                     </Link>
                     <span className="flex-1 text-center py-2 rounded bg-[#765438] text-white">Vendor Atelier Sign Up</span>
                 </div>
-                <div className="border-b border-[#F0EDED] pb-4">
-                    <p className="text-[11px] uppercase tracking-[0.14em] text-[#765438] font-semibold">Partner With RIYANSH LIVING</p>
-                    <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C] mt-1">Vendor Atelier Registration</h1>
-                    <p className="text-xs sm:text-sm text-[#424844] mt-1">
-                        Submit your workshop details &amp; KYC proof. Once approved by Super Admin, your storefront goes live immediately with zero subscription fee — only transparent platform pricing applies.
-                    </p>
+                <div className="border-b border-[#F0EDED] pb-4 space-y-3">
+                    <div>
+                        <p className="text-[11px] uppercase tracking-[0.14em] text-[#765438] font-semibold">Partner With RIYANSH LIVING</p>
+                        <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C] mt-1">Vendor Atelier Registration</h1>
+                        <p className="text-xs sm:text-sm text-[#424844] mt-1">
+                            Submit your workshop details &amp; KYC proof. Once approved by Super Admin, your storefront goes live immediately with <strong>₹0 monthly subscription</strong> — only transparent platform shipping/commission applies.
+                        </p>
+                    </div>
+                    <div className="rounded-xl bg-[#FCF9F8] border border-[#E9DFD0] p-4 space-y-2 text-xs text-[#424844]">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#10271D] uppercase tracking-wider text-[10px]">
+                                Vendor Registration &amp; Payout Process
+                            </span>
+                            <Link to="/pages/how-it-works" className="text-[11px] font-semibold text-[#765438] underline">
+                                Read Full Seller Rules →
+                            </Link>
+                        </div>
+                        <ol className="list-decimal pl-4 space-y-1">
+                            <li><strong>Submit Form &amp; KYC:</strong> Complete 18+ owner details, workshop PIN, optional GSTIN/PAN, and upload PAN/GST/Aadhaar proof.</li>
+                            <li><strong>Instant Onboarding (No Email OTP):</strong> Account creates immediately without email OTP; once Super Admin approves KYC, your live storefront activates free of monthly fees.</li>
+                            <li><strong>Add Products (Max {maxWeightKg} kg):</strong> Enter MRP &amp; your Selling Price (website automatically adds ₹{stdShippingFee} base shipping &amp; commission, capped ≤ MRP); your studio displays your net Bank Transfer Amount.</li>
+                            <li><strong>Dispatch &amp; Settlement:</strong> Accept orders, mark Ready to Pick &amp; print 4×6 labels. Post-dispatch customer returns deduct a fixed <strong>₹{fixedReturnDeduction}</strong> from settlement.</li>
+                        </ol>
+                    </div>
                 </div>
 
                 <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -556,7 +596,7 @@ export function ForgotPasswordPage() {
         setBusy(true);
         try {
             const { data } = await api.post('/auth/forgot-password', { identifier: identifier.trim() });
-            notify(data.message || 'Password reset code issued!');
+            notify(data.message || '6-digit Email OTP sent to your registered email address!');
             setDevHint(data.dev_reset_code || '');
             setStep(2);
         } catch (err) {
@@ -597,8 +637,8 @@ export function ForgotPasswordPage() {
                     <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C]">Reset Your Password</h1>
                     <p className="text-xs text-[#424844]">
                         {step === 1
-                            ? 'Enter your registered email or mobile number to receive a 6-digit reset code.'
-                            : 'Enter the 6-digit verification code and choose a strong new password.'}
+                            ? 'Enter your registered email or mobile number to receive a 6-digit Email OTP on your email.'
+                            : 'Enter the 6-digit Email OTP from your inbox and choose a strong new password.'}
                     </p>
                 </div>
 
@@ -622,14 +662,14 @@ export function ForgotPasswordPage() {
                             disabled={busy}
                             className="w-full rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] disabled:opacity-60 transition"
                         >
-                            {busy ? 'Sending Reset Code...' : 'Send 6-Digit Reset Code →'}
+                            {busy ? 'Sending Email OTP...' : 'Send 6-Digit Email OTP →'}
                         </button>
                     </form>
                 ) : (
                     <form onSubmit={submitReset} className="space-y-4">
                         {devHint && (
                             <div className="rounded border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                                Local Sandbox Reset Code: <strong className="font-mono">{devHint}</strong>
+                                Local Sandbox Email OTP: <strong className="font-mono">{devHint}</strong>
                             </div>
                         )}
                         <div>
@@ -646,14 +686,14 @@ export function ForgotPasswordPage() {
                         </div>
                         <div>
                             <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
-                                6-Digit Reset Code *
+                                6-Digit Email OTP *
                             </label>
                             <input
                                 type="text"
                                 required
                                 value={token}
                                 onChange={(e) => setToken(e.target.value)}
-                                placeholder="Enter 6-digit code"
+                                placeholder="Enter 6-digit Email OTP"
                                 className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono tracking-widest"
                             />
                         </div>

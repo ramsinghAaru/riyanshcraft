@@ -15,51 +15,50 @@ import api, { formatIST } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 const VENDOR_CATEGORIES = [
-    'Platform Charges & Payouts',
-    'Shiprocket & XpressBees AWB',
-    'Product Approval & Listing',
-    'KYC & Bank Payouts',
-    'Storefront Customization',
+    'Pricing, Commission & Bank Payouts',
+    '4x6 Labels & Courier Dispatch',
+    'Returns & ₹157 Settlement',
+    'Product Weight Limit (6 kg) & Approval',
+    'KYC Verification & Onboarding',
     'General',
 ];
 
 const CUSTOMER_CATEGORIES = [
     'Order & Delivery Tracking',
-    'Returns & Replacements',
-    'Quality & Provenance',
-    'Payment & Refunds',
-    'Account & Wishlist',
+    'Returns & 7-Day Replacements',
+    'Store Wallet & Referral Bonus',
+    'Online Payment & GST Invoices',
+    'Account & Privacy (DPDP)',
     'General',
 ];
 
 const VENDOR_GUIDES = [
     {
-        q: 'How quickly are newly uploaded craft products approved?',
-        a: 'All newly submitted craft pieces and category bulk batches are reviewed by the RIYANSH LIVING curation desk within 12–24 hours to verify photos, descriptions, and artisanal authenticity.',
+        q: 'How quickly are newly uploaded craft products approved (max 6 kg)?',
+        a: 'All newly submitted craft pieces (maximum weight 6 kg / 6,000 g per SKU) and category bulk batches are reviewed by the RIYANSH LIVING curation desk within 12–24 hours to verify photos, MRP caps, and artisanal authenticity.',
     },
     {
-        q: 'How do I generate Shiprocket or XpressBees courier tracking and shipping labels?',
-        a: 'Open Vendor Studio -> Orders & Shipping -> Dispatch. Click Book Shiprocket AWB or Book XpressBees Surface AWB, or enter manual AWB details, then click Label to print.',
-        a: 'Open "Orders & Shipping" in your studio sidebar, click "Dispatch / Courier" on any processing order, enter courier/AWB details, and click "Shipping Label" to print an A4-ready label.',
+        q: 'How do I mark Ready to Pick and print 4×6 courier labels?',
+        a: 'Open "Orders & 4×6 Shipping Labels" in Vendor Studio, accept new orders, pack securely, mark Ready to Pick, and print single or bulk 4×6 courier labels PDF while Admin coordinates pickup and AWB tracking.',
     },
     {
-        q: 'How do Platform Charges & Vendor Payouts work?',
-        a: 'There are no monthly subscription fees. A transparent Platform Charge is added on customer website prices and settled cleanly alongside your payout ledger.',
+        q: 'How do Selling Price, Bank Transfer Amount & ₹157 return deductions work?',
+        a: 'There is ₹0 monthly subscription fee. You set Regular MRP and your Selling Price (`Selling Price + Shipping + Commission <= MRP`). Delivered orders credit your Selling Price as Bank Transfer Amount; post-dispatch customer returns deduct a fixed ₹157 return logistics fee.',
     },
 ];
 
 const CUSTOMER_GUIDES = [
     {
-        q: 'How can I track my handcrafted consignment after placing an order?',
-        a: 'Each atelier dispatches separately via Shiprocket or XpressBees Surface. Open "Order History & Tracking" in your Patron Sanctuary to view the 5-step progress tracker, courier name, and live AWB link.',
+        q: 'Why does checkout show Free Shipping (₹0.00)?',
+        a: 'Shipping allocation and platform commission are built cleanly into each product’s GST-inclusive Website Sale Price (never exceeding MRP), so checkout displays Free Shipping (₹0.00) with zero extra shipping fees.',
     },
     {
-        q: 'How do returns or replacements work for handmade wood & macrame crafts?',
-        a: 'Once marked shipped or delivered, click "Request Return / Replacement" directly on that atelier sub-order within the return window shown on the product listing.',
+        q: 'How do I track my consignment or request a 7-day return?',
+        a: 'Open "Order History & Tracking" in My Account (/account) or /track-order to view 6 live milestones per workshop sub-order, download Tax Invoices, or request a 7-day replacement with refund to source or instant Store Wallet credit.',
     },
     {
-        q: 'What if I ordered from multiple independent ateliers in one bag?',
-        a: 'Your single checkout automatically splits into sub-orders per workshop so each artisan can hand-pack and dispatch directly from their studio.',
+        q: 'How do Store Wallet & Referral rewards work?',
+        a: 'Invite friends using your referral code on /register/customer — both receive ₹100 instant Store Wallet credit usable directly on future orders alongside coupons and prepaid online discounts.',
     },
 ];
 

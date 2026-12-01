@@ -23,11 +23,27 @@ class PlatformSetting extends Model
 
         $flat = max(0.0, (float) static::getValue('platform_price_flat', 0.0));
         $percent = max(0.0, min(200.0, (float) static::getValue('platform_price_percent', 0.0)));
+        $commissionPercent = max(0.0, min(90.0, (float) static::getValue('platform_commission_percent', 0.0)));
+        $includeShipping = (bool) static::getValue('include_shipping_in_website_price', true);
+        $shippingFee = max(0.0, (float) static::getValue('standard_shipping_fee', 70.0));
 
         return static::$pricingRuleCache = [
             'flat' => $flat,
             'percent' => $percent,
+            'commission_percent' => $commissionPercent,
+            'include_shipping_in_price' => $includeShipping,
+            'shipping_included_amount' => $includeShipping ? $shippingFee : 0.0,
         ];
+    }
+
+    public static function maxVendorProductWeightKg(): float
+    {
+        return round(max(0.5, min(100.0, (float) static::getValue('max_vendor_product_weight_kg', 6.0))), 2);
+    }
+
+    public static function maxVendorProductWeightGrams(): float
+    {
+        return round(static::maxVendorProductWeightKg() * 1000, 2);
     }
 
     public static function getValue(string $key, mixed $default = null): mixed
@@ -74,7 +90,7 @@ class PlatformSetting extends Model
             // Brand & Header
             'marketplace_name' => ['group' => 'brand', 'type' => 'string', 'label' => 'Website Brand Name', 'default' => 'RIYANSH LIVING'],
             'header_brand_subtitle' => ['group' => 'brand', 'type' => 'string', 'label' => 'Header Brand Subtitle', 'default' => 'Handmade Indian Atelier'],
-            'tagline' => ['group' => 'brand', 'type' => 'string', 'label' => 'Default Top Utility Tagline', 'default' => 'HOME DECOR • WOODEN CRAFTS • HANDMADE — PAN-INDIA TRACKED COURIER DELIVERY'],
+            'tagline' => ['group' => 'brand', 'type' => 'string', 'label' => 'Default Top Utility Tagline', 'default' => 'HOME DECOR • WOODEN CRAFTS • HANDMADE — DIRECT ARTISAN MARKETPLACE'],
             'search_placeholder' => ['group' => 'brand', 'type' => 'string', 'label' => 'Header Search Placeholder', 'default' => 'Search heirloom woodwork, macrame tapestries, verified artisans...'],
 
             // Home Page Content
@@ -103,12 +119,18 @@ class PlatformSetting extends Model
             'footer_legal_badge' => ['group' => 'footer', 'type' => 'string', 'label' => 'Bottom Legal Compliance Badge Line', 'default' => 'Consumer Protection (E-Commerce) Rules, 2020 • DPDP Act, 2023 • Made in India • IST'],
 
             // Shipping & Commerce
-            'standard_shipping_fee' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Standard Shipping Fee (₹ per studio)', 'default' => '60'],
+            'include_shipping_in_website_price' => ['group' => 'commerce', 'type' => 'boolean', 'label' => 'Add Shipping + Admin Commission to Website Sale Price (Show FREE ₹0 Checkout Shipping)', 'default' => '1'],
+            'fixed_courier_charge_enabled' => ['group' => 'commerce', 'type' => 'boolean', 'label' => 'Enable Fixed Courier Shipping Charge (Override dynamic courier quotes)', 'default' => '0'],
+            'standard_shipping_fee' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Standard Shipping Fee (₹ per studio)', 'default' => '70'],
             'express_shipping_fee' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Express Shipping Fee (₹ per studio)', 'default' => '120'],
+            'max_vendor_product_weight_kg' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Vendor Max Product Weight Limit (kg, e.g. 6 = 6000g)', 'default' => '6'],
+            'return_fixed_payout_deduction' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Fixed Vendor Payout Deduction on Customer Return (₹)', 'default' => '157'],
             'return_courier_gst_sac_code' => ['group' => 'commerce', 'type' => 'string', 'label' => 'Shipped Order Return Courier GST SAC Code', 'default' => '996511'],
             'return_courier_gst_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Shipped Order Return Shipping GST (%)', 'default' => '18'],
             'platform_price_flat' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Website Platform Price Add-on (₹ flat added per unit on website)', 'default' => '0'],
             'platform_price_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Website Platform Markup (% added to product price on website)', 'default' => '0'],
+            'platform_commission_percent' => ['group' => 'finance', 'type' => 'float', 'label' => 'Admin Order Commission (% deducted on vendor settlement)', 'default' => '0'],
+            'payouts_enabled' => ['group' => 'finance', 'type' => 'boolean', 'label' => 'Enable Vendor Payout Requests', 'default' => '1'],
             'online_payment_discount_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Online Payment Discount (% on Product Total)', 'default' => '5'],
             'online_payment_discount_max' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Max Online Payment Discount Cap (₹, 0 = Unlimited)', 'default' => '500'],
             'support_hours' => ['group' => 'commerce', 'type' => 'string', 'label' => 'Help Desk Working Hours', 'default' => 'Mon–Sat • 10:00 AM – 7:00 PM IST'],
@@ -129,13 +151,36 @@ class PlatformSetting extends Model
         ];
     }
 
-    public static function resolvedAll(): array
+    /**
+     * Strict allowlist check for sensitive credential/secret keys that must NEVER
+     * be returned in public storefront or generic settings responses.
+     */
+    public static function isSensitiveKey(string $key): bool
+    {
+        $k = strtolower($key);
+        foreach ([
+            'secret', 'token', 'password', 'api_key', 'webhook',
+            'shiprocket_', 'xpressbees_', 'shadowfax_', 'storage_s3_',
+            'aws_', 'gemini', 'oauth', 'razorpay_', 'ollama_',
+        ] as $needle) {
+            if (str_contains($k, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function resolvedAll(bool $excludeSensitive = true): array
     {
         $schema = static::siteContentSchema();
         $stored = static::all()->keyBy('key');
         $rows = [];
 
         foreach ($schema as $key => $meta) {
+            if ($excludeSensitive && static::isSensitiveKey($key)) {
+                continue;
+            }
             $dbRow = $stored->get($key);
             $rows[] = [
                 'key' => $key,
@@ -148,6 +193,9 @@ class PlatformSetting extends Model
 
         foreach ($stored as $key => $dbRow) {
             if (! isset($schema[$key])) {
+                if ($excludeSensitive && static::isSensitiveKey((string) $key)) {
+                    continue;
+                }
                 $rows[] = [
                     'key' => $key,
                     'value' => $dbRow->value,
@@ -164,12 +212,42 @@ class PlatformSetting extends Model
     public static function resolvedMap(): array
     {
         $map = [];
-        foreach (static::resolvedAll() as $row) {
+        foreach (static::resolvedAll(true) as $row) {
             $map[$row['key']] = match ($row['type']) {
                 'boolean' => filter_var($row['value'], FILTER_VALIDATE_BOOL),
                 'integer' => (int) $row['value'],
                 'float' => (float) $row['value'],
                 default => $row['value'],
+            };
+        }
+        $map['timezone'] = 'Asia/Kolkata';
+
+        return $map;
+    }
+
+    /**
+     * Public-safe storefront/mobile configuration containing ONLY schema-defined UI & commerce keys.
+     *
+     * @return array<string, mixed>
+     */
+    public static function publicResolvedMap(): array
+    {
+        $schema = static::siteContentSchema();
+        $stored = static::all()->keyBy('key');
+        $map = [];
+
+        foreach ($schema as $key => $meta) {
+            if (static::isSensitiveKey($key) || $key === 'admin_phone') {
+                continue;
+            }
+            $dbRow = $stored->get($key);
+            $raw = $dbRow ? $dbRow->value : $meta['default'];
+            $type = $dbRow?->type ?? $meta['type'];
+            $map[$key] = match ($type) {
+                'boolean' => filter_var($raw, FILTER_VALIDATE_BOOL),
+                'integer' => (int) $raw,
+                'float' => (float) $raw,
+                default => $raw,
             };
         }
         $map['timezone'] = 'Asia/Kolkata';

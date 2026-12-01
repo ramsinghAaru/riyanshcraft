@@ -247,6 +247,7 @@ class OrderService
             foreach ($groupedByVendor as $vendorId => $items) {
                 $vSub = 0.0;
                 $vBaseSub = 0.0;
+                $vCustomPlatformBaseSub = 0.0;
                 $vPlatformMarkup = 0.0;
                 $vWeight = 0.0;
                 $vCourierEnabled = false;
@@ -254,14 +255,17 @@ class OrderService
                 foreach ($items as $item) {
                     $basePrice = $item->product->vendorBasePrice();
                     $variantAdj = (float) ($item->variant?->price_adjustment ?? 0);
-                    $unitPrice = round($item->product->effectivePrice() + $variantAdj, 2);
+                    $unitPrice = max(1.0, round($item->product->effectivePrice() + $variantAdj, 2));
                     $evt = $item->product->activeEventData();
                     $evtFactor = ($evt && ($evt['discount_percent'] ?? 0) > 0)
                         ? max(0.0, 1.0 - (min(90.0, (float) $evt['discount_percent']) / 100.0))
                         : 1.0;
-                    $platformMarkupUnit = round($item->product->platformPriceFor($basePrice) * $evtFactor, 2);
+                    $platformMarkupUnit = round(min($unitPrice, $item->product->platformPriceFor($basePrice) * $evtFactor), 2);
                     $vendorUnit = max(0.0, round($unitPrice - $platformMarkupUnit, 2));
                     $vBaseSub += $vendorUnit * $item->quantity;
+                    if ($item->product->platform_price !== null) {
+                        $vCustomPlatformBaseSub += $vendorUnit * $item->quantity;
+                    }
                     $vPlatformMarkup += $platformMarkupUnit * $item->quantity;
                     $vSub += $unitPrice * $item->quantity;
                     $itemWeight = $this->courierService->billableProductWeightGrams($item->product);
@@ -275,6 +279,7 @@ class OrderService
                 }
                 $vSub = round($vSub, 2);
                 $vBaseSub = round($vBaseSub, 2);
+                $vCustomPlatformBaseSub = round($vCustomPlatformBaseSub, 2);
                 $vPlatformMarkup = round($vPlatformMarkup, 2);
                 $vWeight = round($vWeight, 2);
                 $orderSubtotal += $vSub;
@@ -283,6 +288,7 @@ class OrderService
                     'items' => $items,
                     'subtotal' => $vSub,
                     'vendor_base_subtotal' => $vBaseSub,
+                    'custom_platform_base_subtotal' => $vCustomPlatformBaseSub,
                     'platform_markup_total' => $vPlatformMarkup,
                     'weight_grams' => $vWeight,
                     'courier_enabled' => $vCourierEnabled,
@@ -297,11 +303,12 @@ class OrderService
                 $coupon = Coupon::where('code', strtoupper(trim($couponCode)))->where('is_active', true)->lockForUpdate()->first();
                 if ($coupon && (! $coupon->starts_at || $now->gte($coupon->starts_at)) && (! $coupon->expires_at || $now->lte($coupon->expires_at))) {
                     if ($orderSubtotal >= $coupon->min_order_amount && (! $coupon->usage_limit || $coupon->used_count < $coupon->usage_limit)) {
-                        $couponDiscount = $coupon->discount_type === 'fixed'
-                            ? min($orderSubtotal, $coupon->discount_value)
-                            : round($orderSubtotal * ($coupon->discount_value / 100), 2);
+                        $rawDiscount = $coupon->discount_type === 'fixed'
+                            ? min($orderSubtotal, max(0.0, (float) $coupon->discount_value))
+                            : round($orderSubtotal * (max(0.0, min(100.0, (float) $coupon->discount_value)) / 100), 2);
+                        $couponDiscount = max(0.0, min($orderSubtotal, $rawDiscount));
                         if ($coupon->max_discount_amount) {
-                            $couponDiscount = min($couponDiscount, $coupon->max_discount_amount);
+                            $couponDiscount = min($couponDiscount, max(0.0, (float) $coupon->max_discount_amount));
                         }
                         $appliedCoupon = $coupon;
                     }
@@ -335,17 +342,27 @@ class OrderService
 
             $discountTotal = round($couponDiscount + $onlineDiscount, 2);
 
-            $standardFee = (float) \App\Models\PlatformSetting::getValue('standard_shipping_fee', 60.00);
+            $includeShippingInPrice = (bool) \App\Models\PlatformSetting::getValue('include_shipping_in_website_price', true);
+            $fixedCourierMode = (bool) \App\Models\PlatformSetting::getValue('fixed_courier_charge_enabled', false);
+            $standardFee = (float) \App\Models\PlatformSetting::getValue('standard_shipping_fee', 70.00);
             $expressFee = (float) \App\Models\PlatformSetting::getValue('express_shipping_fee', 120.00);
             $flatPerVendorShipping = $shippingMethod === 'express' ? $expressFee : $standardFee;
-            $usesCourierApi = in_array($courierPartner, CourierService::PROVIDERS, true);
+            $usesCourierApi = ! $includeShippingInPrice && ! $fixedCourierMode && in_array($courierPartner, CourierService::PROVIDERS, true);
             $shippingTotal = 0.0;
 
             foreach ($vendorCalculations as $vendorId => &$calc) {
-                if ($courierPartner === 'studio_direct' || ! $calc['courier_enabled']) {
+                if ($includeShippingInPrice) {
                     $calc['shipping_amount'] = 0.0;
+                    $calc['eta_days'] = $shippingMethod === 'express' ? 2 : 5;
+                    $calc['courier_label'] = 'Standard Tracked Delivery';
+                } elseif ($fixedCourierMode) {
+                    $calc['shipping_amount'] = $flatPerVendorShipping;
+                    $calc['eta_days'] = $shippingMethod === 'express' ? 2 : 5;
+                    $calc['courier_label'] = $shippingMethod === 'express' ? 'Fixed Express Courier' : 'Fixed Standard Courier';
+                } elseif ($courierPartner === 'studio_direct' || ! $calc['courier_enabled']) {
+                    $calc['shipping_amount'] = $standardFee;
                     $calc['eta_days'] = 5;
-                    $calc['courier_label'] = 'Direct Studio Handling';
+                    $calc['courier_label'] = 'Standard Studio Shipping';
                 } elseif ($usesCourierApi) {
                     $breakdown = $this->courierService->calculateRateBreakdown(
                         (string) ($calc['shop']->pincode ?? '452001'),
@@ -429,7 +446,7 @@ class OrderService
                 'currency' => 'INR',
                 'coupon_code' => $appliedCoupon?->code,
                 'shipping_method' => $shippingMethod,
-                'courier_partner' => $courierPartner ?: $shippingMethod,
+                'courier_partner' => $includeShippingInPrice ? 'standard' : ($courierPartner ?: $shippingMethod),
                 'parcel_weight_grams' => round($totalParcelWeightGrams, 2),
                 'payment_method' => $paidFullyByWallet ? 'wallet' : $paymentMethod,
                 'payment_status' => $paidFullyByWallet ? 'paid' : ($paymentMethod === 'cod' ? 'cod_pending' : 'pending'),
@@ -453,12 +470,12 @@ class OrderService
 
             foreach ($vendorCalculations as $vendorId => $calc) {
                 $vSub = $calc['subtotal'];
-                $vBaseSub = $calc['vendor_base_subtotal'] ?? $vSub;
+                $vCustomBaseSub = $calc['custom_platform_base_subtotal'] ?? 0.0;
                 $vPlatformMarkup = $calc['platform_markup_total'] ?? 0.0;
                 $vDiscount = $orderSubtotal > 0 ? round(($vSub / $orderSubtotal) * $discountTotal, 2) : 0.0;
                 $vShipping = $calc['shipping_amount'];
                 $vGrand = max(0, round($vSub - $vDiscount + $vShipping, 2));
-                $platformFee = round($vPlatformMarkup + ($vBaseSub * ($commissionPct / 100)), 2);
+                $platformFee = round($vPlatformMarkup + ($vCustomBaseSub * ($commissionPct / 100)), 2);
                 $vendorNet = round($vGrand - $platformFee, 2);
 
                 $vendorOrder = VendorOrder::create([
@@ -497,7 +514,7 @@ class OrderService
                 ]);
 
                 foreach ($calc['items'] as $item) {
-                    $unitPrice = round($item->product->effectivePrice() + ($item->variant?->price_adjustment ?? 0), 2);
+                    $unitPrice = max(1.0, round($item->product->effectivePrice() + ($item->variant?->price_adjustment ?? 0), 2));
                     $primaryImage = $item->product->images->first()?->image_path;
 
                     OrderItem::create([
@@ -553,26 +570,72 @@ class OrderService
             return [
                 'order' => $order->load('vendorOrders.items', 'vendorOrders.shop'),
                 'razorpay_order' => $rzpOrder,
-                'razorpay_key_id' => $this->razorpay->keyId() ?: 'rzp_test_local_key',
+                'razorpay_key_id' => $this->razorpay->keyId() ?: (app()->environment('local', 'testing') ? 'rzp_test_local_key' : ''),
             ];
         });
     }
 
     public function verifyOrderPayment(Order $order, string $razorpayOrderId, string $razorpayPaymentId, string $signature): Order
     {
-        if ($order->razorpay_order_id !== $razorpayOrderId) {
+        $razorpayOrderId = trim($razorpayOrderId);
+        $razorpayPaymentId = trim($razorpayPaymentId);
+        $signature = trim($signature);
+
+        if ($order->payment_method !== 'razorpay') {
+            throw new RuntimeException('Online payment verification is only valid for Razorpay orders.');
+        }
+
+        if (in_array($order->order_status, ['cancelled', 'refunded'], true)) {
+            throw new RuntimeException('Cannot verify payment for a cancelled or refunded order.');
+        }
+
+        if (
+            empty($order->razorpay_order_id)
+            || $razorpayOrderId === ''
+            || $razorpayPaymentId === ''
+            || $signature === ''
+            || ! hash_equals((string) $order->razorpay_order_id, $razorpayOrderId)
+        ) {
             throw new RuntimeException('Order mismatch during payment verification.');
         }
 
         if (! $this->razorpay->verifyPaymentSignature($razorpayOrderId, $razorpayPaymentId, $signature)) {
-            $order->update(['payment_status' => 'failed']);
+            if ($order->payment_status !== 'paid') {
+                $order->update(['payment_status' => 'failed']);
+            }
             throw new RuntimeException('Order payment signature verification failed.');
         }
 
         return DB::transaction(function () use ($order, $razorpayOrderId, $razorpayPaymentId) {
             $locked = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->payment_method !== 'razorpay') {
+                throw new RuntimeException('Online payment verification is only valid for Razorpay orders.');
+            }
+
+            if (in_array($locked->order_status, ['cancelled', 'refunded'], true)) {
+                throw new RuntimeException('Cannot verify payment for a cancelled or refunded order.');
+            }
+
             if ($locked->payment_status === 'paid') {
+                if (! empty($locked->razorpay_payment_id) && ! hash_equals((string) $locked->razorpay_payment_id, $razorpayPaymentId)) {
+                    throw new RuntimeException('Order is already settled with a different payment reference.');
+                }
+
                 return $locked->load('vendorOrders.items', 'invoices');
+            }
+
+            $replayed = PaymentTransaction::where('gateway_payment_id', $razorpayPaymentId)
+                ->where('order_id', '!=', $locked->id)
+                ->exists();
+            if ($replayed) {
+                throw new RuntimeException('Duplicate payment reference detected.');
+            }
+
+            $expectedPayable = max(0.0, round((float) $locked->grand_total - (float) ($locked->wallet_amount_used ?? 0), 2));
+            $expectedPaise = (int) round($expectedPayable * 100);
+            if (! $this->razorpay->verifyPaymentAmountIfLive($razorpayOrderId, $razorpayPaymentId, $expectedPaise)) {
+                throw new RuntimeException('Gateway payment amount or capture status could not be confirmed.');
             }
 
             $now = Carbon::now('Asia/Kolkata');
@@ -694,6 +757,7 @@ class OrderService
             $reverseShipping = 0.0;
             $sacCode = trim((string) PlatformSetting::getValue('return_courier_gst_sac_code', '996511')) ?: '996511';
             $gstPercent = max(0.0, min(28.0, (float) PlatformSetting::getValue('return_courier_gst_percent', 18.0)));
+            $fixedReturnDeduction = max(0.0, (float) PlatformSetting::getValue('return_fixed_payout_deduction', 157.0));
             $gstAmount = 0.0;
             $totalDeduction = 0.0;
 
@@ -701,12 +765,24 @@ class OrderService
                 $baseForward = (float) ($locked->shipping_amount > 0
                     ? $locked->shipping_amount
                     : ($shipment?->shipping_cost ?? 0.0));
-                $forwardShipping = round(max(0.0, $baseForward), 2);
-                $reverseShipping = round(max(0.0, $overrideReverseShipping ?? $forwardShipping), 2);
 
-                if (($forwardShipping + $reverseShipping) > 0) {
-                    $gstAmount = round(($forwardShipping + $reverseShipping) * ($gstPercent / 100), 2);
-                    $totalDeduction = round($forwardShipping + $reverseShipping + $gstAmount, 2);
+                if ($overrideReverseShipping === null && $fixedReturnDeduction > 0) {
+                    $totalDeduction = round($fixedReturnDeduction, 2);
+                    $taxableTotal = round($totalDeduction / (1 + ($gstPercent / 100)), 2);
+                    $gstAmount = round(max(0.0, $totalDeduction - $taxableTotal), 2);
+                    $forwardRef = $baseForward > 0
+                        ? $baseForward
+                        : (float) PlatformSetting::getValue('standard_shipping_fee', 70.0);
+                    $forwardShipping = round(min($forwardRef, $taxableTotal), 2);
+                    $reverseShipping = round(max(0.0, $taxableTotal - $forwardShipping), 2);
+                } else {
+                    $forwardShipping = round(max(0.0, $baseForward > 0 ? $baseForward : (float) PlatformSetting::getValue('standard_shipping_fee', 70.0)), 2);
+                    $reverseShipping = round(max(0.0, $overrideReverseShipping ?? $forwardShipping), 2);
+
+                    if (($forwardShipping + $reverseShipping) > 0) {
+                        $gstAmount = round(($forwardShipping + $reverseShipping) * ($gstPercent / 100), 2);
+                        $totalDeduction = round($forwardShipping + $reverseShipping + $gstAmount, 2);
+                    }
                 }
             }
 

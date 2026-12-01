@@ -159,7 +159,7 @@ export default function PosterGeneratorCanvas({ product, onSavedMedia, notify })
         const salePrice = Number(product.website_sale_price || 0);
         const regPrice = Number(product.website_regular_price || salePrice);
         const discountPct = Number(product.discount_percent || 0);
-        const siteUrl = (typeof window !== 'undefined' ? window.location.host : 'riyanshliving.com') + `/products/${product.slug}`;
+        const siteUrl = (typeof window !== 'undefined' ? window.location.host : 'riyanshliving.in') + `/products/${product.slug}`;
 
         if (isLandscape) {
             // Left column: Product Photo Card

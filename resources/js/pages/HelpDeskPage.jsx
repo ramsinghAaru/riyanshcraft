@@ -23,41 +23,53 @@ const WEB_TOPICS = [
     {
         id: 'buyer',
         icon: Truck,
-        title: 'Orders, Delivery & Returns',
-        desc: 'Shiprocket & XpressBees AWB tracking, multi-atelier shipments, and 7-day replacement requests.',
+        title: 'Customers: Buying, Free Shipping & Returns',
+        desc: 'Free (₹0.00) checkout shipping, MRP-safe pricing, Store Wallet, 6-step tracking & 7-day replacements.',
         articles: [
             {
-                q: 'How does shipping work across multiple artisan studios?',
-                a: 'When your bag holds crafts from different studios, each workshop packs and ships its own sub-order directly from its regional craft cluster with individual tracking.',
+                q: 'How do pricing & Free Checkout Shipping (₹0.00) work for customers?',
+                a: 'Shipping allocation (₹70 base) and marketplace commission are built directly into the GST-inclusive Website Sale Price (capped strictly at or below Regular MRP). At checkout you see Free Shipping (₹0.00) with zero hidden delivery add-ons.',
             },
             {
-                q: 'How can I track my parcel or request a return?',
-                a: 'Visit Order Tracker (/account) using your buyer account to view live 5-step milestones, courier AWB links, and the inline Return / Replacement option.',
+                q: 'How does Customer Registration & the ₹100 Store Wallet Referral Bonus work?',
+                a: 'Register via Customer Sign Up (/register/customer) with your 18+ Date of Birth, mobile number, email, and Terms/DPDP consent. Entering a friend’s referral code credits ₹100 Store Wallet balance to both accounts for instant checkout savings.',
+            },
+            {
+                q: 'How can I track multi-atelier orders, cancel, or request a 7-day return?',
+                a: 'Multi-vendor carts split into per-workshop sub-orders with 6 live steps on Order Tracker (/track-order) and My Account (/account). You can cancel before dispatch, download GST Tax Invoices, or request a 7-day replacement for transit damage or defects.',
             },
         ],
     },
     {
         id: 'vendor',
         icon: Store,
-        title: 'Artisans, KYC & Onboarding',
-        desc: 'Vendor registration, studio approval timelines, zero-subscription platform charges, and bulk uploads.',
+        title: 'Vendors: Registration, 6 kg Limit & Bank Payouts',
+        desc: 'Zero-subscription KYC onboarding, 6 kg weight cap, Bank Transfer Amount & ₹157 return settlement.',
         articles: [
             {
-                q: 'How do independent makers open a shop on RIYANSH LIVING?',
-                a: 'Register via Open Your Atelier (/register/vendor) and submit business & KYC documents. Once approved by Super Admin, your shop goes live immediately with zero subscription fees.',
+                q: 'What is the Vendor Registration & Atelier Approval process?',
+                a: 'Submit your 18+ owner details, workshop address/PIN, optional GSTIN/PAN, and KYC document (PAN / GST / Aadhaar) at Open Your Atelier (/register/vendor). Verify contact OTP inside Vendor Studio; once approved by Super Admin, your storefront publishes immediately with ₹0 monthly subscription fee.',
             },
             {
-                q: 'Do approved vendors get automated courier manifests?',
-                a: 'Yes. All approved vendors unlock Shiprocket & XpressBees dispatch management, AWB tracking assignment, and printable studio shipping labels.',
+                q: 'How do product weight limits (6 kg), Selling Price & Bank Transfer Amount work?',
+                a: 'Vendors may upload handcrafted items weighing up to 6 kg (6,000 g). You enter Regular MRP and your Selling Price; the website automatically computes Website Sale Price (Selling Price + Shipping + Commission <= MRP), while Vendor Studio clearly shows your Selling Price and net Bank Transfer Amount.',
+            },
+            {
+                q: 'How do dispatch labels (4×6 PDF) and the ₹157 return deduction work?',
+                a: 'Accept incoming orders, mark consignments Ready to Pick, and print 4×6 shipping labels PDF — platform-managed logistics handles pickup and doorstep tracking. Delivered orders credit your Bank Transfer balance; post-dispatch customer returns deduct a fixed ₹157 return logistics fee.',
             },
         ],
     },
     {
         id: 'care',
         icon: ShieldCheck,
-        title: 'Craft Care & Authenticity',
-        desc: 'Seasoned hardwood care, natural 4mm macrame cotton maintenance, and provenance.',
+        title: 'Security, Payments, DPDP & Craft Care',
+        desc: 'Encrypted online checkout, API rate limits ("limit of hit"), DPDP data protection, and material care.',
         articles: [
+            {
+                q: 'How are online payments, account security & DPDP privacy protected?',
+                a: 'Online UPI, Cards, and NetBanking run through an encrypted PCI-DSS compliant gateway with zero card/PIN storage and automatic prepaid savings. riyanshliving.in enforces DPDP Act 2023 consent, role-scoped token expiry, OTP/login lockouts, and tiered request rate limits.',
+            },
             {
                 q: 'How should solid Sheesham & Teak decor be maintained?',
                 a: 'Wipe gently with a dry or slightly damp soft cotton cloth and apply cold-pressed beeswax or teak oil every 6 months to preserve natural grain.',
@@ -180,7 +192,10 @@ export default function HelpDeskPage() {
                         How can our Studio Desk assist you today?
                     </h1>
                     <p className="text-xs sm:text-sm text-white/80 max-w-2xl leading-relaxed">
-                        Search shipping guides, vendor onboarding steps, and material care — or raise a direct support ticket from anywhere on the web.
+                        Search shipping guides, pricing &amp; return rules, vendor onboarding steps, and material care — or raise a direct support ticket.{' '}
+                        <Link to="/pages/how-it-works" className="underline text-[#CEE9D9] font-semibold hover:text-white">
+                            Read How It Works &amp; Registration Process →
+                        </Link>
                     </p>
                     <div className="relative max-w-xl pt-2">
                         <Search className="w-4 h-4 text-[#727974] absolute left-4 top-1/2 -translate-y-1/2 mt-1" />
@@ -197,25 +212,19 @@ export default function HelpDeskPage() {
             {/* Quick Portal Links */}
             <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 <Link to={user ? panelLink : '/account?tab=support'} className="artisanal-card rounded-2xl p-6 hover:border-[#10271D]/40 transition space-y-2">
-                    <div className="w-10 h-10 rounded-xl bg-[#CEE9D9]/60 text-[#10271D] flex items-center justify-center">
-                        <Package className="w-5 h-5" />
-                    </div>
+                    <img src="/images/icons/orders.png" alt="" className="w-10 h-10 rounded-xl object-contain" />
                     <h2 className="font-serif text-xl font-semibold text-[#1B1C1C]">Buyer Help Desk</h2>
                     <p className="text-xs text-[#424844]">Track orders, inspect AWB courier milestones, and manage returns inside your Customer Portal.</p>
                 </Link>
 
-                <Link to={user?.primary_role === 'vendor' ? '/vendor/dashboard' : '/login'} className="artisanal-card rounded-2xl p-6 hover:border-[#765438]/50 transition space-y-2">
-                    <div className="w-10 h-10 rounded-xl bg-[#FFDCC2]/70 text-[#765438] flex items-center justify-center">
-                        <Store className="w-5 h-5" />
-                    </div>
-                    <h2 className="font-serif text-xl font-semibold text-[#1B1C1C]">Vendor Studio Desk</h2>
-                    <p className="text-xs text-[#424844]">Get help with catalogue approvals, GST customer invoices, KYC documents, and Shiprocket &amp; XpressBees dispatches.</p>
+                <Link to={user?.primary_role === 'vendor' ? '/vendor/dashboard' : '/register/vendor'} className="artisanal-card rounded-2xl p-6 hover:border-[#765438]/50 transition space-y-2">
+                    <img src="/images/icons/shops.png" alt="" className="w-10 h-10 rounded-xl object-contain" />
+                    <h2 className="font-serif text-xl font-semibold text-[#1B1C1C]">Vendor Studio &amp; Guide</h2>
+                    <p className="text-xs text-[#424844]">Get help with KYC onboarding, 6 kg listing rules, 4×6 label dispatches, Bank Transfer payouts, and ₹157 return settlements.</p>
                 </Link>
 
                 <a href="#web-ticket-form" className="artisanal-card rounded-2xl p-6 hover:border-[#10271D]/40 transition space-y-2">
-                    <div className="w-10 h-10 rounded-xl bg-[#F6F3F2] text-[#10271D] flex items-center justify-center">
-                        <Send className="w-5 h-5" />
-                    </div>
+                    <img src="/images/icons/support.png" alt="" className="w-10 h-10 rounded-xl object-contain" />
                     <h2 className="font-serif text-xl font-semibold text-[#1B1C1C]">Submit Direct Ticket</h2>
                     <p className="text-xs text-[#424844]">Receive a tracked TKT reference ID with responses straight from Indore Studio Operations.</p>
                 </a>

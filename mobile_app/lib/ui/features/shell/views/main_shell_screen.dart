@@ -1,0 +1,76 @@
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/app_state.dart';
+import '../../../core/theme.dart';
+import '../../../core/widgets/theme_png_icon.dart';
+
+class MainShellScreen extends StatelessWidget {
+  const MainShellScreen({
+    super.key,
+    required this.navigationShell,
+  });
+
+  final StatefulNavigationShell navigationShell;
+
+  @override
+  Widget build(BuildContext context) {
+    final appState = AppScope.of(context);
+    final user = appState.user;
+
+    return Scaffold(
+      body: navigationShell,
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: Colors.white,
+        indicatorColor: RiyanshTheme.mintPill,
+        selectedIndex: navigationShell.currentIndex,
+        onDestinationSelected: (idx) {
+          navigationShell.goBranch(
+            idx,
+            initialLocation: idx == navigationShell.currentIndex,
+          );
+        },
+        destinations: [
+          const NavigationDestination(
+            icon: Opacity(opacity: 0.78, child: ThemePngIcon('home', size: 24)),
+            selectedIcon: ThemePngIcon('home', size: 26),
+            label: 'Home',
+          ),
+          const NavigationDestination(
+            icon: Opacity(opacity: 0.78, child: ThemePngIcon('categories', size: 24)),
+            selectedIcon: ThemePngIcon('categories', size: 26),
+            label: 'Catalog',
+          ),
+          NavigationDestination(
+            icon: Badge.count(
+              count: appState.cartCount,
+              isLabelVisible: appState.cartCount > 0,
+              backgroundColor: RiyanshTheme.terracotta,
+              child: const Opacity(opacity: 0.78, child: ThemePngIcon('bag', size: 24)),
+            ),
+            selectedIcon: Badge.count(
+              count: appState.cartCount,
+              isLabelVisible: appState.cartCount > 0,
+              backgroundColor: RiyanshTheme.terracotta,
+              child: const ThemePngIcon('bag', size: 26),
+            ),
+            label: 'Bag',
+          ),
+          const NavigationDestination(
+            icon: Opacity(opacity: 0.78, child: ThemePngIcon('orders', size: 24)),
+            selectedIcon: ThemePngIcon('orders', size: 26),
+            label: 'Track',
+          ),
+          NavigationDestination(
+            icon: Opacity(
+              opacity: 0.78,
+              child: ThemePngIcon(user?.isVendor == true ? 'shops' : 'account', size: 24),
+            ),
+            selectedIcon: ThemePngIcon(user?.isVendor == true ? 'shops' : 'account', size: 26),
+            label: user?.isVendor == true ? 'Studio' : 'Account',
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -40,15 +40,16 @@ class WebhookController extends Controller
 
             return response()->json(['status' => 'ignored', 'event' => $event]);
         } catch (Throwable $e) {
-            return response()->json(['message' => $e->getMessage()], 400);
+            return response()->json(['message' => 'Webhook processing error.'], 400);
         }
     }
 
     public function courier(Request $request): JsonResponse
     {
+        $fallbackSecret = app()->environment('local', 'testing') ? 'rl-courier-webhook-secret' : '';
         $configuredSecret = (string) PlatformSetting::getValue(
             'courier_webhook_secret',
-            config('marketplace.courier_webhook_secret', 'rl-courier-webhook-secret')
+            config('marketplace.courier_webhook_secret', $fallbackSecret)
         );
         $incomingSecret = (string) $request->header('X-Courier-Webhook-Secret', '');
         if ($configuredSecret === '' || ! hash_equals($configuredSecret, $incomingSecret)) {

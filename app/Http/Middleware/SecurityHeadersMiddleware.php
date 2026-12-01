@@ -18,7 +18,7 @@ class SecurityHeadersMiddleware
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         $response->headers->set('X-Permitted-Cross-Domain-Policies', 'none');
         $response->headers->set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-        $response->headers->set('Cross-Origin-Resource-Policy', $request->is('api/*') ? 'same-origin' : 'same-site');
+        $response->headers->set('Cross-Origin-Resource-Policy', $request->is('storage/*') ? 'cross-origin' : 'same-site');
         $response->headers->set(
             'Permissions-Policy',
             'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com")'
@@ -50,7 +50,7 @@ class SecurityHeadersMiddleware
                 "font-src 'self' data: https://fonts.gstatic.com",
                 "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com{$devViteOrigins}",
                 "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com{$devViteOrigins}",
-                "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com{$devViteOrigins}",
+                "connect-src 'self' https://riyanshliving.in https://www.riyanshliving.in https://api.razorpay.com https://lumberjack.razorpay.com{$devViteOrigins}",
                 "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com",
             ]);
 
