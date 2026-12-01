@@ -21,6 +21,15 @@ api.interceptors.response.use(
         if (err.response?.status === 401) {
             localStorage.removeItem('rl_token');
         }
+        if (err.response?.status === 429) {
+            const retryAfter = err.response.data?.retry_after || err.response.headers?.['retry-after'] || 60;
+            if (!err.response.data || typeof err.response.data !== 'object') {
+                err.response.data = {};
+            }
+            if (!err.response.data.message) {
+                err.response.data.message = `Too many requests. Please wait ${retryAfter} seconds before trying again.`;
+            }
+        }
         return Promise.reject(err);
     }
 );

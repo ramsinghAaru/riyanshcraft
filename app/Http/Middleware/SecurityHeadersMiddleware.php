@@ -18,6 +18,7 @@ class SecurityHeadersMiddleware
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         $response->headers->set('X-Permitted-Cross-Domain-Policies', 'none');
         $response->headers->set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+        $response->headers->set('Cross-Origin-Resource-Policy', $request->is('api/*') ? 'same-origin' : 'same-site');
         $response->headers->set(
             'Permissions-Policy',
             'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com")'
@@ -28,7 +29,7 @@ class SecurityHeadersMiddleware
         }
 
         // Prevent sensitive authenticated API responses from sitting in shared browser/proxy caches
-        if ($request->is('api/v1/admin/*', 'api/v1/vendor/*', 'api/v1/customer/*', 'api/v1/auth/*')) {
+        if ($request->is('api/v1/admin/*', 'api/v1/vendor/*', 'api/v1/customer/*', 'api/v1/auth/*', 'api/v1/kyc-documents/*')) {
             $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
             $response->headers->set('Pragma', 'no-cache');
         }

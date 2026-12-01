@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ShieldCheck, Sparkles, Store, Truck, Award, PackageCheck } from 'lucide-react';
 import api, { formatINR } from '../api/client';
 import ProductCard from '../components/ProductCard';
+import RecentlyViewedSection from '../components/RecentlyViewedSection';
 import { sanitizeRichHtml } from '../components/RichTextEditor';
 import { applySeoMeta } from '../utils/seo';
 
@@ -407,6 +408,9 @@ export default function HomePage() {
                     </div>
                 </section>
             )}
+
+            {/* Recently Viewed Crafts */}
+            <RecentlyViewedSection />
 
             {/* Dark Forest Green Atelier CTA Banner */}
             <section className="max-w-[1440px] mx-auto px-4 lg:px-10 py-6">

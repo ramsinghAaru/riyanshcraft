@@ -28,6 +28,11 @@ class User extends Authenticatable
         'city',
         'state',
         'pincode',
+        'date_of_birth',
+        'terms_accepted_at',
+        'wallet_balance',
+        'referral_code',
+        'referred_by_user_id',
         'email_verified_at',
         'phone_verified_at',
     ];
@@ -40,6 +45,9 @@ class User extends Authenticatable
     protected function casts(): array
     {
         return [
+            'date_of_birth' => 'date:Y-m-d',
+            'terms_accepted_at' => 'datetime',
+            'wallet_balance' => 'float',
             'email_verified_at' => 'datetime',
             'phone_verified_at' => 'datetime',
             'password' => 'hashed',
@@ -84,6 +92,21 @@ class User extends Authenticatable
     public function supportTickets(): HasMany
     {
         return $this->hasMany(SupportTicket::class);
+    }
+
+    public function walletTransactions(): HasMany
+    {
+        return $this->hasMany(WalletTransaction::class);
+    }
+
+    public function ensureReferralCode(): string
+    {
+        if (! $this->referral_code) {
+            $base = 'RL' . str_pad((string) $this->id, 3, '0', STR_PAD_LEFT) . strtoupper(substr(md5($this->email . $this->id), 0, 4));
+            $this->update(['referral_code' => $base]);
+        }
+
+        return (string) $this->referral_code;
     }
 
     public function hasRole(string ...$roleNames): bool

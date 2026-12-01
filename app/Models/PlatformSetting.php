@@ -105,6 +105,8 @@ class PlatformSetting extends Model
             // Shipping & Commerce
             'standard_shipping_fee' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Standard Shipping Fee (₹ per studio)', 'default' => '60'],
             'express_shipping_fee' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Express Shipping Fee (₹ per studio)', 'default' => '120'],
+            'return_courier_gst_sac_code' => ['group' => 'commerce', 'type' => 'string', 'label' => 'Shipped Order Return Courier GST SAC Code', 'default' => '996511'],
+            'return_courier_gst_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Shipped Order Return Shipping GST (%)', 'default' => '18'],
             'platform_price_flat' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Website Platform Price Add-on (₹ flat added per unit on website)', 'default' => '0'],
             'platform_price_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Website Platform Markup (% added to product price on website)', 'default' => '0'],
             'online_payment_discount_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Online Payment Discount (% on Product Total)', 'default' => '5'],

@@ -1,10 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Award, Eye, EyeOff, ShieldCheck, Store } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { applySeoMeta } from '../utils/seo';
 
 export function LoginPage() {
+    useEffect(() => {
+        applySeoMeta({
+            title: 'Sign In — Patron, Artisan & Admin Access | RIYANSH LIVING',
+            description: 'Sign in to your RIYANSH LIVING customer, artisan vendor studio, or admin console account.',
+            keywords: 'login, sign in, vendor login, customer account, Riyansh Living',
+            canonicalPath: '/login',
+            noindex: true,
+        });
+    }, []);
     const { login, notify } = useAuth();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -99,9 +109,14 @@ export function LoginPage() {
                             />
                         </div>
                         <div>
-                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
-                                Password
-                            </label>
+                            <div className="flex items-center justify-between mb-1.5">
+                                <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844]">
+                                    Password
+                                </label>
+                                <Link to="/forgot-password" className="text-[11px] font-semibold text-[#765438] hover:text-[#10271D] underline underline-offset-4">
+                                    Forgot Password?
+                                </Link>
+                            </div>
                             <div className="relative">
                                 <input
                                     type={showPwd ? 'text' : 'password'}
@@ -143,21 +158,44 @@ export function LoginPage() {
     );
 }
 
+function getMaxAdultDob() {
+    const now = new Date();
+    const adult = new Date(now.getFullYear() - 18, now.getMonth(), now.getDate());
+    const y = adult.getFullYear();
+    const m = String(adult.getMonth() + 1).padStart(2, '0');
+    const d = String(adult.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
 export function CustomerRegisterPage() {
+    useEffect(() => {
+        applySeoMeta({
+            title: 'Create Customer Account — RIYANSH LIVING',
+            description: 'Create your free RIYANSH LIVING account to track artisan orders, save wishlist crafts, and earn referral wallet rewards.',
+            keywords: 'customer signup, create account, handmade home decor India, Riyansh Living',
+            canonicalPath: '/register/customer',
+            noindex: true,
+        });
+    }, []);
     const { refreshMe, notify } = useAuth();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
+    const maxAdultDob = getMaxAdultDob();
     const [form, setForm] = useState({
-        name: '', email: '', phone: '', password: '', password_confirmation: '', address_line_1: '', city: '', state: '', pincode: '',
+        name: '', email: '', phone: '', date_of_birth: '', password: '', password_confirmation: '', address_line_1: '', city: '', state: '', pincode: '', referral_code: searchParams.get('ref') || '',
     });
     const [showPwd, setShowPwd] = useState(false);
-    const [acceptedTerms, setAcceptedTerms] = useState(true);
+    const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const submit = async (e) => {
         e.preventDefault();
         if (form.name.trim().length < 2) {
             notify('Please enter your full name.', 'error');
+            return;
+        }
+        if (!form.date_of_birth || form.date_of_birth > maxAdultDob) {
+            notify('You must be at least 18 years old to create an account.', 'error');
             return;
         }
         if (!/^[6-9]\d{9}$/.test(form.phone.trim())) {
@@ -177,12 +215,15 @@ export function CustomerRegisterPage() {
             return;
         }
         if (!acceptedTerms) {
-            notify('Please accept Terms & Privacy Policy to create an account.', 'error');
+            notify('Please accept Terms & Conditions and Privacy Policy to create an account.', 'error');
             return;
         }
         setBusy(true);
         try {
-            const { data } = await api.post('/auth/register/customer', form);
+            const { data } = await api.post('/auth/register/customer', {
+                ...form,
+                accept_terms: acceptedTerms ? '1' : '',
+            });
             localStorage.setItem('rl_token', data.token);
             await refreshMe();
             notify('Customer account created! Welcome to RIYANSH LIVING.');
@@ -210,7 +251,6 @@ export function CustomerRegisterPage() {
                 <div className="text-center space-y-1">
                     <div className="text-[11px] uppercase tracking-[0.12em] font-semibold text-[#765438]">Patron Registry</div>
                     <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C]">Create Customer Account</h1>
-                    <p className="text-xs text-[#424844]">Sign up for curated wishlists, pincode shipping quotes, 5% prepaid discount, and GST invoices.</p>
                 </div>
                 <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="sm:col-span-2">
@@ -225,6 +265,14 @@ export function CustomerRegisterPage() {
                         <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Mobile Number *</label>
                         <input required maxLength={10} placeholder="10-digit mobile number" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
                     </div>
+                    <div>
+                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Date of Birth (18+ Only) *</label>
+                        <input required type="date" max={maxAdultDob} value={form.date_of_birth} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                    </div>
+                    <div>
+                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">PIN Code (Optional)</label>
+                        <input maxLength={6} placeholder="6-digit Indian PIN code" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
+                    </div>
                     <div className="sm:col-span-2">
                         <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Delivery Street Address (Optional)</label>
                         <input placeholder="House / Flat, Street, Landmark" value={form.address_line_1} onChange={(e) => setForm({ ...form, address_line_1: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
@@ -236,10 +284,6 @@ export function CustomerRegisterPage() {
                     <div>
                         <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">State</label>
                         <input placeholder="e.g. Rajasthan" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div className="sm:col-span-2">
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">PIN Code (Optional)</label>
-                        <input maxLength={6} placeholder="6-digit Indian PIN code" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
                     </div>
                     <div>
                         <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Password (min 8 chars) *</label>
@@ -253,6 +297,10 @@ export function CustomerRegisterPage() {
                     <div>
                         <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Confirm Password *</label>
                         <input required minLength={8} type={showPwd ? 'text' : 'password'} placeholder="Re-enter password" value={form.password_confirmation} onChange={(e) => setForm({ ...form, password_confirmation: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                    </div>
+                    <div className="sm:col-span-2">
+                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#765438] mb-1">Referral Code (Optional — Get ₹100 Wallet Bonus)</label>
+                        <input placeholder="e.g. RL003A1B2" value={form.referral_code} onChange={(e) => setForm({ ...form, referral_code: e.target.value.toUpperCase() })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2 text-sm font-mono uppercase focus:outline-none focus:border-[#263D32]" />
                     </div>
                     <label className="sm:col-span-2 flex items-start gap-2 text-xs text-[#424844]">
                         <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 accent-[#10271D]" />
@@ -273,13 +321,24 @@ export function CustomerRegisterPage() {
 }
 
 export function VendorRegisterPage() {
+    useEffect(() => {
+        applySeoMeta({
+            title: 'Open Your Digital Craft Studio (Vendor Registration) — RIYANSH LIVING',
+            description: 'Register your Indian craft studio or artisan workshop on RIYANSH LIVING and sell handmade woodwork & macrame pan-India.',
+            keywords: 'vendor registration, sell handicrafts online, artisan seller onboarding, Riyansh Living',
+            canonicalPath: '/register/vendor',
+            noindex: true,
+        });
+    }, []);
     const { refreshMe, notify } = useAuth();
     const navigate = useNavigate();
+    const maxAdultDob = getMaxAdultDob();
     const [form, setForm] = useState({
         full_name: '',
         business_name: '',
         email: '',
         mobile_number: '',
+        date_of_birth: '',
         password: '',
         password_confirmation: '',
         business_address: '',
@@ -292,12 +351,17 @@ export function VendorRegisterPage() {
         kyc_document_type: 'PAN Card',
     });
     const [files, setFiles] = useState({ profile_image: null, business_logo: null, kyc_document: null });
+    const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [busy, setBusy] = useState(false);
 
     const submit = async (e) => {
         e.preventDefault();
         if (form.full_name.trim().length < 2 || form.business_name.trim().length < 2) {
             notify('Full name and Business / Atelier name are required.', 'error');
+            return;
+        }
+        if (!form.date_of_birth || form.date_of_birth > maxAdultDob) {
+            notify('You must be at least 18 years old to register as a vendor.', 'error');
             return;
         }
         if (!/^[6-9]\d{9}$/.test(form.mobile_number.trim())) {
@@ -324,11 +388,16 @@ export function VendorRegisterPage() {
             notify('PAN Number must match standard 10-character format (e.g. ABCDE1234F).', 'error');
             return;
         }
+        if (!acceptedTerms) {
+            notify('Please accept Terms & Conditions and Privacy Policy to register.', 'error');
+            return;
+        }
         setBusy(true);
         const fd = new FormData();
         Object.entries(form).forEach(([k, v]) => {
             if (v !== '') fd.append(k, v);
         });
+        fd.append('accept_terms', acceptedTerms ? '1' : '');
         if (files.profile_image) fd.append('profile_image', files.profile_image);
         if (files.business_logo) fd.append('business_logo', files.business_logo);
         if (files.kyc_document) fd.append('kyc_document', files.kyc_document);
@@ -385,14 +454,9 @@ export function VendorRegisterPage() {
                         <input required maxLength={10} placeholder="10-digit mobile number" value={form.mobile_number} onChange={(e) => setForm({ ...form, mobile_number: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
                     </div>
                     <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Password (min 8 chars) *</label>
-                        <input required minLength={8} type="password" placeholder="Create password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Date of Birth (18+ Only) *</label>
+                        <input required type="date" max={maxAdultDob} value={form.date_of_birth} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
                     </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Confirm Password *</label>
-                        <input required minLength={8} type="password" placeholder="Re-enter password" value={form.password_confirmation} onChange={(e) => setForm({ ...form, password_confirmation: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-
                     <div>
                         <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business Type *</label>
                         <select value={form.business_type} onChange={(e) => setForm({ ...form, business_type: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]">
@@ -403,6 +467,14 @@ export function VendorRegisterPage() {
                         </select>
                     </div>
                     <div>
+                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Password (min 8 chars) *</label>
+                        <input required minLength={8} type="password" placeholder="Create password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                    </div>
+                    <div>
+                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Confirm Password *</label>
+                        <input required minLength={8} type="password" placeholder="Re-enter password" value={form.password_confirmation} onChange={(e) => setForm({ ...form, password_confirmation: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                    </div>
+                    <div className="sm:col-span-2">
                         <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Workshop PIN Code *</label>
                         <input required maxLength={6} placeholder="6-digit PIN code" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
                     </div>
@@ -442,10 +514,207 @@ export function VendorRegisterPage() {
                         <input type="file" accept=".pdf,image/*" onChange={(e) => setFiles({ ...files, kyc_document: e.target.files[0] })} className="text-xs w-full" />
                     </div>
 
+                    <label className="sm:col-span-2 flex items-start gap-2 text-xs text-[#424844]">
+                        <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 accent-[#10271D]" />
+                        <span>
+                            I confirm that I am <strong>18+ years old</strong> and agree to the <Link to="/pages/terms-conditions" className="underline text-[#10271D]">Terms &amp; Conditions</Link> and <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link>.
+                        </span>
+                    </label>
+
                     <button type="submit" disabled={busy} className="sm:col-span-2 rounded bg-[#10271D] text-white py-3.5 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] transition">
                         {busy ? 'Submitting Application...' : 'Submit Vendor Atelier Registration →'}
                     </button>
                 </form>
+            </div>
+        </div>
+    );
+}
+
+export function ForgotPasswordPage() {
+    useEffect(() => {
+        applySeoMeta({
+            title: 'Reset Password — RIYANSH LIVING',
+            description: 'Recover and reset access to your RIYANSH LIVING customer or vendor studio account.',
+            keywords: 'forgot password, reset password, account recovery, Riyansh Living',
+            canonicalPath: '/forgot-password',
+            noindex: true,
+        });
+    }, []);
+    const { notify } = useAuth();
+    const navigate = useNavigate();
+    const [step, setStep] = useState(1);
+    const [identifier, setIdentifier] = useState('');
+    const [token, setToken] = useState('');
+    const [password, setPassword] = useState('');
+    const [passwordConfirmation, setPasswordConfirmation] = useState('');
+    const [showPwd, setShowPwd] = useState(false);
+    const [devHint, setDevHint] = useState('');
+    const [busy, setBusy] = useState(false);
+
+    const requestCode = async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+            const { data } = await api.post('/auth/forgot-password', { identifier: identifier.trim() });
+            notify(data.message || 'Password reset code issued!');
+            setDevHint(data.dev_reset_code || '');
+            setStep(2);
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to process reset request.', 'error');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const submitReset = async (e) => {
+        e.preventDefault();
+        if (password !== passwordConfirmation) {
+            notify('Passwords do not match.', 'error');
+            return;
+        }
+        setBusy(true);
+        try {
+            const { data } = await api.post('/auth/reset-password', {
+                identifier: identifier.trim(),
+                token: token.trim(),
+                password,
+                password_confirmation: passwordConfirmation,
+            });
+            notify(data.message || 'Password updated cleanly!');
+            navigate('/login');
+        } catch (err) {
+            notify(err.response?.data?.message || 'Could not reset password.', 'error');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="max-w-lg mx-auto px-4 py-12">
+            <div className="artisanal-card rounded-lg p-7 sm:p-10 space-y-6">
+                <div className="border-b border-[#F0EDED] pb-4 text-center space-y-1.5">
+                    <div className="text-[11px] uppercase tracking-[0.14em] text-[#765438] font-semibold">Account Recovery</div>
+                    <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C]">Reset Your Password</h1>
+                    <p className="text-xs text-[#424844]">
+                        {step === 1
+                            ? 'Enter your registered email or mobile number to receive a 6-digit reset code.'
+                            : 'Enter the 6-digit verification code and choose a strong new password.'}
+                    </p>
+                </div>
+
+                {step === 1 ? (
+                    <form onSubmit={requestCode} className="space-y-4">
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
+                                Registered Email or Mobile *
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={identifier}
+                                onChange={(e) => setIdentifier(e.target.value)}
+                                placeholder="you@example.com or 10-digit phone"
+                                className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]"
+                            />
+                        </div>
+                        <button
+                            type="submit"
+                            disabled={busy}
+                            className="w-full rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] disabled:opacity-60 transition"
+                        >
+                            {busy ? 'Sending Reset Code...' : 'Send 6-Digit Reset Code →'}
+                        </button>
+                    </form>
+                ) : (
+                    <form onSubmit={submitReset} className="space-y-4">
+                        {devHint && (
+                            <div className="rounded border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                                Local Sandbox Reset Code: <strong className="font-mono">{devHint}</strong>
+                            </div>
+                        )}
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
+                                Account Email / Phone
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={identifier}
+                                onChange={(e) => setIdentifier(e.target.value)}
+                                className="w-full rounded border border-[#E9DFD0] bg-[#FAF6F0] px-4 py-2.5 text-sm"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
+                                6-Digit Reset Code *
+                            </label>
+                            <input
+                                type="text"
+                                required
+                                value={token}
+                                onChange={(e) => setToken(e.target.value)}
+                                placeholder="Enter 6-digit code"
+                                className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono tracking-widest"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
+                                New Password (Min 8 chars) *
+                            </label>
+                            <div className="relative">
+                                <input
+                                    type={showPwd ? 'text' : 'password'}
+                                    required
+                                    minLength={8}
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                    className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] pl-4 pr-10 py-2.5 text-sm"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPwd((v) => !v)}
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#727974]"
+                                    aria-label="Toggle password visibility"
+                                >
+                                    {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
+                            </div>
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
+                                Confirm New Password *
+                            </label>
+                            <input
+                                type="password"
+                                required
+                                minLength={8}
+                                value={passwordConfirmation}
+                                onChange={(e) => setPasswordConfirmation(e.target.value)}
+                                className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm"
+                            />
+                        </div>
+                        <div className="flex gap-2">
+                            <button
+                                type="submit"
+                                disabled={busy}
+                                className="flex-1 rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] disabled:opacity-60"
+                            >
+                                {busy ? 'Updating...' : 'Reset Password →'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setStep(1)}
+                                className="px-4 rounded border border-[#E9DFD0] bg-white text-xs font-semibold text-[#424844]"
+                            >
+                                Resend
+                            </button>
+                        </div>
+                    </form>
+                )}
+
+                <div className="text-center text-xs text-[#424844] pt-3 border-t border-[#F0EDED]">
+                    Remember your password? <Link to="/login" className="text-[#10271D] font-semibold underline underline-offset-4">Back to Sign In</Link>
+                </div>
             </div>
         </div>
     );

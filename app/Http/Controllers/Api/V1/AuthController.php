@@ -12,33 +12,46 @@ use App\Models\VendorKycDocument;
 use App\Models\VendorProfile;
 use App\Notifications\MarketplaceAlertNotification;
 use App\Services\MediaStorageService;
+use App\Services\OrderService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 
 class AuthController extends Controller
 {
     public function __construct(
-        protected MediaStorageService $mediaStorage
+        protected MediaStorageService $mediaStorage,
+        protected OrderService $orderService
     ) {}
     public function registerCustomer(Request $request): JsonResponse
     {
+        $maxAdultDob = Carbon::now('Asia/Kolkata')->subYears(18)->toDateString();
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'email' => ['required', 'email', 'max:150', 'unique:users,email'],
             'phone' => ['required', 'string', 'max:20', 'unique:users,phone'],
             'password' => ['required', 'confirmed', Password::min(8)],
+            'date_of_birth' => ['required', 'date', 'before_or_equal:' . $maxAdultDob],
+            'accept_terms' => ['accepted'],
             'city' => ['nullable', 'string', 'max:100'],
             'state' => ['nullable', 'string', 'max:100'],
             'pincode' => ['nullable', 'string', 'max:15'],
             'address_line_1' => ['nullable', 'string', 'max:255'],
+            'referral_code' => ['nullable', 'string', 'max:30'],
+        ], [
+            'date_of_birth.before_or_equal' => 'You must be at least 18 years old to register.',
+            'accept_terms.accepted' => 'You must accept the Terms & Conditions and Privacy Policy.',
         ]);
 
         $user = DB::transaction(function () use ($validated) {
+            $nowIst = Carbon::now('Asia/Kolkata');
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
@@ -49,9 +62,38 @@ class AuthController extends Controller
                 'city' => $validated['city'] ?? null,
                 'state' => $validated['state'] ?? null,
                 'pincode' => $validated['pincode'] ?? null,
-                'email_verified_at' => Carbon::now('Asia/Kolkata'),
+                'date_of_birth' => $validated['date_of_birth'],
+                'terms_accepted_at' => $nowIst,
+                'email_verified_at' => $nowIst,
             ]);
             $user->assignRole('customer');
+            $user->ensureReferralCode();
+
+            if (! empty($validated['referral_code'])) {
+                $referrer = User::where('referral_code', strtoupper(trim($validated['referral_code'])))
+                    ->where('id', '!=', $user->id)
+                    ->first();
+                if ($referrer) {
+                    $user->update(['referred_by_user_id' => $referrer->id]);
+                    $bonus = max(0.0, (float) \App\Models\PlatformSetting::getValue('referral_bonus_amount', 100.0));
+                    if ($bonus > 0) {
+                        $this->orderService->creditWallet(
+                            $user,
+                            $bonus,
+                            'referral_bonus',
+                            "Welcome referral bonus from {$referrer->name}",
+                            $referrer->referral_code
+                        );
+                        $this->orderService->creditWallet(
+                            $referrer,
+                            $bonus,
+                            'referral_bonus',
+                            "Referral reward for inviting {$user->name}",
+                            $user->referral_code
+                        );
+                    }
+                }
+            }
 
             if (! empty($validated['pincode']) || ! empty($validated['address_line_1'])) {
                 CustomerAddress::create([
@@ -70,7 +112,7 @@ class AuthController extends Controller
             return $user;
         });
 
-        $token = $user->createToken('customer-spa')->plainTextToken;
+        $token = $this->issueRoleToken($user, 'customer-spa');
 
         return response()->json([
             'message' => 'Welcome to RIYANSH LIVING! Your customer account is ready.',
@@ -81,12 +123,16 @@ class AuthController extends Controller
 
     public function registerVendor(Request $request): JsonResponse
     {
+        $maxAdultDob = Carbon::now('Asia/Kolkata')->subYears(18)->toDateString();
+
         $validated = $request->validate([
             'full_name' => ['required', 'string', 'max:150'],
             'business_name' => ['required', 'string', 'max:180'],
             'email' => ['required', 'email', 'max:150', 'unique:users,email'],
             'mobile_number' => ['required', 'string', 'max:20', 'unique:users,phone'],
             'password' => ['required', 'confirmed', Password::min(8)],
+            'date_of_birth' => ['required', 'date', 'before_or_equal:' . $maxAdultDob],
+            'accept_terms' => ['accepted'],
             'business_address' => ['required', 'string', 'max:500'],
             'city' => ['required', 'string', 'max:100'],
             'state' => ['required', 'string', 'max:100'],
@@ -98,6 +144,9 @@ class AuthController extends Controller
             'business_logo' => ['nullable', 'image', 'max:2048'],
             'kyc_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:4096'],
             'kyc_document_type' => ['nullable', 'string', 'max:60'],
+        ], [
+            'date_of_birth.before_or_equal' => 'You must be at least 18 years old to register as a vendor.',
+            'accept_terms.accepted' => 'You must accept the Terms & Conditions and Privacy Policy.',
         ]);
 
         $result = DB::transaction(function () use ($request, $validated) {
@@ -120,6 +169,8 @@ class AuthController extends Controller
                 'city' => $validated['city'],
                 'state' => $validated['state'],
                 'pincode' => $validated['pincode'],
+                'date_of_birth' => $validated['date_of_birth'],
+                'terms_accepted_at' => Carbon::now('Asia/Kolkata'),
             ]);
             $user->assignRole('vendor');
 
@@ -207,7 +258,7 @@ class AuthController extends Controller
             return compact('user', 'vendor', 'verificationCode');
         });
 
-        $token = $result['user']->createToken('vendor-spa')->plainTextToken;
+        $token = $this->issueRoleToken($result['user'], 'vendor-spa');
 
         return response()->json([
             'message' => 'Vendor registration submitted. Please verify your email/mobile and await Super Admin approval.',
@@ -230,10 +281,21 @@ class AuthController extends Controller
             return response()->json(['message' => 'Vendor profile not found.'], 404);
         }
 
-        if ($vendor->verification_code !== $validated['code']) {
+        $verifyFailKey = 'verify_contact_fail:' . $user->id;
+        if (RateLimiter::tooManyAttempts($verifyFailKey, 5)) {
+            $seconds = RateLimiter::availableIn($verifyFailKey);
+            return response()->json([
+                'message' => "Too many invalid verification attempts. Please try again in {$seconds} seconds.",
+                'retry_after' => $seconds,
+            ], 429);
+        }
+
+        if (! $vendor->verification_code || ! hash_equals((string) $vendor->verification_code, trim($validated['code']))) {
+            RateLimiter::hit($verifyFailKey, 900);
             return response()->json(['message' => 'Invalid verification code.'], 422);
         }
 
+        RateLimiter::clear($verifyFailKey);
         $now = Carbon::now('Asia/Kolkata');
         $user->update(['email_verified_at' => $now, 'phone_verified_at' => $now]);
         $vendor->update([
@@ -251,21 +313,40 @@ class AuthController extends Controller
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'email' => ['required', 'string'],
-            'password' => ['required', 'string'],
+            'email' => ['required', 'string', 'max:160'],
+            'password' => ['required', 'string', 'max:200'],
         ]);
 
+        $identifier = strtolower(trim($validated['email']));
+        $lockKey = 'login_fail:' . sha1($identifier . '|' . $request->ip());
+
+        if (RateLimiter::tooManyAttempts($lockKey, 5)) {
+            $seconds = RateLimiter::availableIn($lockKey);
+            ActivityLog::record(
+                null,
+                'auth.login_locked',
+                null,
+                'Locked out brute-force login attempts for ' . substr($identifier, 0, 120) . ' from IP ' . $request->ip()
+            );
+
+            return response()->json([
+                'message' => "Too many failed login attempts. Sign-in temporarily locked for {$seconds} seconds.",
+                'retry_after' => $seconds,
+            ], 429);
+        }
+
         $user = User::with('roles')
-            ->where('email', $validated['email'])
-            ->orWhere('phone', $validated['email'])
+            ->where('email', trim($validated['email']))
+            ->orWhere('phone', trim($validated['email']))
             ->first();
 
         if (! $user || ! Hash::check($validated['password'], $user->password)) {
+            RateLimiter::hit($lockKey, 900);
             ActivityLog::record(
                 $user?->id,
                 'auth.login_failed',
                 $user,
-                'Failed login attempt for identifier: ' . substr($validated['email'], 0, 120) . ' from IP ' . $request->ip()
+                'Failed login attempt for identifier: ' . substr($identifier, 0, 120) . ' from IP ' . $request->ip()
             );
 
             return response()->json(['message' => 'Invalid login credentials.'], 401);
@@ -275,8 +356,9 @@ class AuthController extends Controller
             return response()->json(['message' => 'Your account is suspended or inactive. Please contact support via our Help Desk (/help-desk).'], 403);
         }
 
-        $token = $user->createToken('riyansh-spa')->plainTextToken;
-        ActivityLog::record($user->id, 'auth.login', $user, 'User signed in');
+        RateLimiter::clear($lockKey);
+        $token = $this->issueRoleToken($user, 'riyansh-spa');
+        ActivityLog::record($user->id, 'auth.login', $user, 'User signed in from IP ' . $request->ip());
 
         return response()->json([
             'token' => $token,
@@ -291,11 +373,46 @@ class AuthController extends Controller
         ]);
     }
 
+    public function sessions(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $currentId = $user->currentAccessToken()?->id;
+        $tokens = $user->tokens()
+            ->latest()
+            ->limit(25)
+            ->get()
+            ->map(fn ($t) => [
+                'id' => $t->id,
+                'name' => $t->name,
+                'last_used_at' => $t->last_used_at?->toIso8601String(),
+                'expires_at' => $t->expires_at?->toIso8601String(),
+                'created_at' => $t->created_at?->toIso8601String(),
+                'is_current' => $currentId !== null && (int) $t->id === (int) $currentId,
+            ]);
+
+        return response()->json([
+            'active_sessions_count' => $user->tokens()->count(),
+            'sessions' => $tokens,
+        ]);
+    }
+
     public function logout(Request $request): JsonResponse
     {
         $request->user()->currentAccessToken()?->delete();
 
         return response()->json(['message' => 'Signed out successfully.']);
+    }
+
+    public function logoutAll(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $revoked = $user->tokens()->delete();
+        ActivityLog::record($user->id, 'auth.logout_all', $user, "Signed out all active sessions ({$revoked} tokens revoked)");
+
+        return response()->json([
+            'message' => 'Signed out from all active devices cleanly.',
+            'revoked_tokens' => $revoked,
+        ]);
     }
 
     public function updateProfile(Request $request): JsonResponse
@@ -331,9 +448,139 @@ class AuthController extends Controller
         }
 
         $user->update(['password' => $validated['password']]);
-        ActivityLog::record($user->id, 'auth.password_changed', $user, 'User changed account password');
+        $currentTokenId = $user->currentAccessToken()?->id;
+        if ($currentTokenId) {
+            $user->tokens()->where('id', '!=', $currentTokenId)->delete();
+        }
+        ActivityLog::record($user->id, 'auth.password_changed', $user, 'User changed account password and revoked other sessions');
 
-        return response()->json(['message' => 'Password updated cleanly.']);
+        return response()->json(['message' => 'Password updated and other sessions signed out cleanly.']);
+    }
+
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'identifier' => ['required', 'string', 'max:160'],
+        ]);
+
+        $raw = trim($validated['identifier']);
+        $user = User::where('email', $raw)
+            ->orWhere('phone', $raw)
+            ->first();
+
+        if (! $user) {
+            return response()->json([
+                'message' => 'If an account matches that email or mobile number, a 6-digit password reset code has been issued.',
+            ]);
+        }
+
+        RateLimiter::clear('reset_otp_fail:' . sha1(strtolower($raw)));
+        RateLimiter::clear('reset_otp_fail:' . sha1(strtolower($user->email)));
+
+        $code = (string) random_int(100000, 999999);
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => $user->email],
+            [
+                'token' => Hash::make($code),
+                'created_at' => Carbon::now('Asia/Kolkata'),
+            ]
+        );
+
+        $brand = config('marketplace.brand_name', 'RIYANSH LIVING');
+        try {
+            Mail::raw(
+                "Hello {$user->name},\n\nYour {$brand} password reset code is: {$code}\nThis code expires in 30 minutes.\n\nIf you did not request this, ignore this email.",
+                function ($msg) use ($user, $brand) {
+                    $msg->to($user->email)->subject("{$brand} Password Reset Code");
+                }
+            );
+        } catch (\Throwable) {
+            // Mail transport may not be configured in offline/sandbox environments; keep DB token valid.
+        }
+
+        ActivityLog::record($user->id, 'auth.password_reset_requested', $user, 'Requested password reset code');
+
+        $payload = [
+            'message' => 'A 6-digit password reset code has been sent to your registered email address.',
+        ];
+
+        // Expose reset code ONLY when running tests or using non-production log/array mail driver
+        if (app()->environment('local', 'testing') && in_array(config('mail.default'), ['log', 'array'], true)) {
+            $payload['dev_reset_code'] = $code;
+        }
+
+        return response()->json($payload);
+    }
+
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'identifier' => ['required', 'string', 'max:160'],
+            'token' => ['required', 'string', 'max:40'],
+            'password' => ['required', 'confirmed', Password::min(8)],
+        ]);
+
+        $raw = trim($validated['identifier']);
+        $failKey = 'reset_otp_fail:' . sha1(strtolower($raw));
+
+        if (RateLimiter::tooManyAttempts($failKey, 5)) {
+            $seconds = RateLimiter::availableIn($failKey);
+            return response()->json([
+                'message' => "Too many invalid reset attempts. Please request a new reset code after {$seconds} seconds.",
+                'retry_after' => $seconds,
+            ], 429);
+        }
+
+        $user = User::where('email', $raw)
+            ->orWhere('phone', $raw)
+            ->first();
+
+        if (! $user) {
+            RateLimiter::hit($failKey, 900);
+            return response()->json(['message' => 'Invalid reset request or account not found.'], 422);
+        }
+
+        $record = DB::table('password_reset_tokens')->where('email', $user->email)->first();
+        if (! $record || ! Hash::check(trim($validated['token']), $record->token)) {
+            RateLimiter::hit($failKey, 900);
+            if (RateLimiter::tooManyAttempts($failKey, 5)) {
+                DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+                return response()->json([
+                    'message' => 'Too many invalid reset code attempts. Reset code invalidated — please request a new code.',
+                    'retry_after' => RateLimiter::availableIn($failKey),
+                ], 429);
+            }
+            return response()->json(['message' => 'Invalid password reset code.'], 422);
+        }
+
+        if ($record->created_at && Carbon::parse($record->created_at, 'Asia/Kolkata')->addMinutes(30)->isPast()) {
+            DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+
+            return response()->json(['message' => 'Reset code has expired. Please request a new code.'], 422);
+        }
+
+        RateLimiter::clear($failKey);
+        $user->update(['password' => $validated['password']]);
+        DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+        $user->tokens()->delete();
+
+        ActivityLog::record($user->id, 'auth.password_reset', $user, 'Password reset completed via reset token');
+
+        return response()->json([
+            'message' => 'Password reset successful! You can now sign in with your new password.',
+        ]);
+    }
+
+    protected function issueRoleToken(User $user, string $deviceName): string
+    {
+        $user->loadMissing('roles');
+        $expiresAt = match (true) {
+            $user->hasRole('super_admin') => Carbon::now()->addHours(12),
+            $user->hasRole('vendor') => Carbon::now()->addHours(24),
+            default => Carbon::now()->addDays(7),
+        };
+
+        return $user->createToken($deviceName, ['*'], $expiresAt)->plainTextToken;
     }
 
     protected function formatUserPayload(User $user): array
@@ -352,6 +599,10 @@ class AuthController extends Controller
             'city' => $user->city,
             'state' => $user->state,
             'pincode' => $user->pincode,
+            'date_of_birth' => $user->date_of_birth?->format('Y-m-d'),
+            'terms_accepted_at' => $user->terms_accepted_at?->toIso8601String(),
+            'wallet_balance' => (float) ($user->wallet_balance ?? 0),
+            'referral_code' => $user->ensureReferralCode(),
             'roles' => $user->roles->pluck('name')->values(),
             'primary_role' => $user->primaryRole(),
             'vendor_profile' => $vendor ? [

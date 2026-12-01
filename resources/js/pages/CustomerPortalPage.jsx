@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
     CheckCircle2,
     Heart,
@@ -16,31 +16,113 @@ import {
     Trash2,
     Truck,
     User,
+    Wallet,
     X,
 } from 'lucide-react';
 import api, { formatINR, formatIST, getWebsitePrices } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import HelpDeskPanel from '../components/HelpDeskPanel';
+import { applySeoMeta } from '../utils/seo';
+
+const CUSTOMER_TABS = new Set(['orders', 'wallet', 'wishlist', 'profile', 'support']);
+
+const CUSTOMER_TAB_SEO = {
+    orders: {
+        title: 'My Orders & Courier Tracking — My Account | RIYANSH LIVING',
+        description: 'View all placed craft orders, courier AWB updates, GST invoices, and return requests on RIYANSH LIVING.',
+        keywords: 'my orders, order tracking, courier AWB, GST invoice, Riyansh Living account',
+    },
+    wallet: {
+        title: 'Store Wallet & Referrals — My Account | RIYANSH LIVING',
+        description: 'Check your store wallet credits, instant refund history, and referral invite rewards on RIYANSH LIVING.',
+        keywords: 'store wallet, referral code, cashback rewards, instant refunds, Riyansh Living',
+    },
+    wishlist: {
+        title: 'Saved Wishlist Heirlooms — My Account | RIYANSH LIVING',
+        description: 'Manage your saved wooden crafts, macrame wall hangings, and handcrafted home decor favorites.',
+        keywords: 'saved wishlist, handmade decor favorites, Riyansh Living wishlist',
+    },
+    profile: {
+        title: 'Profile, Saved Addresses & Security — My Account | RIYANSH LIVING',
+        description: 'Manage delivery addresses, account profile details, and password security for your RIYANSH LIVING account.',
+        keywords: 'customer profile, shipping addresses, account security, Riyansh Living',
+    },
+    support: {
+        title: 'Customer Help Desk & Support Tickets — My Account | RIYANSH LIVING',
+        description: 'Raise support tickets and view order assistance replies from RIYANSH LIVING.',
+        keywords: 'customer support, help desk tickets, order help, Riyansh Living',
+    },
+};
+
+function resolveCustomerTabFromLocation(pathname, search = '') {
+    const seg = String(pathname || '')
+        .replace(/^\/account\/?/, '')
+        .split('/')[0]
+        .trim()
+        .replace(/-/g, '_');
+    if (seg && CUSTOMER_TABS.has(seg)) {
+        return seg;
+    }
+
+    const qTab = new URLSearchParams(search || '').get('tab')?.trim().replace(/-/g, '_');
+    if (qTab && CUSTOMER_TABS.has(qTab)) {
+        return qTab;
+    }
+
+    return 'orders';
+}
 
 const SHIP_STEPS = [
-    ['preparing', 'Preparing'],
-    ['packed', 'Packed'],
-    ['in_transit', 'In Transit'],
+    ['pending', 'Order Placed'],
+    ['confirmed', 'Order Accepted'],
+    ['packed', 'Ready to Pick'],
+    ['in_transit', 'Picked Up & Shipped'],
     ['out_for_delivery', 'Out for Delivery'],
     ['delivered', 'Delivered'],
 ];
 
-const stepRank = (status) => {
-    if (status === 'picked_up') return 2;
-    const idx = SHIP_STEPS.findIndex(([k]) => k === status);
-    return idx === -1 ? 0 : idx;
+const stepRank = (voStatus, shStatus) => {
+    const sh = String(shStatus || '').toLowerCase();
+    const st = String(voStatus || '').toLowerCase();
+    if (st === 'delivered' || sh === 'delivered') return 5;
+    if (sh === 'out_for_delivery') return 4;
+    if (st === 'shipped' || ['picked_up', 'in_transit'].includes(sh)) return 3;
+    if (st === 'processing' || sh === 'packed') return 2;
+    if (st === 'confirmed') return 1;
+    return 0;
 };
 
 export default function CustomerPortalPage() {
     const navigate = useNavigate();
-    const { user, logout, refreshCartCount, refreshMe, notify } = useAuth();
+    const location = useLocation();
+    const { user, loading: authLoading, logout, logoutAll, refreshCartCount, refreshMe, notify } = useAuth();
     const [searchParams] = useSearchParams();
-    const [tab, setTab] = useState(searchParams.get('tab') || 'orders');
+    const [tab, setTabState] = useState(() => resolveCustomerTabFromLocation(location.pathname, location.search));
+
+    const setTab = (nextKey, replace = false) => {
+        const safeKey = CUSTOMER_TABS.has(nextKey) ? nextKey : 'orders';
+        setTabState(safeKey);
+        const targetPath = safeKey === 'orders' ? '/account' : `/account/${safeKey}`;
+        if (location.pathname !== targetPath || location.search) {
+            navigate(targetPath, { replace });
+        }
+    };
+
+    useEffect(() => {
+        const resolved = resolveCustomerTabFromLocation(location.pathname, location.search);
+        setTabState((prev) => (prev === resolved ? prev : resolved));
+    }, [location.pathname, location.search]);
+
+    useEffect(() => {
+        const meta = CUSTOMER_TAB_SEO[tab] || CUSTOMER_TAB_SEO.orders;
+        applySeoMeta({
+            title: meta.title,
+            description: meta.description,
+            keywords: meta.keywords,
+            canonicalPath: tab === 'orders' ? '/account' : `/account/${tab}`,
+            noindex: true,
+        });
+    }, [tab]);
     const [orderFilter, setOrderFilter] = useState('all');
     const [orderSearch, setOrderSearch] = useState('');
     const [orders, setOrders] = useState([]);
@@ -54,6 +136,12 @@ export default function CustomerPortalPage() {
     const [ticketForm, setTicketForm] = useState({ subject: '', message: '' });
     const [returnTargetId, setReturnTargetId] = useState(null);
     const [returnReason, setReturnReason] = useState('');
+    const [walletData, setWalletData] = useState({ wallet_balance: 0, referral_code: '', referral_bonus_amount: 100, transactions: [] });
+
+    const loadWallet = () => {
+        if (!user) return;
+        api.get('/customer/wallet').then(({ data }) => setWalletData(data)).catch(() => {});
+    };
 
     const loadOrders = () => {
         if (!user) return;
@@ -75,6 +163,7 @@ export default function CustomerPortalPage() {
         loadOrders();
         loadWishlist();
         loadAddresses();
+        loadWallet();
         api.get('/customer/support').then(({ data }) => setTickets(data.tickets || []));
         setProfileForm({
             name: user.name || '',
@@ -85,12 +174,13 @@ export default function CustomerPortalPage() {
         });
     }, [user?.id]);
 
-    useEffect(() => {
-        const nextTab = searchParams.get('tab');
-        if (nextTab && ['orders', 'wishlist', 'support', 'profile'].includes(nextTab)) {
-            setTab(nextTab);
-        }
-    }, [searchParams]);
+    if (authLoading) {
+        return (
+            <div className="max-w-xl mx-auto px-4 py-20 text-center text-sm text-[#424844]">
+                Loading your Sanctuary Archive...
+            </div>
+        );
+    }
 
     if (!user) {
         return (
@@ -183,6 +273,7 @@ export default function CustomerPortalPage() {
     const tabLabelMap = {
         orders: 'Order History & Tracking',
         wishlist: 'Curated Wishlist',
+        wallet: 'Wallet & Referrals',
         support: 'Help Desk',
     };
 
@@ -381,7 +472,12 @@ export default function CustomerPortalPage() {
                                     <div className="space-y-4">
                                         {(order.vendor_orders || []).map((vo) => {
                                             const sh = vo.shipment || {};
-                                            const currentRank = stepRank(sh.status || 'preparing');
+                                            const currentRank = stepRank(vo.status, sh.status);
+                                            const statusLabel = vo.status === 'processing'
+                                                ? 'Ready to Pick'
+                                                : vo.status === 'confirmed'
+                                                    ? 'Accepted by Seller'
+                                                    : String(vo.status || '').replace('_', ' ');
                                             return (
                                                 <div key={vo.id} className="rounded-xl bg-[#FCF9F8] border border-[#E9DFD0] p-4 sm:p-5 space-y-4 text-xs">
                                                     <div className="flex flex-wrap justify-between items-center gap-2">
@@ -398,12 +494,12 @@ export default function CustomerPortalPage() {
                                                             <span className="text-[#727974] font-mono font-normal">({vo.sub_order_number})</span>
                                                         </div>
                                                         <span className="uppercase px-2.5 py-0.5 rounded-full bg-white border border-[#E9DFD0] font-semibold text-[10px] text-[#765438]">
-                                                            {vo.status}
+                                                            {statusLabel}
                                                         </span>
                                                     </div>
 
-                                                    {/* 5-Step Shipping Flow Progress */}
-                                                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
+                                                    {/* 6-Step Seller Accept -> Ready to Pick -> Admin Shipping Flow */}
+                                                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 pt-1">
                                                         {SHIP_STEPS.map(([key, label], idx) => {
                                                             const done = idx <= currentRank;
                                                             return (
@@ -550,6 +646,80 @@ export default function CustomerPortalPage() {
                         </div>
                     )}
 
+                    {tab === 'wallet' && (
+                        <div className="space-y-6">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="rounded-2xl bg-[#10271D] text-white p-6 space-y-2">
+                                    <div className="text-[10px] uppercase tracking-[0.16em] text-[#CEE9D9] font-semibold">Available Store Credit</div>
+                                    <div className="font-serif text-3xl font-bold">{formatINR(walletData.wallet_balance)}</div>
+                                    <p className="text-xs text-white/80">
+                                        Use directly during checkout or receive instant return refunds without waiting 5–7 bank days.
+                                    </p>
+                                </div>
+
+                                <div className="artisanal-card rounded-2xl p-6 space-y-2.5">
+                                    <div className="text-[10px] uppercase tracking-[0.16em] text-[#765438] font-semibold">
+                                        Refer Friends • Earn {formatINR(walletData.referral_bonus_amount || 100)} Each
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <code className="flex-1 rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2 text-xs font-bold font-mono text-[#10271D]">
+                                            {walletData.referral_code || user.referral_code || 'RL-INVITE'}
+                                        </code>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const code = walletData.referral_code || user.referral_code;
+                                                const link = `${window.location.origin}/register/customer?ref=${encodeURIComponent(code || '')}`;
+                                                navigator.clipboard?.writeText(link);
+                                                notify('Referral signup link copied!');
+                                            }}
+                                            className="rounded bg-[#765438] text-white px-3.5 py-2 text-xs font-semibold hover:bg-[#5F4026]"
+                                        >
+                                            Copy Invite Link
+                                        </button>
+                                    </div>
+                                    <p className="text-[11px] text-[#5C4D40]">
+                                        Share your code with friends — both get {formatINR(walletData.referral_bonus_amount || 100)} wallet credit upon signup!
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="artisanal-card rounded-2xl p-5 sm:p-6 space-y-4">
+                                <h2 className="font-serif text-xl font-semibold text-[#1B1C1C]">Wallet Ledger</h2>
+                                {(walletData.transactions || []).length === 0 ? (
+                                    <div className="text-xs text-[#6B5B4D] py-6 text-center">No wallet transactions recorded yet.</div>
+                                ) : (
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-left text-xs">
+                                            <thead className="bg-[#FAF6F0] text-[#5C4D40]">
+                                                <tr>
+                                                    <th className="p-2.5">Date</th>
+                                                    <th className="p-2.5">Description</th>
+                                                    <th className="p-2.5">Source</th>
+                                                    <th className="p-2.5 text-right">Amount</th>
+                                                    <th className="p-2.5 text-right">Balance</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-[#F0EDED]">
+                                                {walletData.transactions.map((tx) => (
+                                                    <tr key={tx.id}>
+                                                        <td className="p-2.5 text-[#5C4D40] whitespace-nowrap">{formatIST(tx.created_at)}</td>
+                                                        <td className="p-2.5 text-[#1B1C1C]">{tx.description}</td>
+                                                        <td className="p-2.5 uppercase text-[10px] font-semibold text-[#765438]">{String(tx.source || '').replace('_', ' ')}</td>
+                                                        <td className={`p-2.5 text-right font-bold ${tx.type === 'credit' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                                            {tx.type === 'credit' ? '+' : '-'}{formatINR(tx.amount)}
+                                                        </td>
+                                                        <td className="p-2.5 text-right font-mono font-semibold">{formatINR(tx.balance_after)}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
                     {tab === 'support' && (
                         <HelpDeskPanel
                             role="customer"
@@ -653,7 +823,19 @@ export default function CustomerPortalPage() {
                                     <input required type="password" placeholder="New Password (8+ chars)" value={pwdForm.password} onChange={(e) => setPwdForm({ ...pwdForm, password: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2" />
                                     <input required type="password" placeholder="Confirm New Password" value={pwdForm.password_confirmation} onChange={(e) => setPwdForm({ ...pwdForm, password_confirmation: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2" />
                                 </div>
-                                <button type="submit" className="rounded-lg bg-[#10271D] text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider">Update Password</button>
+                                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                    <button type="submit" className="rounded-lg bg-[#10271D] text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider">Update Password</button>
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            await logoutAll();
+                                            navigate('/login');
+                                        }}
+                                        className="rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                                    >
+                                        Sign Out All Devices
+                                    </button>
+                                </div>
                             </form>
                         </div>
                     )}
@@ -675,6 +857,7 @@ export default function CustomerPortalPage() {
                         <div className="space-y-1.5">
                             {[
                                 ['orders', 'Order History & Tracking', Package],
+                                ['wallet', `Wallet (${formatINR(walletData.wallet_balance || 0)})`, Wallet],
                                 ['wishlist', `Curated Wishlist (${wishlist.length})`, Heart],
                                 ['profile', 'Profile, Addresses & Password', User],
                                 ['support', `Help Desk (${tickets.length})`, HelpCircle],
@@ -770,16 +953,29 @@ export default function CustomerPortalPage() {
                         </div>
                         <div className="divide-y divide-[#F0EDED] text-xs border border-[#E9DFD0] rounded-lg">
                             {(invoiceModal.invoice.line_items || []).map((li, idx) => (
-                                <div key={idx} className="flex justify-between p-2.5">
-                                    <span>{li.description} × {li.quantity}</span>
-                                    <span className="font-semibold">{formatINR(li.total)}</span>
+                                <div key={idx} className="flex justify-between gap-3 p-2.5">
+                                    <div>
+                                        <div className="font-semibold text-[#1B1C1C]">{li.description} × {li.quantity}</div>
+                                        <div className="text-[10px] text-[#6B5B4D]">
+                                            {li.hsn_code ? `HSN ${li.hsn_code}` : 'Handicraft HSN'}
+                                            {li.vendor_gstin && li.vendor_gstin !== 'UNREGISTERED' ? ` • Seller GSTIN: ${li.vendor_gstin}` : ''}
+                                            {li.taxable_value ? ` • Taxable: ${formatINR(li.taxable_value)} + GST (${li.gst_percent || 5}%): ${formatINR(li.gst_amount || 0)}` : ''}
+                                        </div>
+                                    </div>
+                                    <span className="font-semibold shrink-0">{formatINR(li.total)}</span>
                                 </div>
                             ))}
                         </div>
                         <div className="space-y-1 text-xs text-right">
                             <div>Subtotal: <strong>{formatINR(invoiceModal.invoice.subtotal)}</strong></div>
+                            {Number(invoiceModal.invoice.tax_amount || 0) > 0 && (
+                                <div className="text-[#424844]">Included Tax (CGST+SGST/IGST): <strong>{formatINR(invoiceModal.invoice.tax_amount)}</strong></div>
+                            )}
                             {Number(invoiceModal.invoice.discount_amount || 0) > 0 && (
                                 <div className="text-emerald-700">Total Discount: <strong>-{formatINR(invoiceModal.invoice.discount_amount)}</strong></div>
+                            )}
+                            {Number(invoiceModal.order?.wallet_amount_used || 0) > 0 && (
+                                <div className="text-emerald-700">Wallet Credit Used: <strong>-{formatINR(invoiceModal.order.wallet_amount_used)}</strong></div>
                             )}
                             <div>Shipping: <strong>{formatINR(invoiceModal.order.shipping_total)}</strong></div>
                             <div className="text-base font-bold text-[#10271D]">Grand Total: {formatINR(invoiceModal.invoice.total_amount)}</div>

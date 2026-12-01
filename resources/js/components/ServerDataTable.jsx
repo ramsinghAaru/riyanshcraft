@@ -13,6 +13,10 @@ export default function ServerDataTable({
     refreshKey = 0,
     toolbarLeft = null,
     toolbarRight = null,
+    bulkBar = null,
+    selectable = false,
+    selectedIds = [],
+    onSelectionChange = null,
     emptyText = 'No matching records found.',
     defaultSort = 'id',
     defaultDir = 'desc',
@@ -130,6 +134,30 @@ export default function ServerDataTable({
         return list;
     }, [meta.current_page, meta.last_page]);
 
+    const visibleRowIds = useMemo(() => rows.map((r) => r.id).filter((id) => id !== undefined && id !== null), [rows]);
+    const allVisibleSelected = selectable && visibleRowIds.length > 0 && visibleRowIds.every((id) => selectedIds.includes(id));
+
+    const toggleSelectAllVisible = () => {
+        if (!selectable || typeof onSelectionChange !== 'function') return;
+        if (allVisibleSelected) {
+            onSelectionChange(selectedIds.filter((id) => !visibleRowIds.includes(id)));
+        } else {
+            const merged = new Set([...selectedIds, ...visibleRowIds]);
+            onSelectionChange(Array.from(merged));
+        }
+    };
+
+    const toggleRowSelection = (rowId) => {
+        if (!selectable || typeof onSelectionChange !== 'function') return;
+        if (selectedIds.includes(rowId)) {
+            onSelectionChange(selectedIds.filter((id) => id !== rowId));
+        } else {
+            onSelectionChange([...selectedIds, rowId]);
+        }
+    };
+
+    const totalColSpan = columns.length + (selectable ? 1 : 0);
+
     return (
         <div className="bg-white rounded-lg border border-[#E9DFD0] shadow-xs overflow-hidden">
             {/* Top Toolbar */}
@@ -177,6 +205,12 @@ export default function ServerDataTable({
                 </div>
             </div>
 
+            {selectable && selectedIds.length > 0 && bulkBar && (
+                <div className="px-3 sm:px-4 py-2.5 bg-[#F4ECE1] border-b border-[#E9DFD0] flex flex-wrap items-center justify-between gap-2.5">
+                    {bulkBar}
+                </div>
+            )}
+
             {error && (
                 <div className="px-4 py-2.5 bg-[#FFDAD6]/40 border-b border-[#BA1A1A]/20 text-xs text-[#93000A]">
                     {error}
@@ -188,6 +222,17 @@ export default function ServerDataTable({
                 <table className="w-full text-sm text-left border-collapse">
                     <thead className="bg-[#E9DFD0]/50 border-b border-[#E9DFD0] text-[11px] uppercase tracking-[0.08em] text-[#424844]">
                         <tr>
+                            {selectable && (
+                                <th className="w-10 px-3 py-3 text-center">
+                                    <input
+                                        type="checkbox"
+                                        checked={allVisibleSelected}
+                                        onChange={toggleSelectAllVisible}
+                                        aria-label="Select all visible rows"
+                                        className="h-4 w-4 rounded border-[#B7A693] text-[#263D32] accent-[#263D32] cursor-pointer"
+                                    />
+                                </th>
+                            )}
                             {columns.map((col, idx) => {
                                 const isSorted = col.sortKey && sortBy === col.sortKey;
                                 return (
@@ -217,32 +262,46 @@ export default function ServerDataTable({
                     <tbody className="divide-y divide-[#F0EDED]">
                         {loading && rows.length === 0 ? (
                             <tr>
-                                <td colSpan={columns.length} className="px-4 py-10 text-center text-xs text-[#424844]">
+                                <td colSpan={totalColSpan} className="px-4 py-10 text-center text-xs text-[#424844]">
                                     Loading table data...
                                 </td>
                             </tr>
                         ) : rows.length === 0 ? (
                             <tr>
-                                <td colSpan={columns.length} className="px-4 py-10 text-center text-xs text-[#424844]">
+                                <td colSpan={totalColSpan} className="px-4 py-10 text-center text-xs text-[#424844]">
                                     {emptyText}
                                 </td>
                             </tr>
                         ) : (
-                            rows.map((row, rowIndex) => (
-                                <tr
-                                    key={row.id || rowIndex}
-                                    className={`hover:bg-[#F8F5EF] transition-colors ${loading ? 'opacity-60' : ''}`}
-                                >
-                                    {columns.map((col, colIndex) => (
-                                        <td
-                                            key={col.key || colIndex}
-                                            className={`px-4 py-3.5 align-middle ${col.cellClassName || ''}`}
-                                        >
-                                            {col.render ? col.render(row) : row?.[col.key] ?? '—'}
-                                        </td>
-                                    ))}
-                                </tr>
-                            ))
+                            rows.map((row, rowIndex) => {
+                                const isSelected = selectable && selectedIds.includes(row.id);
+                                return (
+                                    <tr
+                                        key={row.id || rowIndex}
+                                        className={`hover:bg-[#F8F5EF] transition-colors ${isSelected ? 'bg-[#F4ECE1]/60' : ''} ${loading ? 'opacity-60' : ''}`}
+                                    >
+                                        {selectable && (
+                                            <td className="w-10 px-3 py-3.5 text-center align-middle">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isSelected}
+                                                    onChange={() => toggleRowSelection(row.id)}
+                                                    aria-label={`Select row ${row.id}`}
+                                                    className="h-4 w-4 rounded border-[#B7A693] text-[#263D32] accent-[#263D32] cursor-pointer"
+                                                />
+                                            </td>
+                                        )}
+                                        {columns.map((col, colIndex) => (
+                                            <td
+                                                key={col.key || colIndex}
+                                                className={`px-4 py-3.5 align-middle ${col.cellClassName || ''}`}
+                                            >
+                                                {col.render ? col.render(row) : row?.[col.key] ?? '—'}
+                                            </td>
+                                        ))}
+                                    </tr>
+                                );
+                            })
                         )}
                     </tbody>
                 </table>

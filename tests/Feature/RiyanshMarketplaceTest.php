@@ -91,6 +91,8 @@ class RiyanshMarketplaceTest extends TestCase
             'business_name' => 'Malwa Woodworks',
             'email' => 'karan@malwawood.in',
             'mobile_number' => '9111222333',
+            'date_of_birth' => '1994-03-10',
+            'accept_terms' => true,
             'password' => 'Secret@123',
             'password_confirmation' => 'Secret@123',
             'business_address' => '12 Rajwada Road',
@@ -106,6 +108,8 @@ class RiyanshMarketplaceTest extends TestCase
             'business_name' => 'Vindhya Macrame Art',
             'email' => 'neha@vindhya.in',
             'mobile_number' => '9111222444',
+            'date_of_birth' => '1995-07-22',
+            'accept_terms' => true,
             'password' => 'Secret@123',
             'password_confirmation' => 'Secret@123',
             'business_address' => '45 Palasia',
@@ -217,6 +221,8 @@ class RiyanshMarketplaceTest extends TestCase
             'business_name' => 'Second Artisan Studio',
             'email' => 'secondvendor@riyanshliving.com',
             'mobile_number' => '9111333555',
+            'date_of_birth' => '1992-01-15',
+            'accept_terms' => true,
             'password' => 'Secret@123',
             'password_confirmation' => 'Secret@123',
             'business_address' => '88 Craft Street',
@@ -302,6 +308,8 @@ class RiyanshMarketplaceTest extends TestCase
             'business_name' => 'Isolated Craft House',
             'email' => 'isolatedcrm@riyanshliving.com',
             'mobile_number' => '9111444666',
+            'date_of_birth' => '1991-11-05',
+            'accept_terms' => true,
             'password' => 'Secret@123',
             'password_confirmation' => 'Secret@123',
             'business_address' => '10 Craft Lane',
@@ -397,8 +405,28 @@ class RiyanshMarketplaceTest extends TestCase
         $this->assertSame('express', $checkoutRes->json('order.shipping_method'));
         $this->assertSame(120.0, (float) $checkoutRes->json('order.shipping_total'));
 
-        // 2. Vendor packs and ships with courier & AWB tracking number
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+
+        // 2. Vendor accepts order & marks Ready to Pick; cannot dispatch shipping statuses directly (403)
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/orders/{$vendorOrder->id}/status", [
+            'status' => 'confirmed',
+        ])->assertOk()
+            ->assertJsonPath('vendor_order.status', 'confirmed');
+
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/orders/{$vendorOrder->id}/status", [
+            'status' => 'processing',
+        ])->assertOk()
+            ->assertJsonPath('vendor_order.status', 'processing')
+            ->assertJsonPath('vendor_order.shipment.status', 'packed');
+
         $this->actingAs($vendor->user)->postJson("/api/v1/vendor/orders/{$vendorOrder->id}/shipment", [
+            'courier_name' => 'Delhivery',
+            'tracking_number' => 'DLV99887766',
+            'status' => 'in_transit',
+        ])->assertStatus(403);
+
+        // Admin dispatches courier with AWB tracking number
+        $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$vendorOrder->id}/shipment", [
             'courier_name' => 'Delhivery',
             'tracking_number' => 'DLV99887766',
             'status' => 'in_transit',
@@ -407,10 +435,10 @@ class RiyanshMarketplaceTest extends TestCase
 
         $this->assertSame('shipped', $vendorOrder->fresh()->status);
         $this->assertSame('DLV99887766', $vendorOrder->shipment->fresh()->tracking_number);
-        $this->assertCount(2, $vendorOrder->shipment->fresh()->shipping_timeline);
+        $this->assertGreaterThanOrEqual(3, count($vendorOrder->shipment->fresh()->shipping_timeline));
 
-        // 3. Vendor marks package delivered -> syncs vendorOrder & parent Order
-        $this->actingAs($vendor->user)->postJson("/api/v1/vendor/orders/{$vendorOrder->id}/shipment", [
+        // 3. Admin marks package delivered -> syncs vendorOrder & parent Order
+        $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$vendorOrder->id}/shipment", [
             'courier_name' => 'Delhivery',
             'tracking_number' => 'DLV99887766',
             'status' => 'delivered',
@@ -535,6 +563,8 @@ class RiyanshMarketplaceTest extends TestCase
             'business_name' => 'Isolated Looms',
             'email' => 'isolated.vendor@riyanshliving.com',
             'mobile_number' => '9898989898',
+            'date_of_birth' => '1993-04-20',
+            'accept_terms' => true,
             'password' => 'Secret@123',
             'password_confirmation' => 'Secret@123',
             'business_address' => '18 Freeganj',
@@ -1013,6 +1043,55 @@ class RiyanshMarketplaceTest extends TestCase
 
         $this->assertSame(150.0, (float) $cappedRes->json('order.online_payment_discount'));
         $this->assertSame(1910.0, (float) $cappedRes->json('order.grand_total'));
+
+        // 5. Vendor-defined prepaid_discount_percent overrides platform default per product when adding/updating product
+        $customRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $product->category_id,
+            'name' => 'Custom Prepaid Brass Urli',
+            'sku' => 'VENDOR-PREPAID-12',
+            'regular_price' => 1000.0,
+            'prepaid_discount_percent' => 12,
+            'stock_quantity' => 10,
+            'weight_grams' => 500,
+        ])->assertCreated()
+            ->assertJsonPath('product.prepaid_discount_percent', 12)
+            ->assertJsonPath('product.effective_prepaid_discount_percent', 12);
+
+        $customId = (int) $customRes->json('product.id');
+        $this->actingAs($admin)->postJson("/api/v1/admin/products/{$customId}/approve")->assertOk();
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $customId,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $vendorPrepaidOrd = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'razorpay',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+
+        // 12% of 1000 = 120 off on prepaid Razorpay order
+        $this->assertSame(120.0, (float) $vendorPrepaidOrd->json('order.online_payment_discount'));
+
+        // Vendor setting 0% explicitly disables prepaid discount on that product even if global default is 10%
+        $this->actingAs($vendor->user)->postJson("/api/v1/vendor/products/{$customId}", [
+            'prepaid_discount_percent' => 0,
+        ])->assertOk()
+            ->assertJsonPath('product.effective_prepaid_discount_percent', 0);
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $customId,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $zeroPrepaidOrd = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'razorpay',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+
+        $this->assertSame(0.0, (float) $zeroPrepaidOrd->json('order.online_payment_discount'));
     }
 
     public function test_admin_courier_apis_pincode_weight_rates_checkout_and_vendor_admin_booking(): void
@@ -1145,16 +1224,21 @@ class RiyanshMarketplaceTest extends TestCase
         $this->assertSame('shiprocket', $srOrderRes->json('order.courier_partner'));
         $this->assertSame($srCost, (float) $srOrderRes->json('order.shipping_total'));
 
-        // Re-cart and verify Vendor books XpressBees AWB & Admin switches to Shiprocket AWB
+        // Vendor cannot book courier AWB directly (403); Admin handles courier booking & switching cleanly
         $vendorOrderId = $srOrderRes->json('order.vendor_orders.0.id');
 
-        $vendorBookRes = $this->actingAs($vendor->user)->postJson("/api/v1/vendor/orders/{$vendorOrderId}/book-courier", [
+        $this->actingAs($vendor->user)->postJson("/api/v1/vendor/orders/{$vendorOrderId}/book-courier", [
             'courier_partner' => 'xpressbees_surface',
             'notes' => 'Packed in corrugated box',
+        ])->assertStatus(403);
+
+        $adminBookXbs = $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$vendorOrderId}/book-courier", [
+            'courier_partner' => 'xpressbees_surface',
+            'notes' => 'Admin booked XpressBees Surface',
         ])->assertOk()
             ->assertJsonPath('shipment.courier_partner', 'xpressbees_surface')
             ->assertJsonPath('shipment.api_mode', 'testing');
-        $this->assertStringStartsWith('XBS-', $vendorBookRes->json('shipment.tracking_number'));
+        $this->assertStringStartsWith('XBS-', $adminBookXbs->json('shipment.tracking_number'));
 
         $adminBookRes = $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$vendorOrderId}/book-courier", [
             'courier_partner' => 'shiprocket',
@@ -1259,11 +1343,43 @@ class RiyanshMarketplaceTest extends TestCase
         $product = $this->createActiveProductForVendor($vendor, null, 'SIGNUP-CANCEL-01', 'Turned Rosewood Lamp');
         $product->update(['regular_price' => 1200.0, 'sale_price' => null, 'stock_quantity' => 5]);
 
-        // 1. Customer Sign Up with delivery address & pincode auto-creates default CustomerAddress
+        // 0. Underage (<18) or unaccepted Terms & Conditions are blocked (422) on signup
+        $minorDob = Carbon::now('Asia/Kolkata')->subYears(17)->toDateString();
+        $this->postJson('/api/v1/auth/register/customer', [
+            'name' => 'Young Buyer',
+            'email' => 'minor@example.com',
+            'phone' => '9893011000',
+            'date_of_birth' => $minorDob,
+            'accept_terms' => false,
+            'password' => 'StrongPass123!',
+            'password_confirmation' => 'StrongPass123!',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['date_of_birth', 'accept_terms']);
+
+        $this->postJson('/api/v1/auth/register/vendor', [
+            'full_name' => 'Young Vendor',
+            'business_name' => 'Young Craft',
+            'email' => 'minor.vendor@example.com',
+            'mobile_number' => '9893011001',
+            'date_of_birth' => $minorDob,
+            'accept_terms' => false,
+            'password' => 'StrongPass123!',
+            'password_confirmation' => 'StrongPass123!',
+            'business_address' => '1 Road',
+            'city' => 'Indore',
+            'state' => 'MP',
+            'pincode' => '452001',
+            'business_type' => 'Proprietorship',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['date_of_birth', 'accept_terms']);
+
+        // 1. Customer Sign Up with 18+ DOB, accepted T&C, delivery address & pincode auto-creates default CustomerAddress
         $regRes = $this->postJson('/api/v1/auth/register/customer', [
             'name' => 'Meera Nair',
             'email' => 'meera.signup@example.com',
             'phone' => '9893011223',
+            'date_of_birth' => '1997-08-19',
+            'accept_terms' => true,
             'password' => 'StrongPass123!',
             'password_confirmation' => 'StrongPass123!',
             'address_line_1' => '45 Palasia Square',
@@ -1272,7 +1388,8 @@ class RiyanshMarketplaceTest extends TestCase
             'pincode' => '452001',
         ])->assertCreated()
             ->assertJsonPath('user.primary_role', 'customer')
-            ->assertJsonPath('user.pincode', '452001');
+            ->assertJsonPath('user.pincode', '452001')
+            ->assertJsonPath('user.date_of_birth', '1997-08-19');
 
         $token = $regRes->json('token');
         $headers = ['Authorization' => "Bearer {$token}"];
@@ -1817,5 +1934,1275 @@ class RiyanshMarketplaceTest extends TestCase
             'aspect' => '9:16',
         ])->assertStatus(422)
             ->assertJsonPath('reason', 'ffmpeg_unavailable');
+    }
+
+    public function test_returned_shipped_order_deducts_forward_return_shipping_with_gst_code_from_vendor_payout(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+
+        $product = $this->createActiveProductForVendor($vendor, null, 'RET-GST-01', 'Hand-Turned Brass Thali');
+        $product->update([
+            'regular_price' => 1000.0,
+            'sale_price' => null,
+            'stock_quantity' => 10,
+        ]);
+
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Dev Sharma',
+            'phone' => '9876543210',
+            'address_line_1' => '22 Rajwada',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'is_default' => true,
+        ]);
+
+        // Order 1: Delivered order (shipping 60 => vendor_net_amount = 1060.00)
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $ord1Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+        $vo1Id = (int) $ord1Res->json('order.vendor_orders.0.id');
+
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/orders/{$vo1Id}/status", [
+            'status' => 'processing',
+        ])->assertOk();
+        $this->actingAs($admin)->postJson('/api/v1/admin/orders/bulk-action', [
+            'vendor_order_ids' => [$vo1Id],
+            'action' => 'delivered',
+        ])->assertOk();
+
+        // Order 2: Shipped then customer requests return & Admin marks returned
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $ord2Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+        $vo2Id = (int) $ord2Res->json('order.vendor_orders.0.id');
+
+        $this->actingAs($admin)->postJson('/api/v1/admin/orders/bulk-action', [
+            'vendor_order_ids' => [$vo2Id],
+            'action' => 'shipped',
+        ])->assertOk();
+
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$vo2Id}/return-request", [
+            'reason' => 'Damaged in transit',
+        ])->assertOk();
+
+        $retRes = $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$vo2Id}/mark-returned", [
+            'reason' => 'Returned after dispatch',
+        ])->assertOk()
+            ->assertJsonPath('vendor_order.status', 'returned')
+            ->assertJsonPath('vendor_order.return_gst_sac_code', '996511');
+
+        // Forward ₹60 + Return ₹60 = ₹120 + 18% GST (₹21.60) = ₹141.60 deducted from vendor payout
+        $this->assertEquals(60.0, (float) $retRes->json('vendor_order.return_forward_shipping'));
+        $this->assertEquals(60.0, (float) $retRes->json('vendor_order.return_reverse_shipping'));
+        $this->assertEquals(21.6, (float) $retRes->json('vendor_order.return_gst_amount'));
+        $this->assertEquals(141.6, (float) $retRes->json('vendor_order.return_payout_deduction'));
+
+        // Vendor payout balance reflects delivered ₹1060.00 minus ₹141.60 = ₹918.40
+        $payoutRes = $this->actingAs($vendor->user)->getJson('/api/v1/vendor/payouts')
+            ->assertOk();
+        $this->assertEquals(1060.0, (float) $payoutRes->json('delivered_earned'));
+        $this->assertEquals(141.6, (float) $payoutRes->json('return_deductions'));
+        $this->assertEquals(918.4, (float) $payoutRes->json('available_balance'));
+
+        // Requesting more than net available ₹918.40 fails with 422; exact ₹918.40 succeeds
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/payouts', [
+            'amount' => 950,
+            'payout_method' => 'bank_transfer',
+        ])->assertStatus(422);
+
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/payouts', [
+            'amount' => 918.4,
+            'payout_method' => 'bank_transfer',
+        ])->assertCreated();
+    }
+
+    public function test_vendor_inventory_returns_and_admin_rto_management_workflow(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+
+        $product = $this->createActiveProductForVendor($vendor, null, 'INV-RTO-01', 'Hand-Carved Teak Lamp');
+        $product->update([
+            'regular_price' => 1200.0,
+            'sale_price' => null,
+            'stock_quantity' => 3,
+        ]);
+
+        // 1. Vendor Inventory shows low stock & updates stock cleanly (0 => out_of_stock, 10 => active)
+        $this->actingAs($vendor->user)->getJson('/api/v1/vendor/inventory?stock_filter=low_stock')
+            ->assertOk()
+            ->assertJsonPath('summary.low_stock', 1)
+            ->assertJsonFragment(['sku' => 'INV-RTO-01']);
+
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/inventory/{$product->id}", [
+            'stock_quantity' => 0,
+        ])->assertOk()
+            ->assertJsonPath('product.status', 'out_of_stock');
+
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/inventory/{$product->id}", [
+            'stock_quantity' => 10,
+        ])->assertOk()
+            ->assertJsonPath('product.status', 'active')
+            ->assertJsonPath('product.stock_quantity', 10);
+
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Karan Malhotra',
+            'phone' => '9876500111',
+            'address_line_1' => '15 Race Course Road',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'is_default' => true,
+        ]);
+
+        // 2. Place shipped order (stock becomes 9), mark RTO with custom reverse ₹80 + restock_inventory = true
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $ordRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+        $voId = (int) $ordRes->json('order.vendor_orders.0.id');
+        $this->assertSame(9, (int) $product->fresh()->stock_quantity);
+
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/orders/{$voId}/status", [
+            'status' => 'processing',
+        ])->assertOk();
+        $this->actingAs($admin)->postJson('/api/v1/admin/orders/bulk-action', [
+            'vendor_order_ids' => [$voId],
+            'action' => 'shipped',
+        ])->assertOk();
+
+        // Admin marks order as RTO with ₹80 reverse shipping, AWB & restock
+        $rtoRes = $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId}/mark-rto", [
+            'status' => 'rto',
+            'return_type' => 'rto',
+            'return_reverse_shipping' => 80,
+            'return_courier_name' => 'XpressBees Surface',
+            'return_awb' => 'RTO-AWB-999',
+            'reason' => 'Customer unavailable after 3 attempts',
+            'restock_inventory' => true,
+        ])->assertOk()
+            ->assertJsonPath('vendor_order.status', 'rto')
+            ->assertJsonPath('vendor_order.return_type', 'rto')
+            ->assertJsonPath('vendor_order.return_awb', 'RTO-AWB-999')
+            ->assertJsonPath('vendor_order.restock_inventory', true);
+
+        // Forward 60 + Reverse 80 = 140 + 18% GST (25.20) = 165.20
+        $this->assertEquals(165.2, (float) $rtoRes->json('vendor_order.return_payout_deduction'));
+        // Restocked back to 10!
+        $this->assertSame(10, (int) $product->fresh()->stock_quantity);
+
+        // 3. Admin & Vendor Returns tabs both reflect RTO count & deduction
+        $this->actingAs($admin)->getJson('/api/v1/admin/returns?scope=rto')
+            ->assertOk()
+            ->assertJsonPath('summary.rto_count', 1)
+            ->assertJsonPath('summary.total_payout_deductions', 165.2);
+
+        $this->actingAs($vendor->user)->getJson('/api/v1/vendor/returns?status=rto')
+            ->assertOk()
+            ->assertJsonPath('summary.rto', 1)
+            ->assertJsonPath('summary.total_deductions', 165.2);
+
+        // 4. Customer Return request can also be rejected cleanly by Admin
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+        $ord2Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+        $vo2Id = (int) $ord2Res->json('order.vendor_orders.0.id');
+
+        $this->actingAs($admin)->postJson('/api/v1/admin/orders/bulk-action', [
+            'vendor_order_ids' => [$vo2Id],
+            'action' => 'delivered',
+        ])->assertOk();
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$vo2Id}/return-request", ['reason' => 'Changed mind'])->assertOk();
+        $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$vo2Id}/reject-return", [
+            'admin_return_notes' => 'Delivered sealed and intact as ordered.',
+        ])->assertOk()
+            ->assertJsonPath('vendor_order.status', 'delivered');
+    }
+
+    public function test_checkbox_bulk_operations_for_products_and_orders_work_with_vendor_isolation(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+
+        // Create a second isolated vendor to prove Vendor A cannot bulk-edit Vendor B's records
+        $otherUser = User::create([
+            'name' => 'Other Maker',
+            'email' => 'othermaker@riyanshliving.com',
+            'password' => bcrypt('Secret@123'),
+            'status' => 'active',
+        ]);
+        $vendorRoleId = DB::table('roles')->where('name', 'vendor')->value('id');
+        $otherUser->roles()->sync([$vendorRoleId]);
+
+        $otherVendor = VendorProfile::create([
+            'user_id' => $otherUser->id,
+            'vendor_code' => 'RL-VND-9999',
+            'full_name' => 'Other Maker',
+            'email' => 'othermaker@riyanshliving.com',
+            'mobile_number' => '9811112222',
+            'business_name' => 'Other Craft Studio',
+            'business_type' => 'Proprietorship',
+            'business_address' => '99 Heritage Lane, Bhopal',
+            'city' => 'Bhopal',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '462001',
+            'approval_status' => 'approved',
+        ]);
+        Shop::create([
+            'vendor_profile_id' => $otherVendor->id,
+            'name' => 'Other Craft Studio Shop',
+            'slug' => 'other-craft-studio-shop',
+            'city' => 'Bhopal',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '462001',
+            'status' => 'active',
+        ]);
+
+        $p1 = $this->createActiveProductForVendor($vendor, null, 'BULK-PRD-01', 'Bulk Brass Lantern');
+        $p2 = $this->createActiveProductForVendor($vendor, null, 'BULK-PRD-02', 'Bulk Terracotta Planter');
+        $pPending = $this->createActiveProductForVendor($vendor, null, 'BULK-PRD-03', 'Bulk Unapproved Bowl');
+        $pPending->update(['status' => 'pending_approval']);
+
+        $otherProd = $this->createActiveProductForVendor($otherVendor, null, 'OTHER-VND-01', 'Other Vendor Vase');
+
+        // 1. Vendor Bulk Products: pause, resume (skips pending_approval!), set_stock, and vendor isolation
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk-action', [
+            'product_ids' => [$p1->id, $p2->id, $otherProd->id],
+            'action' => 'pause',
+        ])->assertOk()
+            ->assertJsonPath('updated_count', 2);
+
+        $this->assertSame('paused', $p1->fresh()->status);
+        $this->assertSame('paused', $p2->fresh()->status);
+        $this->assertSame('active', $otherProd->fresh()->status); // untouched by Vendor A
+
+        // Vendor trying to bulk-action ONLY another vendor's product gets 404
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk-action', [
+            'product_ids' => [$otherProd->id],
+            'action' => 'delete',
+        ])->assertStatus(404);
+
+        // Resume: p1 & p2 resume to active, pPending is skipped cleanly
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk-action', [
+            'product_ids' => [$p1->id, $p2->id, $pPending->id],
+            'action' => 'resume',
+        ])->assertOk()
+            ->assertJsonPath('updated_count', 2)
+            ->assertJsonPath('skipped_count', 1);
+
+        // Bulk set_stock to 0 sets out_of_stock, then set_stock to 12 restores active
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk-action', [
+            'product_ids' => [$p1->id, $p2->id],
+            'action' => 'set_stock',
+            'stock_quantity' => 0,
+        ])->assertOk();
+        $this->assertSame('out_of_stock', $p1->fresh()->status);
+
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk-action', [
+            'product_ids' => [$p1->id, $p2->id],
+            'action' => 'set_stock',
+            'stock_quantity' => 12,
+        ])->assertOk();
+        $this->assertSame('active', $p1->fresh()->status);
+        $this->assertSame(12, (int) $p2->fresh()->stock_quantity);
+
+        // 2. Admin Bulk Products: approve pending, pause, delete
+        $this->actingAs($admin)->postJson('/api/v1/admin/products/bulk-action', [
+            'product_ids' => [$pPending->id],
+            'action' => 'approve',
+        ])->assertOk()
+            ->assertJsonPath('updated_count', 1);
+        $this->assertSame('active', $pPending->fresh()->status);
+
+        // 3. Checkout 2 separate orders & test Vendor + Admin Bulk Order Checkbox Actions
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Studio',
+            'recipient_name' => 'Meera Verma',
+            'phone' => '9876500222',
+            'address_line_1' => '22 Vijay Nagar',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452010',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p1->id, 'quantity' => 1])->assertOk();
+        $o1Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+        $order1Id = (int) $o1Res->json('order.id');
+        $vo1Id = (int) $o1Res->json('order.vendor_orders.0.id');
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p2->id, 'quantity' => 1])->assertOk();
+        $o2Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+        $order2Id = (int) $o2Res->json('order.id');
+        $vo2Id = (int) $o2Res->json('order.vendor_orders.0.id');
+
+        // Vendor bulk accepts and marks both sub-orders Ready to Pick; vendor bulk shipping fails (403)
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/orders/bulk-action', [
+            'vendor_order_ids' => [$vo1Id, $vo2Id],
+            'status' => 'confirmed',
+        ])->assertOk()
+            ->assertJsonPath('updated_count', 2);
+
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/orders/bulk-action', [
+            'vendor_order_ids' => [$vo1Id, $vo2Id],
+            'status' => 'processing',
+        ])->assertOk()
+            ->assertJsonPath('updated_count', 2);
+
+        $this->assertSame('processing', VendorOrder::findOrFail($vo1Id)->status);
+        $this->assertSame('packed', VendorOrder::findOrFail($vo2Id)->shipment->status);
+
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/orders/bulk-action', [
+            'vendor_order_ids' => [$vo1Id, $vo2Id],
+            'status' => 'shipped',
+        ])->assertStatus(403);
+
+        // Vendor isolation on bulk orders: otherVendor cannot bulk modify Vendor A's orders
+        $this->actingAs($otherUser)->postJson('/api/v1/vendor/orders/bulk-action', [
+            'vendor_order_ids' => [$vo1Id],
+            'status' => 'confirmed',
+        ])->assertStatus(404);
+
+        // Admin bulk marks both main orders RTO via order_ids & verifies payout deductions + restock
+        $adminBulkRes = $this->actingAs($admin)->postJson('/api/v1/admin/orders/bulk-action', [
+            'order_ids' => [$order1Id, $order2Id],
+            'action' => 'rto',
+            'restock_inventory' => true,
+        ])->assertOk()
+            ->assertJsonPath('updated_count', 2);
+
+        $this->assertGreaterThan(0, (float) $adminBulkRes->json('total_deduction'));
+        $this->assertSame('rto', VendorOrder::findOrFail($vo1Id)->status);
+        $this->assertSame('996511', VendorOrder::findOrFail($vo2Id)->return_gst_sac_code);
+        $this->assertSame(12, (int) $p1->fresh()->stock_quantity);
+        $this->assertSame(12, (int) $p2->fresh()->stock_quantity);
+
+        // Admin bulk delete selected products
+        $this->actingAs($admin)->postJson('/api/v1/admin/products/bulk-action', [
+            'product_ids' => [$pPending->id],
+            'action' => 'delete',
+        ])->assertOk()
+            ->assertJsonPath('updated_count', 1);
+        $this->assertNull(Product::find($pPending->id));
+    }
+
+    public function test_phase_one_forgot_password_variants_and_public_track_order(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $category = Category::firstOrFail();
+
+        // 1. Forgot Password & Reset Password Flow
+        $forgotRes = $this->postJson('/api/v1/auth/forgot-password', [
+            'identifier' => $customer->email,
+        ])->assertOk();
+        $resetCode = (string) $forgotRes->json('dev_reset_code');
+        $this->assertNotEmpty($resetCode);
+
+        // Wrong code fails
+        $this->postJson('/api/v1/auth/reset-password', [
+            'identifier' => $customer->email,
+            'token' => '000000',
+            'password' => 'NewSecret@123',
+            'password_confirmation' => 'NewSecret@123',
+        ])->assertStatus(422);
+
+        // Correct code succeeds
+        $this->postJson('/api/v1/auth/reset-password', [
+            'identifier' => $customer->email,
+            'token' => $resetCode,
+            'password' => 'NewSecret@123',
+            'password_confirmation' => 'NewSecret@123',
+        ])->assertOk();
+
+        // Old password fails, new password signs in
+        $this->postJson('/api/v1/auth/login', [
+            'email' => $customer->email,
+            'password' => 'Password@123',
+        ])->assertStatus(401);
+
+        $this->postJson('/api/v1/auth/login', [
+            'email' => $customer->email,
+            'password' => 'NewSecret@123',
+        ])->assertOk();
+
+        // 2. Vendor Product Variant Builder Create + Sync Update
+        $createRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $category->id,
+            'name' => 'Handcrafted Macrame Curtain',
+            'sku' => 'VAR-MAC-01',
+            'regular_price' => 1800,
+            'sale_price' => 1499,
+            'stock_quantity' => 20,
+            'weight_grams' => 600,
+            'length_cm' => 30,
+            'breadth_cm' => 25,
+            'height_cm' => 12,
+            'variants' => [
+                ['name' => '12-inch Natural', 'sku_suffix' => '-12NAT', 'price_adjustment' => 0, 'stock_quantity' => 10, 'is_active' => true],
+                ['name' => '18-inch Walnut', 'sku_suffix' => '-18WAL', 'price_adjustment' => 250, 'stock_quantity' => 8, 'is_active' => true],
+            ],
+        ])->assertCreated();
+
+        $prodId = (int) $createRes->json('product.id');
+        $variants = $createRes->json('product.variants');
+        $this->assertCount(2, $variants);
+        $firstVarId = (int) $variants[0]['id'];
+
+        // Approve product
+        $this->actingAs($admin)->postJson("/api/v1/admin/products/{$prodId}/approve")->assertOk();
+
+        // Sync variants: keep & edit first, drop second, add Pack of 2
+        $updateRes = $this->actingAs($vendor->user)->postJson("/api/v1/vendor/products/{$prodId}", [
+            'sync_variants' => true,
+            'variants' => [
+                ['id' => $firstVarId, 'name' => '12-inch Ivory', 'sku_suffix' => '-12IVR', 'price_adjustment' => 50, 'stock_quantity' => 15, 'is_active' => true],
+                ['name' => 'Pack of 2', 'sku_suffix' => '-PK2', 'price_adjustment' => 700, 'stock_quantity' => 5, 'is_active' => true],
+            ],
+        ])->assertOk();
+
+        $updatedVars = $updateRes->json('product.variants');
+        $this->assertCount(2, $updatedVars);
+        $this->assertSame('12-inch Ivory', $updatedVars[0]['name']);
+        $this->assertSame('Pack of 2', $updatedVars[1]['name']);
+
+        // 3. Public Track Order by Order # + Pincode and by AWB + Phone
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Riya Singh',
+            'phone' => '9826099887',
+            'address_line_1' => '112 Palasia',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $prodId,
+            'product_variant_id' => $updatedVars[1]['id'],
+            'quantity' => 1,
+        ])->assertOk();
+
+        $chk = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+
+        $orderNo = (string) $chk->json('order.order_number');
+        $voId = (int) $chk->json('order.vendor_orders.0.id');
+
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/orders/{$voId}/status", [
+            'status' => 'confirmed',
+        ])->assertOk();
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/orders/{$voId}/status", [
+            'status' => 'processing',
+        ])->assertOk();
+
+        $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId}/shipment", [
+            'courier_name' => 'Delhivery',
+            'tracking_number' => 'DLV-TRACK-8899',
+            'status' => 'in_transit',
+            'location' => 'Indore Hub',
+        ])->assertOk();
+
+        // Wrong verification fails cleanly with 403
+        $this->postJson('/api/v1/marketplace/track-order', [
+            'order_number' => $orderNo,
+            'verify' => '110001',
+        ])->assertStatus(403);
+
+        // Verify by Order # + Pincode works publicly without auth
+        $this->postJson('/api/v1/marketplace/track-order', [
+            'order_number' => $orderNo,
+            'verify' => '452001',
+        ])->assertOk()
+            ->assertJsonPath('order.order_number', $orderNo)
+            ->assertJsonPath('order.shipments.0.courier_name', 'Delhivery')
+            ->assertJsonPath('order.shipments.0.tracking_number', 'DLV-TRACK-8899')
+            ->assertJsonPath('order.shipments.0.items.0.variant_name', 'Pack of 2');
+
+        // Verify by Tracking AWB + Phone works cleanly too
+        $this->postJson('/api/v1/marketplace/track-order', [
+            'order_number' => 'DLV-TRACK-8899',
+            'verify' => '9826099887',
+        ])->assertOk()
+            ->assertJsonPath('order.order_number', $orderNo);
+    }
+
+    public function test_phase_two_guest_checkout_cod_risk_guard_otp_and_combo_bundle(): void
+    {
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+
+        $p1 = $this->createActiveProductForVendor($vendor, null, 'PH2-MAIN-01', 'Handwoven Jute Rug');
+        $p1->update(['regular_price' => 1400, 'sale_price' => 1200, 'stock_quantity' => 20]);
+
+        $p2 = $this->createActiveProductForVendor($vendor, null, 'PH2-COMP-02', 'Teak Wooden Coaster Set');
+        $p2->update(['regular_price' => 800, 'sale_price' => 600, 'stock_quantity' => 20]);
+
+        // 1. Product detail includes curated combo bundle_suggestions
+        $detail = $this->getJson("/api/v1/marketplace/products/{$p1->slug}")->assertOk();
+        $this->assertNotEmpty($detail->json('bundle_suggestions.items'));
+
+        // 2. Guest shipping quote works publicly without authentication
+        $this->postJson('/api/v1/marketplace/guest-shipping-quotes', [
+            'items' => [['product_id' => $p1->id, 'quantity' => 1]],
+            'pincode' => '452001',
+            'payment_method' => 'cod',
+        ])->assertOk()
+            ->assertJsonPath('pincode', '452001')
+            ->assertJsonPath('cod_risk.cod_allowed', true);
+
+        // 3. Guest checkout rejects underage & existing registered user (409)
+        $this->postJson('/api/v1/marketplace/guest-checkout', [
+            'name' => 'Young Buyer',
+            'email' => 'youngguest@example.com',
+            'phone' => '9876511100',
+            'dob' => Carbon::now('Asia/Kolkata')->subYears(15)->toDateString(),
+            'accepted_terms' => true,
+            'address_line_1' => '10 MG Road',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'payment_method' => 'cod',
+            'items' => [['product_id' => $p1->id, 'quantity' => 1]],
+        ])->assertStatus(422);
+
+        $this->postJson('/api/v1/marketplace/guest-checkout', [
+            'name' => 'Duplicate Customer',
+            'email' => $customer->email,
+            'phone' => '9876511101',
+            'dob' => '1992-05-10',
+            'accepted_terms' => true,
+            'address_line_1' => '10 MG Road',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'payment_method' => 'cod',
+            'items' => [['product_id' => $p1->id, 'quantity' => 1]],
+        ])->assertStatus(409)
+            ->assertJsonPath('requires_login', true);
+
+        // 4. Valid guest checkout under COD OTP threshold succeeds and returns token
+        $guestRes = $this->postJson('/api/v1/marketplace/guest-checkout', [
+            'name' => 'Guest Patron',
+            'email' => 'guestpatron@example.com',
+            'phone' => '9876544332',
+            'dob' => '1990-04-15',
+            'accepted_terms' => true,
+            'address_line_1' => '45 Sapna Sangeeta',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'payment_method' => 'cod',
+            'items' => [['product_id' => $p1->id, 'quantity' => 1]],
+        ])->assertCreated()
+            ->assertJsonPath('auto_created', true);
+
+        $this->assertNotEmpty($guestRes->json('token'));
+        $this->assertSame(19, (int) $p1->fresh()->stock_quantity);
+
+        // 5. High-value COD (>= ₹3000) requires 6-digit COD OTP
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Aarav Sharma',
+            'phone' => '9826011223',
+            'address_line_1' => '22 Vijay Nagar',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452010',
+            'is_default' => true,
+        ]);
+
+        // Bulk add combo bundle items (qty 3 * 1200 + 600 = ₹4200 >= ₹3000 threshold)
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart/bulk', [
+            'items' => [
+                ['product_id' => $p1->id, 'quantity' => 3],
+                ['product_id' => $p2->id, 'quantity' => 1],
+            ],
+        ])->assertOk();
+
+        // Missing COD OTP fails cleanly with 422
+        $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+        ])->assertStatus(422);
+
+        $otpRes = $this->actingAs($customer)->postJson('/api/v1/marketplace/cod-otp', [
+            'identifier' => $customer->email,
+        ])->assertOk();
+        $codOtp = (string) $otpRes->json('dev_cod_otp');
+
+        $ordHigh = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'cod_otp' => $codOtp,
+        ])->assertCreated();
+
+        // 6. RTO Risk Guard blocks COD after >= 2 RTO orders on account, while Prepaid still works
+        $voHighId = (int) $ordHigh->json('order.vendor_orders.0.id');
+        VendorOrder::findOrFail($voHighId)->update(['status' => 'rto']);
+
+        // Second order & second RTO
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p2->id, 'quantity' => 1])->assertOk();
+        $ord2 = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+        ])->assertCreated();
+        VendorOrder::findOrFail((int) $ord2->json('order.vendor_orders.0.id'))->update(['status' => 'rto']);
+
+        $this->actingAs($customer)->postJson('/api/v1/marketplace/cod-risk-check', [
+            'pincode' => '452010',
+            'subtotal' => 600,
+        ])->assertOk()
+            ->assertJsonPath('cod_allowed', false)
+            ->assertJsonPath('rto_count', 2);
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p2->id, 'quantity' => 1])->assertOk();
+        $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+        ])->assertStatus(422);
+
+        // Online Razorpay prepaid still succeeds even when COD is blocked!
+        $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'razorpay',
+        ])->assertCreated();
+    }
+
+    public function test_phase_three_wallet_referral_gst_csv_and_courier_webhook(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+
+        $product = $this->createActiveProductForVendor($vendor, null, 'PH3-WAL-01', 'Hand-Carved Teak Urli');
+        $product->update([
+            'regular_price' => 1000,
+            'sale_price' => 800,
+            'hsn_code' => '4420',
+            'stock_quantity' => 25,
+        ]);
+
+        // 1. Customer wallet & referral bonus on signup
+        $walletInfo = $this->actingAs($customer)->getJson('/api/v1/customer/wallet')->assertOk();
+        $refCode = (string) $walletInfo->json('referral_code');
+        $this->assertNotEmpty($refCode);
+
+        $regRes = $this->postJson('/api/v1/auth/register/customer', [
+            'name' => 'Referred Buyer',
+            'email' => 'referredbuyer@example.com',
+            'phone' => '9876598765',
+            'date_of_birth' => '1993-08-20',
+            'accept_terms' => true,
+            'password' => 'Secret@123',
+            'password_confirmation' => 'Secret@123',
+            'referral_code' => $refCode,
+        ])->assertCreated();
+
+        $newBuyer = User::where('email', 'referredbuyer@example.com')->firstOrFail();
+        $this->assertEquals(100.0, (float) $newBuyer->wallet_balance);
+        $this->assertEquals(100.0, (float) $customer->fresh()->wallet_balance);
+
+        // 2. Customer uses wallet credit during checkout + GST Invoice contains HSN & wallet amount
+        $address = CustomerAddress::create([
+            'user_id' => $newBuyer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Referred Buyer',
+            'phone' => '9876598765',
+            'address_line_1' => '88 Palasia',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($newBuyer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $ordRes = $this->actingAs($newBuyer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'use_wallet' => true,
+        ])->assertCreated()
+            ->assertJsonPath('order.wallet_amount_used', 100);
+
+        $this->assertEquals(0.0, (float) $newBuyer->fresh()->wallet_balance);
+        $voId = (int) $ordRes->json('order.vendor_orders.0.id');
+        $subOrderNo = (string) $ordRes->json('order.vendor_orders.0.sub_order_number');
+
+        // 3. Automated Courier Webhook updates tracking to delivered and rejects bad secret
+        $this->postJson('/api/v1/webhooks/courier', [
+            'sub_order_number' => $subOrderNo,
+            'status' => 'in_transit',
+        ])->assertStatus(401);
+
+        $this->withHeaders(['X-Courier-Webhook-Secret' => 'rl-courier-webhook-secret'])
+            ->postJson('/api/v1/webhooks/courier', [
+                'sub_order_number' => $subOrderNo,
+                'status' => 'in_transit',
+                'location' => 'Bhopal Hub',
+            ])->assertOk()
+            ->assertJsonPath('vendor_order.status', 'shipped');
+
+        // Webhook reporting RTO auto-triggers shipped return payout deduction (SAC 996511)
+        $rtoWebhook = $this->withHeaders(['X-Courier-Webhook-Secret' => 'rl-courier-webhook-secret'])
+            ->postJson('/api/v1/webhooks/courier', [
+                'sub_order_number' => $subOrderNo,
+                'status' => 'rto',
+                'reverse_shipping' => 60,
+                'notes' => 'Door locked after 3 delivery attempts',
+            ])->assertOk()
+            ->assertJsonPath('vendor_order.status', 'rto');
+        $this->assertGreaterThan(0, (float) $rtoWebhook->json('vendor_order.return_payout_deduction'));
+
+        // 4. Admin refund_to_wallet credits returned item value directly to buyer's wallet
+        $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId}/mark-returned", [
+            'refund_to_wallet' => true,
+            'restock_inventory' => true,
+        ])->assertOk();
+        $this->assertGreaterThan(0, (float) $newBuyer->fresh()->wallet_balance);
+
+        // 5. Vendor Scorecard + GST/Settlement CSV Exports (Vendor & Admin)
+        $this->actingAs($vendor->user)->getJson('/api/v1/vendor/dashboard')
+            ->assertOk()
+            ->assertJsonStructure(['scorecard' => ['tier_badge', 'delivered_count', 'rto_return_count', 'dispatch_sla_percent', 'return_rate_percent', 'low_stock_skus']]);
+
+        $vendorCsv = $this->actingAs($vendor->user)->get('/api/v1/vendor/reports/gst-csv')->assertOk();
+        $this->assertStringContainsString('return_gst_sac_code', $vendorCsv->getContent());
+        $this->assertStringContainsString($subOrderNo, $vendorCsv->getContent());
+
+        $adminCsv = $this->actingAs($admin)->get('/api/v1/admin/reports/gst-csv')->assertOk();
+        $this->assertStringContainsString('net_vendor_earning_inr', $adminCsv->getContent());
+    }
+
+    public function test_shadowfax_token_only_auth_forward_v3_and_reverse_v1_pickup(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Aarav Shadowfax',
+            'phone' => '9876543210',
+            'address_line_1' => '42 MG Road, Koramangala',
+            'city' => 'Bengaluru',
+            'state' => 'Karnataka',
+            'pincode' => '560034',
+            'is_default' => true,
+        ]);
+
+        // 1. Admin configures Shadowfax 360 with Testing & Production tokens (NO Client ID or Secret Key needed)
+        $saveRes = $this->actingAs($admin)->putJson('/api/v1/admin/courier-settings', [
+            'shadowfax' => [
+                'enabled' => true,
+                'mode' => 'testing',
+                'testing_token' => 'sfx-staging-token-1234',
+                'live_token' => 'sfx-prod-token-9876',
+                'pickup_pincode' => '452001',
+                'service_type' => 'Regular',
+            ],
+        ])->assertOk()
+            ->assertJsonPath('couriers.shadowfax.enabled', true)
+            ->assertJsonPath('couriers.shadowfax.has_testing_token', true)
+            ->assertJsonPath('couriers.shadowfax.has_live_token', true)
+            ->assertJsonPath('couriers.shadowfax.live_url', 'https://dale.shadowfax.in');
+
+        $this->assertStringNotContainsString('sfx-staging-token-1234', $saveRes->getContent());
+        $this->assertStringNotContainsString('sfx-prod-token-9876', $saveRes->getContent());
+
+        // 2. Fake Shadowfax Staging endpoints (Serviceability + Forward v3 + Reverse v1)
+        Http::fake([
+            'https://dale.staging.shadowfax.in/api/v1/clients/serviceability/*' => Http::response([
+                'message' => 'Success',
+                'serviceability' => [['pincode' => 110001, 'serviceable' => true]],
+            ], 200),
+            'https://dale.staging.shadowfax.in/api/v3/clients/orders/' => Http::response([
+                'message' => 'Success',
+                'data' => [
+                    'awb_number' => 'SFX360FWD001',
+                    'sfx_order_id' => 'SFX-ORD-881',
+                    'client_order_id' => 'SUB-SFX-001',
+                ],
+            ], 200),
+            'https://dale.staging.shadowfax.in/api/client/generate_label/' => Http::response([
+                'message' => 'Success',
+                'data' => [
+                    'label_url' => 'https://storage.googleapis.com/shadowfax-labels/SFX360FWD001.pdf',
+                ],
+            ], 200),
+            'https://dale.staging.shadowfax.in/api/v1/clients/pickup/orders/' => Http::sequence()
+                ->push([
+                    'message' => 'Success',
+                    'data' => [
+                        'awb_number' => 'SFX360REV001',
+                        'sfx_order_id' => 'SFX-REV-992',
+                    ],
+                ], 200)
+                ->push([
+                    'message' => 'Failure',
+                    'errors' => 'Invalid pickup pincode',
+                ], 200),
+        ]);
+
+        // Connection test verifies Testing Token against https://dale.staging.shadowfax.in
+        $this->actingAs($admin)->postJson('/api/v1/admin/courier-settings/test', [
+            'provider' => 'shadowfax',
+        ])->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('mode', 'testing');
+
+        // 3. Create product & place customer order, then Vendor marks Confirmed -> Processing (Ready to Pick)
+        $product = $this->createActiveProductForVendor($vendor, null, 'SFX-SKU-01', 'Handwoven Rug');
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $ordRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+        ])->assertCreated();
+
+        $voId = (int) $ordRes->json('order.vendor_orders.0.id');
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/orders/{$voId}/status", ['status' => 'confirmed'])->assertOk();
+        $this->actingAs($vendor->user)->patchJson("/api/v1/vendor/orders/{$voId}/status", ['status' => 'processing'])->assertOk();
+
+        // 4. Admin books Shadowfax Forward Operations (v3) AWB + Vendor fetches Real Shipping Label (PDF + 4x6 details)
+        $fwdRes = $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId}/book-courier", [
+            'courier_partner' => 'shadowfax',
+            'status' => 'picked_up',
+        ])->assertOk()
+            ->assertJsonPath('shipment.courier_partner', 'shadowfax')
+            ->assertJsonPath('shipment.tracking_number', 'SFX360FWD001')
+            ->assertJsonPath('shipment.label_url', 'https://storage.googleapis.com/shadowfax-labels/SFX360FWD001.pdf');
+
+        $this->actingAs($vendor->user)->getJson("/api/v1/vendor/orders/{$voId}/shipping-label")
+            ->assertOk()
+            ->assertJsonPath('label.awb_number', 'SFX360FWD001')
+            ->assertJsonPath('label.courier_partner', 'shadowfax')
+            ->assertJsonPath('label.payment_mode', 'COD')
+            ->assertJsonPath('label.is_official_courier_pdf', true)
+            ->assertJsonPath('label.courier_label_url', 'https://storage.googleapis.com/shadowfax-labels/SFX360FWD001.pdf')
+            ->assertJsonPath('label.ship_to.pincode', '560034')
+            ->assertJsonPath('label.items.0.sku', 'SFX-SKU-01');
+
+        // 5. Admin books Shadowfax Reverse Operations (v1) Customer Pickup AWB
+        $revRes = $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId}/book-reverse-courier", [
+            'return_type' => 'seller',
+            'reason' => 'Size mismatch return pickup',
+        ])->assertOk()
+            ->assertJsonPath('awb', 'SFX360REV001')
+            ->assertJsonPath('courier_name', 'Shadowfax')
+            ->assertJsonPath('vendor_order.return_awb', 'SFX360REV001');
+
+        Http::assertSent(function ($req) {
+            return str_contains($req->url(), 'https://dale.staging.shadowfax.in/api/v3/clients/orders/')
+                && $req->hasHeader('Authorization', 'Token sfx-staging-token-1234')
+                && ($req['order_details']['payment_mode'] ?? null) === 'cod'
+                && isset($req['customer_details']['address_line_1'])
+                && isset($req['pickup_details']['pickup_type'])
+                && isset($req['product_details'][0]['sku_id']);
+        });
+
+        Http::assertSent(function ($req) {
+            return str_contains($req->url(), 'https://dale.staging.shadowfax.in/api/v1/clients/pickup/orders/')
+                && $req->hasHeader('Authorization', 'Token sfx-staging-token-1234')
+                && ($req['return_details']['return_type'] ?? null) === 'seller'
+                && isset($req['customer_details']['address'])
+                && ($req['sku_details'][0]['return_reason'] ?? null) === 'Size mismatch return pickup';
+        });
+
+        // 6. Verify HTTP 200 {"message": "Failure"} from Shadowfax surfaces cleanly as 422
+        $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId}/book-reverse-courier", [
+            'return_type' => 'seller',
+        ])->assertStatus(422)
+            ->assertJsonFragment(['message' => 'Shadowfax Reverse Pickup booking failed: HTTP 200 — Invalid pickup pincode']);
+
+        // 7. Verify Admin & Vendor deep-link SPA sub-routes return HTTP 200 on direct page load/refresh
+        $this->get('/admin/orders')->assertOk();
+        $this->get('/admin/returns')->assertOk();
+        $this->get('/admin/courier')->assertOk();
+        $this->get('/vendor/orders')->assertOk();
+        $this->get('/vendor/products')->assertOk();
+        $this->get('/vendor/returns')->assertOk();
+    }
+
+    public function test_admin_courier_enable_disable_and_long_token_credentials_persist(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $longJwtToken = str_repeat('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.', 20) . 'tail9999';
+
+        // 1. Save enabled/disabled toggles + long token (>600 chars) + credentials
+        $this->actingAs($admin)->putJson('/api/v1/admin/courier-settings', [
+            'shiprocket' => [
+                'enabled' => false,
+                'mode' => 'testing',
+                'email' => 'ops-sr@riyanshliving.com',
+                'api_token' => $longJwtToken,
+                'pickup_location' => 'Warehouse 2',
+                'pickup_pincode' => '452001',
+            ],
+            'xpressbees_surface' => [
+                'enabled' => false,
+                'mode' => 'testing',
+                'email' => 'ops-xbs@riyanshliving.com',
+                'api_token' => $longJwtToken,
+                'pickup_pincode' => '452001',
+            ],
+            'shadowfax' => [
+                'enabled' => true,
+                'mode' => 'live',
+                'live_token' => $longJwtToken,
+                'pickup_pincode' => '452010',
+            ],
+        ])->assertOk()
+            ->assertJsonPath('couriers.shiprocket.enabled', false)
+            ->assertJsonPath('couriers.shiprocket.has_api_token', true)
+            ->assertJsonPath('couriers.xpressbees_surface.enabled', false)
+            ->assertJsonPath('couriers.xpressbees_surface.has_api_token', true)
+            ->assertJsonPath('couriers.shadowfax.enabled', true)
+            ->assertJsonPath('couriers.shadowfax.mode', 'live')
+            ->assertJsonPath('couriers.shadowfax.has_live_token', true);
+
+        // 2. Subsequent GET /courier-settings (e.g. after browser reload) retains exact booleans & saved flags
+        $this->actingAs($admin)->getJson('/api/v1/admin/courier-settings')
+            ->assertOk()
+            ->assertJsonPath('couriers.shiprocket.enabled', false)
+            ->assertJsonPath('couriers.shiprocket.email', 'ops-sr@riyanshliving.com')
+            ->assertJsonPath('couriers.shiprocket.has_api_token', true)
+            ->assertJsonPath('couriers.xpressbees_surface.enabled', false)
+            ->assertJsonPath('couriers.shadowfax.enabled', true)
+            ->assertJsonPath('couriers.shadowfax.pickup_pincode', '452010')
+            ->assertJsonPath('couriers.shadowfax.has_live_token', true);
+
+        // 3. Re-enabling Shiprocket & disabling Shadowfax persists cleanly
+        $this->actingAs($admin)->putJson('/api/v1/admin/courier-settings', [
+            'shiprocket' => ['enabled' => true, 'mode' => 'testing'],
+            'shadowfax' => ['enabled' => false, 'mode' => 'live'],
+        ])->assertOk()
+            ->assertJsonPath('couriers.shiprocket.enabled', true)
+            ->assertJsonPath('couriers.shadowfax.enabled', false);
+    }
+
+    public function test_vendor_bulk_shipping_labels_and_multipage_pdf_download(): void
+    {
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $this->postJson('/api/v1/auth/register/vendor', [
+            'full_name' => 'Second Artisan',
+            'business_name' => 'Second Craft Studio',
+            'email' => 'second-vendor@riyanshliving.com',
+            'mobile_number' => '9111333444',
+            'date_of_birth' => '1993-05-12',
+            'accept_terms' => true,
+            'shop_name' => 'Second Craft House',
+            'business_address' => '12 Lake Palace Road, Udaipur',
+            'business_type' => 'Proprietorship',
+            'city' => 'Udaipur',
+            'state' => 'Rajasthan',
+            'pincode' => '313001',
+            'password' => 'Secret#1234',
+            'password_confirmation' => 'Secret#1234',
+        ])->assertCreated();
+        $otherVendor = VendorProfile::where('email', 'second-vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Studio Drop',
+            'recipient_name' => 'Bulk Label Buyer',
+            'phone' => '9898989898',
+            'address_line_1' => '21 Residency Road',
+            'city' => 'Bengaluru',
+            'state' => 'Karnataka',
+            'pincode' => '560025',
+            'is_default' => true,
+        ]);
+
+        $p1 = $this->createActiveProductForVendor($vendor, null, 'BULK-LBL-1', 'Hand-Turned Vase');
+        $p2 = $this->createActiveProductForVendor($vendor, null, 'BULK-LBL-2', 'Cotton Macrame Wallpiece');
+
+        // Order 1 contains 10 distinct SKUs to verify 1-page auto-fit scaling (no overflow to Page 2)
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p1->id, 'quantity' => 1])->assertOk();
+        for ($k = 2; $k <= 10; $k++) {
+            $extraProd = $this->createActiveProductForVendor($vendor, null, "BULK-ITEM-{$k}", "Craft Item {$k}");
+            $extraProd->update(['regular_price' => 199, 'sale_price' => 149]);
+            $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $extraProd->id, 'quantity' => 1])->assertOk();
+        }
+        $ord1 = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', ['address_id' => $address->id, 'payment_method' => 'cod'])->assertCreated();
+        $voId1 = (int) $ord1->json('order.vendor_orders.0.id');
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p2->id, 'quantity' => 1])->assertOk();
+        $ord2 = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', ['address_id' => $address->id, 'payment_method' => 'cod'])->assertCreated();
+        $voId2 = (int) $ord2->json('order.vendor_orders.0.id');
+
+        $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId1}/book-courier", ['courier_partner' => 'shiprocket'])->assertOk();
+        $this->actingAs($admin)->postJson("/api/v1/admin/orders/{$voId2}/book-courier", ['courier_partner' => 'xpressbees_surface'])->assertOk();
+
+        // 1. Single-order PDF download returns valid 4x6 PDF on strictly 1 page even with 10 products (auto-scaled)
+        $singlePdfRes = $this->actingAs($vendor->user)->get("/api/v1/vendor/orders/{$voId1}/shipping-label?format=pdf")
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+        $singleBytes = $singlePdfRes->getContent();
+        $this->assertStringStartsWith('%PDF-1.4', $singleBytes);
+        $this->assertStringContainsString('/Count 1', $singleBytes);
+        $this->assertStringContainsString('BULK-LBL-1', $singleBytes);
+        $this->assertStringContainsString('BULK-ITEM-10', $singleBytes);
+        $this->assertStringContainsString('q 0.', $singleBytes);
+        $this->assertStringContainsString('BILL OF SUPPLY / COMMERCIAL INVOICE', $singleBytes);
+
+        // 2. Bulk shipping labels JSON returns both orders
+        $bulkJsonRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/orders/bulk-shipping-labels', [
+            'vendor_order_ids' => [$voId1, $voId2],
+        ])->assertOk()
+            ->assertJsonPath('count', 2);
+        $this->assertCount(2, $bulkJsonRes->json('labels'));
+
+        // 3. Bulk multi-page 4x6 PDF download returns valid 2-page PDF with both AWBs/SKUs
+        $bulkPdfRes = $this->actingAs($vendor->user)->post('/api/v1/vendor/orders/bulk-shipping-labels-pdf', [
+            'vendor_order_ids' => [$voId1, $voId2],
+        ])->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+        $bulkBytes = $bulkPdfRes->getContent();
+        $this->assertStringStartsWith('%PDF-1.4', $bulkBytes);
+        $this->assertStringContainsString('/Count 2', $bulkBytes);
+        $this->assertStringContainsString('/MediaBox [0 0 288 432]', $bulkBytes);
+        $this->assertStringContainsString('Hand-Turned Vase', $bulkBytes);
+        $this->assertStringContainsString('Cotton Macrame Wallpiece', $bulkBytes);
+        $this->assertStringContainsString('Shiprocket', $bulkBytes);
+        $this->assertStringContainsString('XpressBees Surface', $bulkBytes);
+        $this->assertStringContainsString('%%EOF', $bulkBytes);
+
+        // 4. Another approved vendor cannot access bulk labels for someone else's orders
+        $this->actingAs($admin)->postJson("/api/v1/admin/vendors/{$otherVendor->id}/approve")->assertOk();
+        $this->actingAs($otherVendor->user)->postJson('/api/v1/vendor/orders/bulk-shipping-labels-pdf', [
+            'vendor_order_ids' => [$voId1, $voId2],
+        ])->assertNotFound();
+    }
+
+    public function test_web_vendor_user_admin_page_seo_and_product_title_short_description_auto_seo(): void
+    {
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $cat = Category::firstOrFail();
+
+        // 1. SSR Page Titles, Descriptions & Keywords across Web, User (/account/*), Vendor (/vendor/*), Admin (/admin/*)
+        $this->get('/track-order')
+            ->assertOk()
+            ->assertSee('Track Your Order Live', false)
+            ->assertSee('courier AWB tracking', false);
+
+        $this->get('/account/wallet')
+            ->assertOk()
+            ->assertSee('Store Wallet &amp; Referrals', false)
+            ->assertSee('referral invite rewards', false);
+
+        $this->get('/account/wishlist')
+            ->assertOk()
+            ->assertSee('Saved Wishlist Heirlooms', false);
+
+        $this->get('/vendor/orders')
+            ->assertOk()
+            ->assertSee('Orders &amp; 4×6 Shipping Labels', false);
+
+        $this->get('/admin/courier')
+            ->assertOk()
+            ->assertSee('Courier APIs (Shadowfax, Shiprocket, XpressBees)', false);
+
+        // 2. Vendor Create Product without explicit SEO fields auto-fills meta_title, meta_description & meta_keywords
+        $createRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'sku' => 'AUTO-SEO-001',
+            'name' => 'Carved Rosewood Jewelry Box',
+            'brand_name' => 'Malwa Heritage',
+            'short_description' => '<p>Handcrafted <strong>rosewood trinket organizer</strong> with brass inlay for bedroom dresser.</p>',
+            'regular_price' => 1899,
+            'stock_quantity' => 15,
+            'weight_grams' => 650,
+        ])->assertCreated();
+
+        $createdId = (int) $createRes->json('product.id');
+        $metaTitle = (string) $createRes->json('product.meta_title');
+        $metaDesc = (string) $createRes->json('product.meta_description');
+        $metaKw = (string) $createRes->json('product.meta_keywords');
+
+        $this->assertStringContainsString('Carved Rosewood Jewelry Box', $metaTitle);
+        $this->assertStringContainsString('Malwa Heritage', $metaTitle);
+        $this->assertSame('Handcrafted rosewood trinket organizer with brass inlay for bedroom dresser.', $metaDesc);
+        $this->assertStringContainsString('Carved Rosewood Jewelry Box', $metaKw);
+        $this->assertStringContainsString('rosewood', strtolower($metaKw));
+        $this->assertStringContainsString('organizer', strtolower($metaKw));
+
+        // 3. Clearing SEO fields during Vendor edit regenerates them cleanly from new Title & Short Summary
+        $updRes = $this->actingAs($vendor->user)->postJson("/api/v1/vendor/products/{$createdId}", [
+            'name' => 'Handwoven Natural Jute Runner',
+            'short_description' => '<p>Eco-friendly braided table runner for rustic dining tables.</p>',
+            'meta_title' => '',
+            'meta_description' => '',
+            'meta_keywords' => '',
+        ])->assertOk();
+
+        $this->assertStringContainsString('Handwoven Natural Jute Runner', (string) $updRes->json('product.meta_title'));
+        $this->assertSame('Eco-friendly braided table runner for rustic dining tables.', (string) $updRes->json('product.meta_description'));
+        $this->assertStringContainsString('jute', strtolower((string) $updRes->json('product.meta_keywords')));
+
+        // 4. Bulk upload without SEO columns also auto-populates product SEO metadata
+        $bulkRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk', [
+            'category_id' => $cat->id,
+            'items' => [[
+                'sku' => 'AUTO-BULK-SEO-1',
+                'name' => 'Macrame Boho Plant Hanger',
+                'regular_price' => 699,
+                'stock_quantity' => 20,
+                'short_description' => 'Hand-knotted cotton cord planter holder for indoor balconies.',
+            ]],
+        ])->assertCreated();
+
+        $bulkProduct = Product::where('sku', 'AUTO-BULK-SEO-1')->firstOrFail();
+        $this->assertStringContainsString('Macrame Boho Plant Hanger', (string) $bulkProduct->meta_title);
+        $this->assertSame('Hand-knotted cotton cord planter holder for indoor balconies.', (string) $bulkProduct->meta_description);
+        $this->assertStringContainsString('macrame', strtolower((string) $bulkProduct->meta_keywords));
+
+        // 5. Public product page SSR renders the auto-filled meta title, description & keywords
+        $this->get("/products/{$bulkProduct->slug}")
+            ->assertOk()
+            ->assertSee('Macrame Boho Plant Hanger', false)
+            ->assertSee('Hand-knotted cotton cord planter holder for indoor balconies.', false);
+    }
+
+    public function test_user_vendor_admin_security_probe_blocking_hit_limits_lockout_and_session_revocation(): void
+    {
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+
+        // 1. Exploit scanner probes & traversal patterns are blocked early with 403
+        $this->get('/.env')->assertStatus(403);
+        $this->get('/wp-login.php')->assertStatus(403);
+        $this->getJson('/api/v1/marketplace/products?q=../../etc/passwd')->assertStatus(403);
+
+        // 2. Security headers & anti-cache on private auth/portal APIs
+        $meLogin = $this->postJson('/api/v1/auth/login', [
+            'email' => 'admin@riyanshliving.com',
+            'password' => 'Password@123',
+        ])->assertOk();
+        $adminToken = (string) $meLogin->json('token');
+
+        $meRes = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson('/api/v1/auth/me')
+            ->assertOk();
+        $meRes->assertHeader('X-Frame-Options', 'SAMEORIGIN');
+        $meRes->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringContainsString('no-store', strtolower((string) $meRes->headers->get('Cache-Control')));
+
+        // 3. Admin token has short role-scoped expiration (<= 13 hours)
+        $latestToken = $admin->tokens()->latest('id')->firstOrFail();
+        $this->assertNotNull($latestToken->expires_at);
+        $this->assertTrue($latestToken->expires_at->lessThanOrEqualTo(now()->addHours(13)));
+
+        // 4. Logout-all revokes all active tokens on every device cleanly
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->postJson('/api/v1/auth/logout-all')
+            ->assertOk();
+        $this->assertSame(0, $admin->tokens()->count());
+
+        // 5. Brute-force failed logins trigger account lockout (HTTP 429) on 6th attempt
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/v1/auth/login', [
+                'email' => 'bruteforce@riyanshliving.com',
+                'password' => 'WrongPass123!',
+            ])->assertStatus(401);
+        }
+        $lockedRes = $this->postJson('/api/v1/auth/login', [
+            'email' => 'bruteforce@riyanshliving.com',
+            'password' => 'WrongPass123!',
+        ])->assertStatus(429);
+        $this->assertNotNull($lockedRes->json('retry_after'));
+
+        // 6. OTP endpoint enforces strict hit limit (api-auth-otp -> 6/min)
+        for ($i = 0; $i < 6; $i++) {
+            $this->postJson('/api/v1/marketplace/cod-otp', [
+                'identifier' => '9999988888',
+            ])->assertOk();
+        }
+        $this->postJson('/api/v1/marketplace/cod-otp', [
+            'identifier' => '9999988888',
+        ])->assertStatus(429);
+
+        // 7. Vendor heavy endpoint hit limit (api-vendor-heavy -> 15/min)
+        $cat = Category::firstOrFail();
+        for ($i = 0; $i < 15; $i++) {
+            $this->actingAs($vendor->user)
+                ->postJson('/api/v1/vendor/products/bulk-action', [
+                    'product_ids' => [],
+                    'action' => 'activate',
+                ])->assertStatus(422);
+        }
+        $this->actingAs($vendor->user)
+            ->postJson('/api/v1/vendor/products/bulk-action', [
+                'product_ids' => [],
+                'action' => 'activate',
+            ])->assertStatus(429);
+
+        // 8. CSV formula injection & server HTML XSS sanitization checks
+        $this->assertSame("\"'=CMD|'/C calc'!A0\"", \App\Support\SecurityHelper::escapeCsvCell("=CMD|'/C calc'!A0"));
+        $this->assertSame('"-42.50"', \App\Support\SecurityHelper::escapeCsvCell('-42.50'));
+        $cleanHtml = \App\Support\SecurityHelper::sanitizeRichHtml('<p onclick="alert(1)">Craft</p><script>evil()</script><a href="javascript:steal()">Buy</a>');
+        $this->assertStringNotContainsString('<script', (string) $cleanHtml);
+        $this->assertStringNotContainsString('onclick', (string) $cleanHtml);
+        $this->assertStringNotContainsString('javascript:', (string) $cleanHtml);
     }
 }

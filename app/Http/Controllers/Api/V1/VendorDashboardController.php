@@ -20,13 +20,17 @@ use App\Models\VendorKycDocument;
 use App\Models\VendorOrder;
 use App\Models\VendorPayout;
 use App\Notifications\MarketplaceAlertNotification;
+use App\Services\CourierLabelPdfService;
 use App\Services\CourierService;
 use App\Services\MediaStorageService;
+use App\Services\OrderService;
+use App\Services\SeoService;
 use App\Services\ShopAccessService;
 use App\Support\ServerTableQuery;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -36,7 +40,9 @@ class VendorDashboardController extends Controller
     public function __construct(
         protected ShopAccessService $shopAccess,
         protected MediaStorageService $mediaStorage,
-        protected CourierService $courierService
+        protected CourierService $courierService,
+        protected OrderService $orderService,
+        protected CourierLabelPdfService $labelPdfService
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -51,9 +57,23 @@ class VendorDashboardController extends Controller
             ->whereIn('status', ['pending', 'confirmed', 'processing'])
             ->count();
         $totalSales = (float) VendorOrder::where('vendor_profile_id', $vendor->id)
-            ->whereNotIn('status', ['cancelled', 'refunded'])
+            ->whereNotIn('status', ['cancelled', 'refunded', 'returned', 'rto'])
             ->sum('vendor_net_amount');
+        $returnDeductions = (float) VendorOrder::where('vendor_profile_id', $vendor->id)
+            ->sum('return_payout_deduction');
         $pricingRule = PlatformSetting::websitePricingRule();
+
+        $dispatchedCount = VendorOrder::where('vendor_profile_id', $vendor->id)
+            ->whereIn('status', ['shipped', 'delivered', 'return_requested', 'returned', 'rto'])
+            ->count();
+        $deliveredCount = VendorOrder::where('vendor_profile_id', $vendor->id)->where('status', 'delivered')->count();
+        $rtoReturnCount = VendorOrder::where('vendor_profile_id', $vendor->id)->whereIn('status', ['returned', 'rto'])->count();
+        $lowStockCount = Product::where('vendor_profile_id', $vendor->id)->where('stock_quantity', '<=', 5)->count();
+        $returnRate = $dispatchedCount > 0 ? round(($rtoReturnCount / $dispatchedCount) * 100, 1) : 0.0;
+        $slaScore = $ordersCount > 0 ? round((max(0, $ordersCount - $pendingOrdersCount) / $ordersCount) * 100, 1) : 100.0;
+        $tierBadge = ($deliveredCount >= 10 && $returnRate <= 5.0)
+            ? 'Gold Artisan'
+            : (($deliveredCount >= 3 && $returnRate <= 15.0) ? 'Trusted Maker' : 'Rising Studio');
 
         return response()->json([
             'vendor' => $vendor,
@@ -62,10 +82,20 @@ class VendorDashboardController extends Controller
                 'product_count' => $productCount,
                 'orders_count' => $ordersCount,
                 'pending_orders_count' => $pendingOrdersCount,
-                'total_sales' => round($totalSales, 2),
+                'total_sales' => round($totalSales - $returnDeductions, 2),
+                'return_deductions' => round($returnDeductions, 2),
                 'platform_price_flat' => (float) ($pricingRule['flat'] ?? 0),
                 'platform_price_percent' => (float) ($pricingRule['percent'] ?? 0),
                 'unread_notifications' => $request->user()->unreadNotifications()->count(),
+            ],
+            'scorecard' => [
+                'tier_badge' => $tierBadge,
+                'delivered_count' => $deliveredCount,
+                'rto_return_count' => $rtoReturnCount,
+                'dispatch_sla_percent' => $slaScore,
+                'return_rate_percent' => $returnRate,
+                'avg_rating' => (float) ($vendor->shop?->rating_avg ?? 0),
+                'low_stock_skus' => $lowStockCount,
             ],
             'recent_orders' => VendorOrder::with(['order:id,order_number,payment_status,shipping_address_snapshot,created_at', 'items'])
                 ->where('vendor_profile_id', $vendor->id)
@@ -278,6 +308,7 @@ class VendorDashboardController extends Controller
             'specifications' => ['nullable', 'array'],
             'regular_price' => ['required', 'numeric', 'min:1'],
             'sale_price' => ['nullable', 'numeric', 'min:0'],
+            'prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
             'stock_quantity' => ['required', 'integer', 'min:0'],
             'weight_grams' => ['nullable', 'numeric', 'min:0', 'max:500000'],
             'length_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
@@ -296,8 +327,10 @@ class VendorDashboardController extends Controller
             'video_title' => ['nullable', 'string', 'max:160'],
             'variants' => ['nullable', 'array'],
             'variants.*.name' => ['required_with:variants', 'string', 'max:120'],
+            'variants.*.sku_suffix' => ['nullable', 'string', 'max:50'],
             'variants.*.price_adjustment' => ['nullable', 'numeric'],
             'variants.*.stock_quantity' => ['nullable', 'integer', 'min:0'],
+            'variants.*.is_active' => ['nullable', 'boolean'],
         ]);
 
         if (isset($validated['sale_price']) && $validated['sale_price'] !== null && (float) $validated['sale_price'] > 0 && (float) $validated['sale_price'] >= (float) $validated['regular_price']) {
@@ -314,6 +347,18 @@ class VendorDashboardController extends Controller
                 ? $this->mediaStorage->storePublicMedia($request->file('video'), 'products/' . $vendor->id . '/videos')
                 : null;
 
+            $cat = Category::with('parent')->find($validated['category_id']);
+            $autoSeo = SeoService::buildProductSeoMetadata([
+                'name' => $validated['name'],
+                'short_description' => $validated['short_description'] ?? null,
+                'description' => $validated['description'] ?? null,
+                'brand_name' => $validated['brand_name'] ?? $vendor->shop->name,
+                'category_name' => $cat?->name,
+                'meta_title' => $validated['meta_title'] ?? null,
+                'meta_description' => $validated['meta_description'] ?? null,
+                'meta_keywords' => $validated['meta_keywords'] ?? null,
+            ]);
+
             $product = Product::create([
                 'vendor_profile_id' => $vendor->id,
                 'shop_id' => $vendor->shop->id,
@@ -326,15 +371,18 @@ class VendorDashboardController extends Controller
                 'sku' => $validated['sku'],
                 'short_description' => $this->sanitizeRichHtml($validated['short_description'] ?? null),
                 'description' => $this->sanitizeRichHtml($validated['description'] ?? null),
-                'meta_title' => $validated['meta_title'] ?? null,
-                'meta_description' => $validated['meta_description'] ?? null,
-                'meta_keywords' => $validated['meta_keywords'] ?? null,
+                'meta_title' => $autoSeo['meta_title'],
+                'meta_description' => $autoSeo['meta_description'],
+                'meta_keywords' => $autoSeo['meta_keywords'],
                 'highlights' => $validated['highlights'] ?? null,
                 'specifications' => $validated['specifications'] ?? null,
                 'video_path' => $videoPath,
                 'video_title' => $validated['video_title'] ?? null,
                 'regular_price' => $validated['regular_price'],
                 'sale_price' => $validated['sale_price'] ?? null,
+                'prepaid_discount_percent' => array_key_exists('prepaid_discount_percent', $validated) && $validated['prepaid_discount_percent'] !== null
+                    ? (float) $validated['prepaid_discount_percent']
+                    : null,
                 'stock_quantity' => $validated['stock_quantity'],
                 'weight_grams' => $validated['weight_grams'] ?? null,
                 'dimensions' => $this->extractDimensions($validated),
@@ -359,7 +407,6 @@ class VendorDashboardController extends Controller
                     ]);
                 }
             } else {
-                $cat = Category::with('parent')->find($validated['category_id']);
                 ProductImage::create([
                     'product_id' => $product->id,
                     'image_path' => $cat?->image_path ?: $cat?->parent?->image_path ?: '/images/craft-placeholder.svg',
@@ -370,15 +417,7 @@ class VendorDashboardController extends Controller
             }
 
             if (! empty($validated['variants'])) {
-                foreach ($validated['variants'] as $variant) {
-                    ProductVariant::create([
-                        'product_id' => $product->id,
-                        'name' => $variant['name'],
-                        'price_adjustment' => $variant['price_adjustment'] ?? 0,
-                        'stock_quantity' => $variant['stock_quantity'] ?? $product->stock_quantity,
-                        'is_active' => true,
-                    ]);
-                }
+                $this->syncProductVariants($product, $validated['variants'], false);
             }
 
             return $product->load(['images', 'variants', 'category']);
@@ -427,6 +466,7 @@ class VendorDashboardController extends Controller
             'video_title' => ['nullable', 'string', 'max:160'],
             'regular_price' => ['sometimes', 'numeric', 'min:1'],
             'sale_price' => ['nullable', 'numeric', 'min:0'],
+            'prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
             'stock_quantity' => ['sometimes', 'integer', 'min:0'],
             'weight_grams' => ['nullable', 'numeric', 'min:0', 'max:500000'],
             'length_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
@@ -440,6 +480,14 @@ class VendorDashboardController extends Controller
             'return_days' => ['nullable', 'integer', 'min:0', 'max:30'],
             'is_customizable' => ['boolean'],
             'status' => ['sometimes', 'in:active,draft,out_of_stock,paused,pending_approval'],
+            'sync_variants' => ['nullable', 'boolean'],
+            'variants' => ['nullable', 'array'],
+            'variants.*.id' => ['nullable', 'integer'],
+            'variants.*.name' => ['required_with:variants', 'string', 'max:120'],
+            'variants.*.sku_suffix' => ['nullable', 'string', 'max:50'],
+            'variants.*.price_adjustment' => ['nullable', 'numeric'],
+            'variants.*.stock_quantity' => ['nullable', 'integer', 'min:0'],
+            'variants.*.is_active' => ['nullable', 'boolean'],
         ]);
 
         $effectiveRegular = (float) ($validated['regular_price'] ?? $product->regular_price);
@@ -476,7 +524,32 @@ class VendorDashboardController extends Controller
             $validated['description'] = $this->sanitizeRichHtml($validated['description']);
         }
 
+        $syncVariants = (bool) ($validated['sync_variants'] ?? array_key_exists('variants', $validated));
+        $variantsPayload = $validated['variants'] ?? [];
+        unset($validated['variants'], $validated['sync_variants']);
+
+        $effectiveCat = isset($validated['category_id'])
+            ? Category::find($validated['category_id'])
+            : $product->category;
+        $autoSeo = SeoService::buildProductSeoMetadata([
+            'name' => $validated['name'] ?? $product->name,
+            'short_description' => $validated['short_description'] ?? $product->short_description,
+            'description' => $validated['description'] ?? $product->description,
+            'brand_name' => $validated['brand_name'] ?? $product->brand_name,
+            'category_name' => $effectiveCat?->name,
+            'meta_title' => array_key_exists('meta_title', $validated) ? $validated['meta_title'] : $product->meta_title,
+            'meta_description' => array_key_exists('meta_description', $validated) ? $validated['meta_description'] : $product->meta_description,
+            'meta_keywords' => array_key_exists('meta_keywords', $validated) ? $validated['meta_keywords'] : $product->meta_keywords,
+        ]);
+        $validated['meta_title'] = $autoSeo['meta_title'];
+        $validated['meta_description'] = $autoSeo['meta_description'];
+        $validated['meta_keywords'] = $autoSeo['meta_keywords'];
+
         $product->update($validated);
+
+        if ($syncVariants) {
+            $this->syncProductVariants($product, $variantsPayload, true);
+        }
 
         if ($request->hasFile('images')) {
             foreach ($request->file('images') as $idx => $imgFile) {
@@ -492,6 +565,49 @@ class VendorDashboardController extends Controller
         }
 
         return response()->json(['message' => 'Product updated.', 'product' => $product->fresh(['images', 'variants', 'category'])]);
+    }
+
+    /**
+     * Synchronize product variants on create/update while preserving referenced variant IDs where possible.
+     */
+    protected function syncProductVariants(Product $product, array $variants, bool $removeOmitted = false): void
+    {
+        $keptIds = [];
+
+        foreach ($variants as $row) {
+            $name = trim((string) ($row['name'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+
+            $payload = [
+                'name' => $name,
+                'sku_suffix' => isset($row['sku_suffix']) && trim((string) $row['sku_suffix']) !== '' ? trim((string) $row['sku_suffix']) : null,
+                'price_adjustment' => round((float) ($row['price_adjustment'] ?? 0), 2),
+                'stock_quantity' => max(0, (int) ($row['stock_quantity'] ?? $product->stock_quantity ?? 0)),
+                'is_active' => array_key_exists('is_active', $row) ? (bool) $row['is_active'] : true,
+            ];
+
+            if (! empty($row['id'])) {
+                $existing = ProductVariant::where('product_id', $product->id)->where('id', (int) $row['id'])->first();
+                if ($existing) {
+                    $existing->update($payload);
+                    $keptIds[] = $existing->id;
+                    continue;
+                }
+            }
+
+            $created = ProductVariant::create(['product_id' => $product->id, ...$payload]);
+            $keptIds[] = $created->id;
+        }
+
+        if ($removeOmitted) {
+            $delQuery = ProductVariant::where('product_id', $product->id);
+            if (! empty($keptIds)) {
+                $delQuery->whereNotIn('id', $keptIds);
+            }
+            $delQuery->delete();
+        }
     }
 
     public function deleteProductImage(Request $request, int $productId, int $imageId): JsonResponse
@@ -537,13 +653,92 @@ class VendorDashboardController extends Controller
         ]);
     }
 
+    public function bulkProductAction(Request $request): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $validated = $request->validate([
+            'product_ids' => ['required', 'array', 'min:1'],
+            'product_ids.*' => ['integer'],
+            'action' => ['required', 'in:pause,resume,out_of_stock,set_stock,delete'],
+            'stock_quantity' => ['required_if:action,set_stock', 'nullable', 'integer', 'min:0', 'max:1000000'],
+        ]);
+
+        $products = Product::where('vendor_profile_id', $vendor->id)
+            ->whereIn('id', $validated['product_ids'])
+            ->get();
+
+        if ($products->isEmpty()) {
+            return response()->json(['message' => 'No matching products found in your studio.'], 404);
+        }
+
+        $updated = 0;
+        $skipped = 0;
+        $action = $validated['action'];
+
+        DB::transaction(function () use ($products, $action, $validated, &$updated, &$skipped) {
+            foreach ($products as $product) {
+                if ($action === 'pause') {
+                    $product->update(['status' => 'paused']);
+                    $updated++;
+                } elseif ($action === 'resume') {
+                    if (in_array($product->status, ['active', 'paused', 'out_of_stock'], true)) {
+                        $product->update(['status' => 'active']);
+                        $updated++;
+                    } else {
+                        $skipped++;
+                    }
+                } elseif ($action === 'out_of_stock') {
+                    $product->update(['status' => 'out_of_stock']);
+                    $updated++;
+                } elseif ($action === 'set_stock') {
+                    $qty = (int) $validated['stock_quantity'];
+                    $nextStatus = $product->status;
+                    if ($qty <= 0 && $product->status === 'active') {
+                        $nextStatus = 'out_of_stock';
+                    } elseif ($qty > 0 && $product->status === 'out_of_stock') {
+                        $nextStatus = 'active';
+                    }
+                    $product->update([
+                        'stock_quantity' => $qty,
+                        'status' => $nextStatus,
+                    ]);
+                    $updated++;
+                } elseif ($action === 'delete') {
+                    $product->delete();
+                    $updated++;
+                }
+            }
+        });
+
+        ActivityLog::record(
+            $request->user()->id,
+            'product.vendor_bulk_' . $action,
+            null,
+            "Vendor bulk {$action}: {$updated} updated" . ($skipped > 0 ? ", {$skipped} skipped (need admin approval)" : '')
+        );
+
+        $actionLabel = match ($action) {
+            'pause' => 'paused',
+            'resume' => 'resumed for sale',
+            'out_of_stock' => 'marked Out of Stock',
+            'set_stock' => 'updated stock to ' . (int) $validated['stock_quantity'],
+            'delete' => 'deleted',
+        };
+
+        return response()->json([
+            'message' => "{$updated} product(s) {$actionLabel}." . ($skipped > 0 ? " ({$skipped} skipped because unapproved products require Admin review)" : ''),
+            'updated_count' => $updated,
+            'skipped_count' => $skipped,
+        ]);
+    }
+
     public function bulkTemplate(Request $request)
     {
         $catName = Category::find($request->query('category_id'))?->name ?? 'Selected Category';
         $csv = implode("\n", [
-            'sku,name,brand_name,regular_price,sale_price,stock_quantity,weight_grams,length_cm,breadth_cm,height_cm,hsn_code,estimated_dispatch_days,courier_enabled,courier_note,shipping_info,short_description,highlights',
-            '"SKU-BULK-01","4mm Cotton Macrame Plant Hanger","RIYANSH LIVING",899,699,20,350,25,18,8,"5609",2,yes,"Standard bubble wrap parcel","Ships across India","Handcrafted 4mm cotton cord hanger for ' . str_replace('"', '', $catName) . '","100% Pure 4mm Cotton|Handmade in India"',
-            '"SKU-BULK-02","Sheesham Wood Pen & Desk Stand","RIYANSH LIVING",699,549,30,420,22,14,10,"4420",3,yes,"Rigid box with foam & corner protection","Ships across India","Seasoned wooden organizer for ' . str_replace('"', '', $catName) . '","Solid Sheesham Wood|Smooth Matte Finish"',
+            'sku,name,brand_name,regular_price,sale_price,prepaid_discount_percent,stock_quantity,weight_grams,length_cm,breadth_cm,height_cm,hsn_code,estimated_dispatch_days,courier_enabled,courier_note,shipping_info,short_description,highlights',
+            '"SKU-BULK-01","4mm Cotton Macrame Plant Hanger","RIYANSH LIVING",899,699,5,20,350,25,18,8,"5609",2,yes,"Standard bubble wrap parcel","Ships across India","Handcrafted 4mm cotton cord hanger for ' . str_replace('"', '', $catName) . '","100% Pure 4mm Cotton|Handmade in India"',
+            '"SKU-BULK-02","Sheesham Wood Pen & Desk Stand","RIYANSH LIVING",699,549,10,30,420,22,14,10,"4420",3,yes,"Rigid box with foam & corner protection","Ships across India","Seasoned wooden organizer for ' . str_replace('"', '', $catName) . '","Solid Sheesham Wood|Smooth Matte Finish"',
         ]);
 
         return response($csv, 200, [
@@ -569,6 +764,7 @@ class VendorDashboardController extends Controller
             'items.*.name' => ['required_with:items', 'string', 'max:200'],
             'items.*.regular_price' => ['required_with:items', 'numeric', 'min:1'],
             'items.*.sale_price' => ['nullable', 'numeric', 'min:0'],
+            'items.*.prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
             'items.*.stock_quantity' => ['required_with:items', 'integer', 'min:0'],
             'items.*.weight_grams' => ['nullable', 'numeric', 'min:0'],
             'items.*.length_cm' => ['nullable', 'numeric', 'min:0'],
@@ -660,19 +856,38 @@ class VendorDashboardController extends Controller
                     ? array_values(array_filter(array_map('trim', explode('|', (string) $row['highlights']))))
                     : null;
 
+                $cat = Category::with('parent')->find($validated['category_id']);
+                $rowBrand = ! empty($row['brand_name']) ? trim((string) $row['brand_name']) : $vendor->shop->name;
+                $autoSeo = SeoService::buildProductSeoMetadata([
+                    'name' => trim((string) $row['name']),
+                    'short_description' => $row['short_description'] ?? null,
+                    'description' => $row['description'] ?? ($row['short_description'] ?? null),
+                    'brand_name' => $rowBrand,
+                    'category_name' => $cat?->name,
+                    'meta_title' => $row['meta_title'] ?? null,
+                    'meta_description' => $row['meta_description'] ?? null,
+                    'meta_keywords' => $row['meta_keywords'] ?? null,
+                ]);
+
                 $product = Product::create([
                     'vendor_profile_id' => $vendor->id,
                     'shop_id' => $vendor->shop->id,
                     'category_id' => $validated['category_id'],
                     'name' => trim((string) $row['name']),
-                    'brand_name' => ! empty($row['brand_name']) ? trim((string) $row['brand_name']) : $vendor->shop->name,
+                    'brand_name' => $rowBrand,
                     'slug' => Str::slug((string) $row['name']) . '-' . Str::lower(Str::random(5)),
                     'sku' => trim((string) $row['sku']),
                     'short_description' => $this->sanitizeRichHtml($row['short_description'] ?? null),
                     'description' => $this->sanitizeRichHtml($row['description'] ?? ($row['short_description'] ?? trim((string) $row['name']))),
+                    'meta_title' => $autoSeo['meta_title'],
+                    'meta_description' => $autoSeo['meta_description'],
+                    'meta_keywords' => $autoSeo['meta_keywords'],
                     'highlights' => $highlights,
                     'regular_price' => (float) $row['regular_price'],
                     'sale_price' => ! empty($row['sale_price']) ? (float) $row['sale_price'] : null,
+                    'prepaid_discount_percent' => isset($row['prepaid_discount_percent']) && $row['prepaid_discount_percent'] !== ''
+                        ? max(0.0, min(90.0, (float) $row['prepaid_discount_percent']))
+                        : null,
                     'stock_quantity' => (int) ($row['stock_quantity'] ?? 10),
                     'weight_grams' => ! empty($row['weight_grams']) ? (float) $row['weight_grams'] : null,
                     'dimensions' => $this->extractDimensions($row),
@@ -685,7 +900,6 @@ class VendorDashboardController extends Controller
                     'status' => 'pending_approval',
                 ]);
 
-                $cat = Category::with('parent')->find($validated['category_id']);
                 ProductImage::create([
                     'product_id' => $product->id,
                     'image_path' => $cat?->image_path ?: $cat?->parent?->image_path ?: '/images/craft-placeholder.svg',
@@ -746,14 +960,7 @@ class VendorDashboardController extends Controller
 
     protected function sanitizeRichHtml(?string $html): ?string
     {
-        if ($html === null || trim($html) === '') {
-            return $html;
-        }
-
-        $stripped = strip_tags($html, '<p><br><strong><b><em><i><u><s><del><h2><h3><h4><ul><ol><li><blockquote><a><span><div>');
-        $stripped = preg_replace('/\son[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $stripped ?? '') ?? '';
-
-        return preg_replace('/javascript\s*:/i', '', $stripped) ?? '';
+        return \App\Support\SecurityHelper::sanitizeRichHtml($html);
     }
 
     public function deleteProduct(Request $request, int $id): JsonResponse
@@ -794,88 +1001,224 @@ class VendorDashboardController extends Controller
     public function updateOrderStatus(Request $request, int $vendorOrderId): JsonResponse
     {
         $vendor = $request->user()->vendorProfile()->firstOrFail();
-        $vendorOrder = VendorOrder::where('vendor_profile_id', $vendor->id)
+        $vendorOrder = VendorOrder::with(['shipment', 'shop', 'order.user'])
+            ->where('vendor_profile_id', $vendor->id)
             ->where('id', $vendorOrderId)
             ->firstOrFail();
 
+        $requestedStatus = (string) $request->input('status', '');
+        if (! in_array($requestedStatus, ['confirmed', 'processing'], true)) {
+            return response()->json([
+                'message' => 'Vendors can only accept orders (confirmed) and mark them Ready to Pick (processing). Shipping, delivery, and returns are managed by Admin.',
+            ], 403);
+        }
+
+        $updated = $this->applyVendorOrderStatusUpdate($vendorOrder, $requestedStatus);
+        $label = $requestedStatus === 'confirmed' ? 'Order accepted by vendor' : 'Order packed and marked Ready to Pick';
+        ActivityLog::record($request->user()->id, 'vendor_order.status_updated', $updated, "{$label}: {$updated->sub_order_number}");
+
+        return response()->json([
+            'message' => $requestedStatus === 'confirmed'
+                ? 'Order accepted! Pack the craft and mark Ready to Pick when ready for courier pickup.'
+                : 'Order marked Ready to Pick! Admin can now assign courier pickup and track shipping.',
+            'vendor_order' => $updated,
+        ]);
+    }
+
+    public function bulkOrderAction(Request $request): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $requestedStatus = (string) $request->input('status', '');
+        if (! in_array($requestedStatus, ['confirmed', 'processing'], true)) {
+            return response()->json([
+                'message' => 'Vendors can only bulk-accept orders (confirmed) or mark them Ready to Pick (processing). Shipping and returns are managed by Admin.',
+            ], 403);
+        }
+
         $validated = $request->validate([
-            'status' => ['required', 'in:pending,confirmed,processing,shipped,delivered,cancelled,return_requested,refunded'],
+            'vendor_order_ids' => ['required', 'array', 'min:1'],
+            'vendor_order_ids.*' => ['integer'],
+            'status' => ['required', 'in:confirmed,processing'],
         ]);
 
+        $orders = VendorOrder::with(['shipment', 'shop', 'order.user'])
+            ->where('vendor_profile_id', $vendor->id)
+            ->whereIn('id', $validated['vendor_order_ids'])
+            ->get();
+
+        if ($orders->isEmpty()) {
+            return response()->json(['message' => 'No matching orders found in your studio.'], 404);
+        }
+
+        $updatedCount = 0;
+
+        DB::transaction(function () use ($orders, $validated, &$updatedCount) {
+            foreach ($orders as $vo) {
+                $this->applyVendorOrderStatusUpdate($vo, $validated['status']);
+                $updatedCount++;
+            }
+        });
+
+        ActivityLog::record(
+            $request->user()->id,
+            'vendor_order.bulk_' . $validated['status'],
+            null,
+            "Vendor bulk updated {$updatedCount} order(s) to {$validated['status']}"
+        );
+
+        return response()->json([
+            'message' => $validated['status'] === 'confirmed'
+                ? "{$updatedCount} order(s) accepted!"
+                : "{$updatedCount} order(s) marked Ready to Pick!",
+            'updated_count' => $updatedCount,
+        ]);
+    }
+
+    protected function applyVendorOrderStatusUpdate(VendorOrder $vendorOrder, string $status, array $options = []): VendorOrder
+    {
         $now = Carbon::now('Asia/Kolkata');
-        $updates = ['status' => $validated['status']];
-        if ($validated['status'] === 'confirmed') {
-            $updates['confirmed_at'] = $now;
-        } elseif ($validated['status'] === 'shipped') {
-            $updates['shipped_at'] = $now;
-        } elseif ($validated['status'] === 'delivered') {
-            $updates['delivered_at'] = $now;
-        } elseif ($validated['status'] === 'cancelled') {
-            $updates['cancelled_at'] = $now;
+        $updates = ['status' => $status];
+        if ($status === 'confirmed') {
+            $updates['confirmed_at'] = $vendorOrder->confirmed_at ?? $now;
         }
 
         $vendorOrder->update($updates);
-        ActivityLog::record($request->user()->id, 'vendor_order.status_updated', $vendorOrder, "Updated sub-order {$vendorOrder->sub_order_number} to {$validated['status']}");
 
-        return response()->json(['message' => 'Order status updated.', 'vendor_order' => $vendorOrder->fresh('shipment', 'items')]);
+        $shipment = $vendorOrder->shipment;
+        $location = $vendorOrder->shop?->city ?? 'Seller Atelier';
+        if ($shipment) {
+            $timeline = is_array($shipment->shipping_timeline) ? $shipment->shipping_timeline : [];
+            if ($status === 'confirmed') {
+                $timeline[] = [
+                    'status' => 'confirmed',
+                    'label' => 'Order Accepted by Seller Studio',
+                    'location' => $location,
+                    'timestamp' => $now->toIso8601String(),
+                ];
+                $shipment->update(['shipping_timeline' => $timeline]);
+            } elseif ($status === 'processing') {
+                $timeline[] = [
+                    'status' => 'packed',
+                    'label' => 'Ready to Pick — Packed by Seller Studio',
+                    'location' => $location,
+                    'timestamp' => $now->toIso8601String(),
+                ];
+                $shipment->update([
+                    'status' => 'packed',
+                    'shipping_timeline' => $timeline,
+                ]);
+            }
+        }
+
+        if ($vendorOrder->order?->user) {
+            $title = $status === 'confirmed'
+                ? "Order Accepted ({$vendorOrder->sub_order_number})"
+                : "Ready for Pickup ({$vendorOrder->sub_order_number})";
+            $body = $status === 'confirmed'
+                ? "{$vendorOrder->shop?->name} has accepted your order and begun preparation."
+                : "{$vendorOrder->shop?->name} has packed your order and marked it Ready to Pick.";
+            $vendorOrder->order->user->notify(new MarketplaceAlertNotification($title, $body, 'order_status', ['vendor_order_id' => $vendorOrder->id]));
+        }
+
+        return $vendorOrder->fresh('shipment', 'items');
     }
 
     public function updateShipment(Request $request, int $vendorOrderId): JsonResponse
     {
         $vendor = $request->user()->vendorProfile()->with('shop')->firstOrFail();
-        $vendorOrder = VendorOrder::with(['order.user', 'shipment'])
+        $vendorOrder = VendorOrder::with(['order.user', 'shipment', 'shop'])
             ->where('vendor_profile_id', $vendor->id)
             ->where('id', $vendorOrderId)
             ->firstOrFail();
 
-        $validated = $request->validate([
-            'courier_name' => ['required', 'string', 'max:120'],
-            'tracking_number' => ['required', 'string', 'max:120'],
-            'tracking_url' => ['nullable', 'string', 'max:255'],
-            'status' => ['required', 'in:preparing,packed,picked_up,in_transit,out_for_delivery,delivered'],
-            'estimated_delivery_at' => ['nullable', 'date'],
-            'location' => ['nullable', 'string', 'max:120'],
-            'notes' => ['nullable', 'string', 'max:500'],
-        ]);
+        $status = (string) $request->input('status', 'packed');
+        if (! in_array($status, ['preparing', 'packed'], true)) {
+            return response()->json([
+                'message' => 'Courier shipping progression (picked up, in transit, delivered) is managed on the Admin side only. Vendors can mark orders Ready to Pick.',
+            ], 403);
+        }
 
-        $shipment = $this->courierService->syncManualShipment($vendorOrder, $validated, $vendor->shop->city ?? 'Indore');
-        ActivityLog::record($request->user()->id, 'shipment.updated', $shipment, "Updated shipment for {$vendorOrder->sub_order_number} to {$validated['status']}");
+        $targetOrderStatus = $status === 'packed' ? 'processing' : 'confirmed';
+        $updated = $this->applyVendorOrderStatusUpdate($vendorOrder, $targetOrderStatus);
 
         return response()->json([
-            'message' => 'Shipment updated & customer notified.',
-            'shipment' => $shipment,
-            'vendor_order' => $vendorOrder->fresh(['shipment', 'items.product:id,name,weight_grams,courier_enabled,courier_note']),
+            'message' => $status === 'packed' ? 'Order marked Ready to Pick for Admin courier pickup.' : 'Order accepted.',
+            'shipment' => $updated->shipment,
+            'vendor_order' => $updated,
         ]);
     }
 
     public function bookCourier(Request $request, int $vendorOrderId): JsonResponse
     {
-        $vendor = $request->user()->vendorProfile()->with('shop')->firstOrFail();
-        $vendorOrder = VendorOrder::with(['order.user', 'shop', 'items.product', 'shipment'])
-            ->where('vendor_profile_id', $vendor->id)
-            ->where('id', $vendorOrderId)
-            ->firstOrFail();
+        return response()->json([
+            'message' => 'Courier booking and AWB generation are managed on the Admin side once the vendor marks the order Ready to Pick.',
+        ], 403);
+    }
 
+    public function shippingLabel(Request $request, int $vendorOrderId): JsonResponse|Response
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $vendorOrder = VendorOrder::where('vendor_profile_id', $vendor->id)->findOrFail($vendorOrderId);
+        $label = $this->courierService->getShippingLabelData($vendorOrder);
+
+        if ($request->query('format') === 'pdf') {
+            $pdf = $this->labelPdfService->renderLabelsPdf([$label]);
+
+            return response($pdf, 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'attachment; filename="label-' . $vendorOrder->sub_order_number . '.pdf"',
+            ]);
+        }
+
+        return response()->json([
+            'label' => $label,
+        ]);
+    }
+
+    public function bulkShippingLabels(Request $request): JsonResponse
+    {
+        $labels = $this->resolveVendorBulkLabels($request);
+
+        return response()->json([
+            'count' => count($labels),
+            'labels' => $labels,
+        ]);
+    }
+
+    public function bulkShippingLabelsPdf(Request $request): Response
+    {
+        $labels = $this->resolveVendorBulkLabels($request);
+        $pdf = $this->labelPdfService->renderLabelsPdf($labels);
+
+        return response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="shipping-labels-bulk-' . date('Ymd-His') . '.pdf"',
+        ]);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    protected function resolveVendorBulkLabels(Request $request): array
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
         $validated = $request->validate([
-            'courier_partner' => ['required', 'in:shiprocket,xpressbees_surface,shadowfax'],
-            'status' => ['nullable', 'in:packed,picked_up,in_transit'],
-            'location' => ['nullable', 'string', 'max:120'],
-            'notes' => ['nullable', 'string', 'max:500'],
-            'force_courier' => ['nullable', 'boolean'],
+            'vendor_order_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'vendor_order_ids.*' => ['integer'],
         ]);
 
-        try {
-            $shipment = $this->courierService->bookShipment($vendorOrder, $validated['courier_partner'], $validated);
-            ActivityLog::record($request->user()->id, 'shipment.courier_booked', $shipment, "Booked {$validated['courier_partner']} AWB {$shipment->tracking_number}");
+        $ids = array_values(array_unique(array_map('intval', $validated['vendor_order_ids'])));
+        $orders = VendorOrder::where('vendor_profile_id', $vendor->id)
+            ->whereIn('id', $ids)
+            ->orderByDesc('id')
+            ->get();
 
-            return response()->json([
-                'message' => 'Courier AWB generated cleanly.',
-                'shipment' => $shipment,
-                'vendor_order' => $vendorOrder->fresh(['shipment', 'items.product:id,name,weight_grams,courier_enabled,courier_note']),
-            ]);
-        } catch (\Throwable $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
-        }
+        abort_if($orders->isEmpty(), 404, 'No matching vendor orders found for label generation.');
+
+        return $orders
+            ->map(fn (VendorOrder $vo) => $this->courierService->getShippingLabelData($vo))
+            ->values()
+            ->all();
     }
 
     public function customers(Request $request): JsonResponse
@@ -917,12 +1260,14 @@ class VendorDashboardController extends Controller
         $vendor = $request->user()->vendorProfile()->firstOrFail();
 
         $totalGross = (float) VendorOrder::where('vendor_profile_id', $vendor->id)
-            ->whereNotIn('status', ['cancelled', 'refunded'])
+            ->whereNotIn('status', ['cancelled', 'refunded', 'returned', 'rto'])
             ->sum('grand_total');
 
         $totalNet = (float) VendorOrder::where('vendor_profile_id', $vendor->id)
-            ->whereNotIn('status', ['cancelled', 'refunded'])
+            ->whereNotIn('status', ['cancelled', 'refunded', 'returned', 'rto'])
             ->sum('vendor_net_amount');
+
+        $payoutSummary = $this->orderService->vendorPayoutSummary($vendor->id);
 
         $topProducts = OrderItem::where('vendor_profile_id', $vendor->id)
             ->selectRaw('product_name, SUM(quantity) as units_sold, SUM(line_total) as revenue')
@@ -934,28 +1279,174 @@ class VendorDashboardController extends Controller
         return response()->json([
             'summary' => [
                 'gross_sales' => round($totalGross, 2),
-                'net_earnings' => round($totalNet, 2),
+                'net_earnings' => round($totalNet - $payoutSummary['return_deductions'], 2),
+                'return_deductions' => $payoutSummary['return_deductions'],
+                'available_payout' => $payoutSummary['available_balance'],
                 'total_orders' => VendorOrder::where('vendor_profile_id', $vendor->id)->count(),
                 'delivered_orders' => VendorOrder::where('vendor_profile_id', $vendor->id)->where('status', 'delivered')->count(),
+                'returned_orders' => VendorOrder::where('vendor_profile_id', $vendor->id)->whereIn('status', ['returned', 'rto'])->count(),
             ],
             'top_products' => $topProducts,
+        ]);
+    }
+
+    public function exportGstCsv(Request $request)
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $rows = VendorOrder::with(['order:id,order_number', 'shop:id,name'])
+            ->where('vendor_profile_id', $vendor->id)
+            ->latest()
+            ->limit(1000)
+            ->get();
+
+        $csv = OrderService::buildGstSettlementCsv($rows);
+
+        return response($csv, 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="vendor-gst-payout-statement.csv"',
+        ]);
+    }
+
+    public function inventory(Request $request): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $baseQuery = Product::where('vendor_profile_id', $vendor->id);
+
+        $summary = [
+            'total_skus' => (clone $baseQuery)->count(),
+            'in_stock' => (clone $baseQuery)->where('stock_quantity', '>', 5)->count(),
+            'low_stock' => (clone $baseQuery)->whereBetween('stock_quantity', [1, 5])->count(),
+            'out_of_stock' => (clone $baseQuery)->where('stock_quantity', '<=', 0)->count(),
+            'total_units' => (int) (clone $baseQuery)->sum('stock_quantity'),
+        ];
+
+        $query = Product::with(['category:id,name', 'images', 'variants'])
+            ->where('vendor_profile_id', $vendor->id);
+
+        $filter = (string) $request->query('stock_filter', 'all');
+        if ($filter === 'low_stock') {
+            $query->whereBetween('stock_quantity', [1, 5]);
+        } elseif ($filter === 'out_of_stock') {
+            $query->where('stock_quantity', '<=', 0);
+        } elseif ($filter === 'in_stock') {
+            $query->where('stock_quantity', '>', 0);
+        }
+
+        $items = ServerTableQuery::apply(
+            $query,
+            $request,
+            ['name', 'sku', 'status', 'category.name'],
+            ['id', 'name', 'sku', 'stock_quantity', 'regular_price', 'status', 'updated_at'],
+            'stock_quantity',
+            'asc'
+        );
+
+        return response()->json([
+            'summary' => $summary,
+            'inventory' => $items,
+        ]);
+    }
+
+    public function updateInventory(Request $request, int $productId): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $product = Product::with('variants')
+            ->where('vendor_profile_id', $vendor->id)
+            ->where('id', $productId)
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'stock_quantity' => ['required', 'integer', 'min:0', 'max:1000000'],
+            'variants' => ['nullable', 'array'],
+            'variants.*.id' => ['required_with:variants', 'integer'],
+            'variants.*.stock_quantity' => ['required_with:variants', 'integer', 'min:0', 'max:1000000'],
+        ]);
+
+        $nextQty = (int) $validated['stock_quantity'];
+        $nextStatus = $product->status;
+        if ($nextQty <= 0 && $product->status === 'active') {
+            $nextStatus = 'out_of_stock';
+        } elseif ($nextQty > 0 && $product->status === 'out_of_stock') {
+            $nextStatus = 'active';
+        }
+
+        $product->update([
+            'stock_quantity' => $nextQty,
+            'status' => $nextStatus,
+        ]);
+
+        if (! empty($validated['variants'])) {
+            foreach ($validated['variants'] as $vRow) {
+                ProductVariant::where('product_id', $product->id)
+                    ->where('id', (int) $vRow['id'])
+                    ->update(['stock_quantity' => (int) $vRow['stock_quantity']]);
+            }
+        }
+
+        ActivityLog::record($request->user()->id, 'inventory.updated', $product, "Updated stock for {$product->sku} to {$nextQty} (status={$nextStatus})");
+
+        return response()->json([
+            'message' => "Stock updated for {$product->name} ({$nextQty} units).",
+            'product' => $product->fresh(['category:id,name', 'images', 'variants']),
+        ]);
+    }
+
+    public function returns(Request $request): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $baseQuery = VendorOrder::where('vendor_profile_id', $vendor->id);
+
+        $summary = [
+            'return_requested' => (clone $baseQuery)->where('status', 'return_requested')->count(),
+            'returned' => (clone $baseQuery)->where('status', 'returned')->count(),
+            'rto' => (clone $baseQuery)->where('status', 'rto')->count(),
+            'total_deductions' => round((float) (clone $baseQuery)->sum('return_payout_deduction'), 2),
+            'sac_code' => (string) PlatformSetting::getValue('return_courier_gst_sac_code', '996511'),
+            'gst_percent' => (float) PlatformSetting::getValue('return_courier_gst_percent', 18),
+        ];
+
+        $query = VendorOrder::with([
+            'order:id,order_number,payment_method,payment_status,shipping_address_snapshot,created_at',
+            'items:id,vendor_order_id,product_name,sku,quantity,line_total',
+            'shipment',
+        ])->where('vendor_profile_id', $vendor->id);
+
+        $statusFilter = (string) $request->query('status', 'all');
+        if (in_array($statusFilter, ['return_requested', 'returned', 'rto', 'refunded'], true)) {
+            $query->where('status', $statusFilter);
+        } elseif ($statusFilter === 'shipped_eligible') {
+            $query->whereIn('status', ['shipped', 'delivered', 'return_requested']);
+        } else {
+            $query->whereIn('status', ['return_requested', 'returned', 'rto', 'refunded']);
+        }
+
+        $rows = ServerTableQuery::apply(
+            $query,
+            $request,
+            ['sub_order_number', 'return_reason', 'return_awb', 'status', 'order.order_number'],
+            ['id', 'sub_order_number', 'status', 'return_payout_deduction', 'returned_at', 'created_at'],
+            'id',
+            'desc'
+        );
+
+        return response()->json([
+            'summary' => $summary,
+            'returns' => $rows,
         ]);
     }
 
     public function payouts(Request $request): JsonResponse
     {
         $vendor = $request->user()->vendorProfile()->firstOrFail();
-        $earned = (float) VendorOrder::where('vendor_profile_id', $vendor->id)
-            ->where('status', 'delivered')
-            ->sum('vendor_net_amount');
-
-        $paidOrPending = (float) VendorPayout::where('vendor_profile_id', $vendor->id)
-            ->whereIn('status', ['requested', 'approved', 'paid'])
-            ->sum('amount');
+        $summary = $this->orderService->vendorPayoutSummary($vendor->id);
 
         return response()->json([
             'payouts_enabled' => (bool) PlatformSetting::getValue('payouts_enabled', true),
-            'available_balance' => max(0, round($earned - $paidOrPending, 2)),
+            'delivered_earned' => $summary['delivered_earned'],
+            'return_deductions' => $summary['return_deductions'],
+            'net_earned_after_returns' => $summary['net_earned_after_returns'],
+            'available_balance' => $summary['available_balance'],
+            'return_deduction_orders' => $summary['return_deduction_orders'],
             'payouts' => VendorPayout::where('vendor_profile_id', $vendor->id)->latest()->get(),
         ]);
     }
@@ -973,12 +1464,11 @@ class VendorDashboardController extends Controller
             'vendor_notes' => ['nullable', 'string', 'max:400'],
         ]);
 
-        $earned = (float) VendorOrder::where('vendor_profile_id', $vendor->id)->where('status', 'delivered')->sum('vendor_net_amount');
-        $claimed = (float) VendorPayout::where('vendor_profile_id', $vendor->id)->whereIn('status', ['requested', 'approved', 'paid'])->sum('amount');
-        $available = max(0, round($earned - $claimed, 2));
+        $summary = $this->orderService->vendorPayoutSummary($vendor->id);
+        $available = $summary['available_balance'];
 
         if ($validated['amount'] > $available) {
-            return response()->json(['message' => "Requested amount exceeds available delivered balance of ₹{$available}."], 422);
+            return response()->json(['message' => "Requested amount exceeds available balance of ₹{$available} (after ₹{$summary['return_deductions']} shipped-return courier + GST deductions)."], 422);
         }
 
         $payout = VendorPayout::create([

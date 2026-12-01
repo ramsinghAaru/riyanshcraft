@@ -89,6 +89,65 @@ class CustomerController extends Controller
         ]);
     }
 
+    public function bulkAddToCart(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'items' => ['required', 'array', 'min:1', 'max:10'],
+            'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+            'items.*.product_variant_id' => ['nullable', 'integer', 'exists:product_variants,id'],
+            'items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:50'],
+            'items.*.custom_note' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $cart = Cart::firstOrCreate(['user_id' => $request->user()->id]);
+        $addedCount = 0;
+
+        foreach ($validated['items'] as $entry) {
+            $product = Product::with('shop.vendorProfile')->findOrFail($entry['product_id']);
+            if ($product->status !== 'active' || $product->stock_quantity < 1) {
+                return response()->json(['message' => "Product '{$product->name}' is out of stock or paused from sale."], 422);
+            }
+            $access = $this->shopAccess->evaluateShopAccess($product->shop);
+            if (! $access['allowed']) {
+                return response()->json(['message' => $access['reason'], 'shop_unavailable' => true], 403);
+            }
+            $qty = max(1, (int) ($entry['quantity'] ?? 1));
+            $variantId = $entry['product_variant_id'] ?? null;
+
+            $existing = CartItem::where('cart_id', $cart->id)
+                ->where('product_id', $product->id)
+                ->where('product_variant_id', $variantId)
+                ->first();
+
+            $targetQty = ($existing?->quantity ?? 0) + $qty;
+            if ($product->stock_quantity < $targetQty) {
+                return response()->json(['message' => "Requested quantity for '{$product->name}' exceeds available stock."], 422);
+            }
+
+            if ($existing) {
+                $existing->update([
+                    'quantity' => $targetQty,
+                    'custom_note' => $entry['custom_note'] ?? $existing->custom_note,
+                ]);
+            } else {
+                CartItem::create([
+                    'cart_id' => $cart->id,
+                    'product_id' => $product->id,
+                    'product_variant_id' => $variantId,
+                    'vendor_profile_id' => $product->vendor_profile_id,
+                    'quantity' => $qty,
+                    'custom_note' => $entry['custom_note'] ?? null,
+                ]);
+            }
+            $addedCount++;
+        }
+
+        return response()->json([
+            'message' => "{$addedCount} item(s) added to cart!",
+            ...$this->formatCart($cart->fresh(['items.product.images', 'items.product.shop', 'items.variant'])),
+        ]);
+    }
+
     public function updateCartItem(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
@@ -227,6 +286,8 @@ class CustomerController extends Controller
             'courier_partner' => ['nullable', 'in:shiprocket,xpressbees_surface,shadowfax,studio_direct,standard,express'],
             'coupon_code' => ['nullable', 'string', 'max:50'],
             'customer_notes' => ['nullable', 'string', 'max:500'],
+            'cod_otp' => ['nullable', 'string', 'max:12'],
+            'use_wallet' => ['nullable', 'boolean'],
         ]);
 
         $address = CustomerAddress::where('user_id', $request->user()->id)
@@ -241,7 +302,9 @@ class CustomerController extends Controller
                 $validated['coupon_code'] ?? null,
                 $validated['customer_notes'] ?? null,
                 $validated['shipping_method'] ?? 'standard',
-                $validated['courier_partner'] ?? null
+                $validated['courier_partner'] ?? null,
+                $validated['cod_otp'] ?? null,
+                (bool) ($validated['use_wallet'] ?? false)
             );
 
             return response()->json($result, 201);
@@ -448,6 +511,19 @@ class CustomerController extends Controller
         $request->user()->unreadNotifications->markAsRead();
 
         return response()->json(['message' => 'All notifications marked as read.']);
+    }
+
+    public function wallet(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $code = $user->ensureReferralCode();
+
+        return response()->json([
+            'wallet_balance' => (float) ($user->wallet_balance ?? 0),
+            'referral_code' => $code,
+            'referral_bonus_amount' => (float) \App\Models\PlatformSetting::getValue('referral_bonus_amount', 100.0),
+            'transactions' => $user->walletTransactions()->latest()->limit(40)->get(),
+        ]);
     }
 
     protected function formatCart(Cart $cart): array

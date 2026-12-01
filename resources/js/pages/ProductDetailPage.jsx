@@ -24,8 +24,10 @@ import { useAuth } from '../context/AuthContext';
 import ProductVideoClip from '../components/ProductVideoClip';
 import SocialShareBar from '../components/SocialShareBar';
 import ProductCard from '../components/ProductCard';
+import RecentlyViewedSection from '../components/RecentlyViewedSection';
 import { applySeoMeta } from '../utils/seo';
 import { sanitizeRichHtml, stripHtmlTags } from '../components/RichTextEditor';
+import { addItemsToGuestCart, recordRecentlyViewed } from '../utils/storefrontStorage';
 
 export default function ProductDetailPage() {
     const { slug } = useParams();
@@ -33,6 +35,9 @@ export default function ProductDetailPage() {
     const { user, platform, refreshCartCount, notify } = useAuth();
     const [product, setProduct] = useState(null);
     const [relatedProducts, setRelatedProducts] = useState([]);
+    const [bundleItems, setBundleItems] = useState([]);
+    const [bundleSelectedIds, setBundleSelectedIds] = useState([]);
+    const [bundleBusy, setBundleBusy] = useState(false);
     const [pincode, setPincode] = useState('');
     const [pincodeInfo, setPincodeInfo] = useState(null);
     const [errorState, setErrorState] = useState(null);
@@ -55,7 +60,14 @@ export default function ProductDetailPage() {
                 const p = data.product;
                 setProduct(p);
                 setRelatedProducts(data.related_products || []);
-                setSelectedVariant(p.variants?.[0]?.id || null);
+                const bItems = data.bundle_suggestions?.items || [];
+                setBundleItems(bItems);
+                setBundleSelectedIds(bItems.map((b) => b.id));
+                if (p) {
+                    recordRecentlyViewed(p);
+                }
+                const firstActiveVariant = (p.variants || []).find((v) => v.is_active !== false);
+                setSelectedVariant(firstActiveVariant?.id || null);
                 setActiveMediaIndex(0);
                 setErrorState(null);
                 if (p) {
@@ -125,7 +137,13 @@ export default function ProductDetailPage() {
     const { hasSale, websiteSale: basePrice, websiteMrp, discountPct, activeEvent } = getWebsitePrices(product);
     const activeVariantObj = product.variants?.find((v) => v.id === selectedVariant);
     const finalPrice = basePrice + Number(activeVariantObj?.price_adjustment || 0);
-    const onlineDiscountPct = Math.max(0, Math.min(90, Number(platform?.online_payment_discount_percent ?? 5)));
+    const onlineDiscountPct = Math.max(
+        0,
+        Math.min(
+            90,
+            Number(product.effective_prepaid_discount_percent ?? product.prepaid_discount_percent ?? platform?.online_payment_discount_percent ?? 5)
+        )
+    );
     const onlineDiscountMax = Math.max(0, Number(platform?.online_payment_discount_max ?? 500));
     const rawOnlineSave = Math.round(finalPrice * (onlineDiscountPct / 100) * 100) / 100;
     const onlineSave = onlineDiscountPct > 0
@@ -145,8 +163,9 @@ export default function ProductDetailPage() {
     const handleAddToCart = async () => {
         if (isUnavailable) return;
         if (!user) {
-            notify('Please sign in first to add to cart.', 'error');
-            navigate(`/login?redirect=/products/${slug}`);
+            addItemsToGuestCart([{ product, variant: activeVariantObj || null, quantity: qty, custom_note: customNote || null }]);
+            refreshCartCount();
+            notify('Added to bag! Proceed directly to guest checkout anytime.');
             return;
         }
         try {
@@ -166,8 +185,9 @@ export default function ProductDetailPage() {
     const handleBuyNow = async () => {
         if (isUnavailable) return;
         if (!user) {
-            notify('Please sign in first to purchase.', 'error');
-            navigate(`/login?redirect=/products/${slug}`);
+            addItemsToGuestCart([{ product, variant: activeVariantObj || null, quantity: qty, custom_note: customNote || null }]);
+            refreshCartCount();
+            navigate('/cart');
             return;
         }
         try {
@@ -181,6 +201,47 @@ export default function ProductDetailPage() {
             navigate('/cart');
         } catch (err) {
             notify(err.response?.data?.message || 'Unable to proceed to checkout', 'error');
+        }
+    };
+
+    const handleAddBundleToCart = async () => {
+        if (isUnavailable) return;
+        const chosenExtras = bundleItems.filter((b) => bundleSelectedIds.includes(b.id));
+        const entries = [
+            { product, variant: activeVariantObj || null, quantity: 1, custom_note: customNote || null },
+            ...chosenExtras.map((b) => ({
+                product: b,
+                variant: (b.variants || []).find((v) => v.is_active !== false) || null,
+                quantity: 1,
+                custom_note: null,
+            })),
+        ];
+
+        if (!user) {
+            addItemsToGuestCart(entries);
+            refreshCartCount();
+            notify(`Added ${entries.length}-piece craft bundle to bag!`);
+            navigate('/cart');
+            return;
+        }
+
+        setBundleBusy(true);
+        try {
+            await api.post('/customer/cart/bulk', {
+                items: entries.map((e) => ({
+                    product_id: e.product.id,
+                    product_variant_id: e.variant?.id || null,
+                    quantity: e.quantity,
+                    custom_note: e.custom_note || null,
+                })),
+            });
+            refreshCartCount();
+            notify(`Added ${entries.length}-piece craft bundle to cart!`);
+            navigate('/cart');
+        } catch (err) {
+            notify(err.response?.data?.message || 'Could not add bundle to cart.', 'error');
+        } finally {
+            setBundleBusy(false);
         }
     };
 
@@ -476,11 +537,11 @@ export default function ProductDetailPage() {
                         )
                     )}
 
-                    {product.variants?.length > 0 && (
+                    {product.variants?.filter((v) => v.is_active !== false).length > 0 && (
                         <div>
                             <label className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#765438] mb-2">Select Finish / Size</label>
                             <div className="flex flex-wrap gap-2">
-                                {product.variants.map((v) => (
+                                {product.variants.filter((v) => v.is_active !== false).map((v) => (
                                     <button
                                         key={v.id}
                                         type="button"
@@ -492,6 +553,7 @@ export default function ProductDetailPage() {
                                         }`}
                                     >
                                         {v.name} {Number(v.price_adjustment) !== 0 ? `(${Number(v.price_adjustment) > 0 ? '+' : ''}${formatINR(v.price_adjustment)})` : ''}
+                                        {Number(v.stock_quantity) === 0 ? ' • Out' : ''}
                                     </button>
                                 ))}
                             </div>
@@ -720,6 +782,95 @@ export default function ProductDetailPage() {
                 </div>
             </section>
 
+            {/* Frequently Bought Together / Curated Craft Pair */}
+            {bundleItems.length > 0 && !isUnavailable && (
+                <section className="artisanal-card rounded-2xl p-5 sm:p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E9DFD0] pb-3">
+                        <div>
+                            <div className="text-[10px] uppercase tracking-[0.14em] text-[#765438] font-semibold">Curated Craft Combo</div>
+                            <h2 className="font-serif text-xl sm:text-2xl font-semibold text-[#1B1C1C]">Frequently Bought Together</h2>
+                        </div>
+                        <span className="rounded-full bg-[#CEE9D9]/60 px-3 py-1 text-[11px] font-semibold text-[#10271D]">
+                            Combine shipping &amp; unlock prepaid online discount
+                        </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                        <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            {/* Current Product (locked checked) */}
+                            <div className="rounded-xl border border-[#10271D] bg-[#FCF9F8] p-3 flex items-center gap-3">
+                                <input type="checkbox" checked readOnly className="accent-[#10271D]" />
+                                <img src={images[0]?.image_path} alt={product.name} className="w-12 h-12 rounded object-cover border border-[#E9DFD0] shrink-0" />
+                                <div className="min-w-0 text-xs">
+                                    <div className="font-semibold text-[#1B1C1C] truncate">{product.name}</div>
+                                    <div className="font-bold text-[#10271D]">{formatINR(finalPrice)}</div>
+                                </div>
+                            </div>
+
+                            {bundleItems.map((b) => {
+                                const bPrice = getWebsitePrices(b).websiteSale;
+                                const isChecked = bundleSelectedIds.includes(b.id);
+                                return (
+                                    <label
+                                        key={b.id}
+                                        className={`rounded-xl border p-3 flex items-center gap-3 cursor-pointer transition ${
+                                            isChecked ? 'border-[#10271D] bg-[#FCF9F8]' : 'border-[#E9DFD0] bg-white opacity-75'
+                                        }`}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={isChecked}
+                                            onChange={(e) => setBundleSelectedIds(
+                                                e.target.checked
+                                                    ? [...bundleSelectedIds, b.id]
+                                                    : bundleSelectedIds.filter((id) => id !== b.id)
+                                            )}
+                                            className="accent-[#10271D]"
+                                        />
+                                        <img
+                                            src={b.images?.[0]?.image_path || '/images/craft-placeholder.svg'}
+                                            alt={b.name}
+                                            className="w-12 h-12 rounded object-cover border border-[#E9DFD0] shrink-0"
+                                        />
+                                        <div className="min-w-0 text-xs">
+                                            <Link to={`/products/${b.slug}`} className="font-semibold text-[#1B1C1C] hover:underline truncate block">
+                                                {b.name}
+                                            </Link>
+                                            <div className="font-bold text-[#10271D]">{formatINR(bPrice)}</div>
+                                        </div>
+                                    </label>
+                                );
+                            })}
+                        </div>
+
+                        <div className="lg:col-span-4 rounded-xl bg-[#FAF6F0] border border-[#E9DFD0] p-4 space-y-2.5 text-center sm:text-left">
+                            {(() => {
+                                const extraSum = bundleItems
+                                    .filter((b) => bundleSelectedIds.includes(b.id))
+                                    .reduce((s, b) => s + Number(getWebsitePrices(b).websiteSale || 0), 0);
+                                const comboTotal = Math.round((finalPrice + extraSum) * 100) / 100;
+                                return (
+                                    <>
+                                        <div className="text-xs text-[#5C4D40]">
+                                            Combo Total ({1 + bundleSelectedIds.length} item{bundleSelectedIds.length === 0 ? '' : 's'}):{' '}
+                                            <strong className="font-serif text-xl text-[#10271D]">{formatINR(comboTotal)}</strong>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            disabled={bundleBusy}
+                                            onClick={handleAddBundleToCart}
+                                            className="w-full rounded bg-[#10271D] text-white py-2.5 px-4 text-xs font-semibold uppercase tracking-wider hover:bg-[#263D32] disabled:opacity-60"
+                                        >
+                                            {bundleBusy ? 'Adding Bundle...' : 'Add Bundle to Cart →'}
+                                        </button>
+                                    </>
+                                );
+                            })()}
+                        </div>
+                    </div>
+                </section>
+            )}
+
             {/* Related Crafts in Category */}
             {relatedProducts.length > 0 && (
                 <section className="space-y-4">
@@ -743,6 +894,8 @@ export default function ProductDetailPage() {
                     </div>
                 </section>
             )}
+
+            <RecentlyViewedSection excludeProductId={product.id} />
 
             {/* Fullscreen Lightbox Image Zoom Modal */}
             {lightboxOpen && (

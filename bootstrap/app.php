@@ -2,10 +2,12 @@
 
 use App\Http\Middleware\EnsureRole;
 use App\Http\Middleware\EnsureVendorApproved;
+use App\Http\Middleware\RequestSecurityMiddleware;
 use App\Http\Middleware\SecurityHeadersMiddleware;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -16,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->prepend(RequestSecurityMiddleware::class);
         $middleware->append(SecurityHeadersMiddleware::class);
         $middleware->alias([
             'role' => EnsureRole::class,
@@ -26,4 +29,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+        $exceptions->render(function (ThrottleRequestsException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                $retryAfter = (int) ($e->getHeaders()['Retry-After'] ?? 60);
+                return response()->json([
+                    'message' => "Too many requests. Please wait {$retryAfter} seconds before trying again.",
+                    'retry_after' => $retryAfter,
+                ], 429, $e->getHeaders());
+            }
+        });
     })->create();

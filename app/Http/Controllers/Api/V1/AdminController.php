@@ -23,28 +23,32 @@ use App\Models\VendorProfile;
 use App\Notifications\MarketplaceAlertNotification;
 use App\Services\CourierService;
 use App\Services\MediaStorageService;
+use App\Services\OrderService;
+use App\Services\SeoService;
 use App\Support\ServerTableQuery;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class AdminController extends Controller
 {
     public function __construct(
         protected MediaStorageService $mediaStorage,
-        protected CourierService $courierService
+        protected CourierService $courierService,
+        protected OrderService $orderService
     ) {}
 
     public function dashboard(): JsonResponse
     {
         $now = Carbon::now('Asia/Kolkata');
 
-        $monthlyPlatformFees = (float) VendorOrder::whereNotIn('status', ['cancelled', 'refunded'])
+        $monthlyPlatformFees = (float) VendorOrder::whereNotIn('status', ['cancelled', 'refunded', 'returned', 'rto'])
             ->whereBetween('created_at', [$now->copy()->startOfMonth(), $now->copy()->endOfMonth()])
             ->sum('platform_fee');
 
-        $totalPlatformFees = (float) VendorOrder::whereNotIn('status', ['cancelled', 'refunded'])->sum('platform_fee');
+        $totalPlatformFees = (float) VendorOrder::whereNotIn('status', ['cancelled', 'refunded', 'returned', 'rto'])->sum('platform_fee');
         $totalProductSales = (float) Order::where('payment_status', 'paid')->sum('grand_total');
 
         return response()->json([
@@ -383,14 +387,75 @@ class AdminController extends Controller
         return response()->json(['message' => "{$count} product(s) updated."]);
     }
 
+    public function bulkProductAction(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'product_ids' => ['required', 'array', 'min:1'],
+            'product_ids.*' => ['integer', 'exists:products,id'],
+            'action' => ['required', 'in:approve,pause,resume,reject,out_of_stock,draft,feature,unfeature,delete'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $ids = $validated['product_ids'];
+        $action = $validated['action'];
+        $count = 0;
+
+        $statusMap = [
+            'approve' => 'active',
+            'resume' => 'active',
+            'pause' => 'paused',
+            'reject' => 'rejected',
+            'out_of_stock' => 'out_of_stock',
+            'draft' => 'draft',
+        ];
+
+        DB::transaction(function () use ($ids, $action, $statusMap, $validated, &$count) {
+            if (isset($statusMap[$action])) {
+                $updates = ['status' => $statusMap[$action]];
+                if ($action === 'reject' && ! empty($validated['reason'])) {
+                    $updates['admin_rejection_note'] = $validated['reason'];
+                }
+                $count = Product::whereIn('id', $ids)->update($updates);
+            } elseif ($action === 'feature') {
+                $count = Product::whereIn('id', $ids)->update(['is_featured' => true]);
+            } elseif ($action === 'unfeature') {
+                $count = Product::whereIn('id', $ids)->update(['is_featured' => false]);
+            } elseif ($action === 'delete') {
+                $count = Product::whereIn('id', $ids)->delete();
+            }
+        });
+
+        ActivityLog::record($request->user()->id, 'product.admin_bulk_' . $action, null, "Admin bulk {$action} on {$count} product(s)");
+
+        $label = match ($action) {
+            'approve', 'resume' => 'approved / set active',
+            'pause' => 'paused',
+            'reject' => 'rejected',
+            'out_of_stock' => 'marked Out of Stock',
+            'draft' => 'moved to draft',
+            'feature' => 'marked featured',
+            'unfeature' => 'unfeatured',
+            'delete' => 'deleted',
+        };
+
+        return response()->json([
+            'message' => "{$count} product(s) {$label}.",
+            'updated_count' => $count,
+        ]);
+    }
+
     public function updateProduct(Request $request, int $id): JsonResponse
     {
         $product = Product::findOrFail($id);
         $validated = $request->validate([
             'category_id' => ['sometimes', 'integer', 'exists:categories,id'],
             'name' => ['sometimes', 'string', 'max:200'],
+            'brand_name' => ['nullable', 'string', 'max:120'],
             'short_description' => ['nullable', 'string', 'max:2000'],
             'description' => ['nullable', 'string'],
+            'meta_title' => ['nullable', 'string', 'max:180'],
+            'meta_description' => ['nullable', 'string', 'max:320'],
+            'meta_keywords' => ['nullable', 'string', 'max:255'],
             'regular_price' => ['sometimes', 'numeric', 'min:1'],
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'platform_price' => ['nullable', 'numeric', 'min:0', 'max:500000'],
@@ -425,14 +490,28 @@ class AdminController extends Controller
             $validated['dimensions'] = $dims;
         }
         if (array_key_exists('description', $validated) && $validated['description'] !== null) {
-            $cleaned = strip_tags($validated['description'], '<p><br><strong><b><em><i><u><s><del><h2><h3><h4><ul><ol><li><blockquote><a><span><div>');
-            $cleaned = preg_replace('/\son[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $cleaned ?? '') ?? '';
-            $validated['description'] = preg_replace('/javascript\s*:/i', '', $cleaned) ?? '';
+            $validated['description'] = \App\Support\SecurityHelper::sanitizeRichHtml($validated['description']);
         }
         if (array_key_exists('short_description', $validated) && $validated['short_description'] !== null) {
-            $cleanedShort = strip_tags($validated['short_description'], '<p><br><strong><b><em><i><u><a><span>');
-            $validated['short_description'] = preg_replace('/javascript\s*:/i', '', $cleanedShort ?? '') ?? '';
+            $validated['short_description'] = \App\Support\SecurityHelper::sanitizeRichHtml($validated['short_description']);
         }
+
+        $effectiveCat = isset($validated['category_id'])
+            ? Category::find($validated['category_id'])
+            : $product->category;
+        $autoSeo = SeoService::buildProductSeoMetadata([
+            'name' => $validated['name'] ?? $product->name,
+            'short_description' => $validated['short_description'] ?? $product->short_description,
+            'description' => $validated['description'] ?? $product->description,
+            'brand_name' => $validated['brand_name'] ?? $product->brand_name,
+            'category_name' => $effectiveCat?->name,
+            'meta_title' => array_key_exists('meta_title', $validated) ? $validated['meta_title'] : $product->meta_title,
+            'meta_description' => array_key_exists('meta_description', $validated) ? $validated['meta_description'] : $product->meta_description,
+            'meta_keywords' => array_key_exists('meta_keywords', $validated) ? $validated['meta_keywords'] : $product->meta_keywords,
+        ]);
+        $validated['meta_title'] = $autoSeo['meta_title'];
+        $validated['meta_description'] = $autoSeo['meta_description'];
+        $validated['meta_keywords'] = $autoSeo['meta_keywords'];
 
         $product->update($validated);
         ActivityLog::record($request->user()->id, 'product.admin_updated', $product, "Admin updated product {$product->name}");
@@ -638,6 +717,8 @@ class AdminController extends Controller
                 $value = (string) max(0, min(90, (float) $value));
             } elseif ($key === 'platform_price_percent') {
                 $value = (string) max(0, min(200, (float) $value));
+            } elseif ($key === 'return_courier_gst_percent') {
+                $value = (string) max(0, min(28, (float) $value));
             } elseif (in_array($key, ['online_payment_discount_max', 'standard_shipping_fee', 'express_shipping_fee', 'platform_price_flat'], true)) {
                 $value = (string) max(0, (float) $value);
             }
@@ -728,33 +809,35 @@ class AdminController extends Controller
             'shiprocket.enabled' => ['boolean'],
             'shiprocket.mode' => ['nullable', 'in:testing,live'],
             'shiprocket.email' => ['nullable', 'string', 'max:160'],
-            'shiprocket.password' => ['nullable', 'string', 'max:300'],
-            'shiprocket.api_token' => ['nullable', 'string', 'max:500'],
+            'shiprocket.password' => ['nullable', 'string', 'max:500'],
+            'shiprocket.api_token' => ['nullable', 'string', 'max:2500'],
             'shiprocket.pickup_location' => ['nullable', 'string', 'max:120'],
             'shiprocket.pickup_pincode' => ['nullable', 'string', 'max:10'],
             'shiprocket.channel_id' => ['nullable', 'string', 'max:40'],
-            'shiprocket.testing_url' => ['nullable', 'string', 'max:255'],
-            'shiprocket.live_url' => ['nullable', 'string', 'max:255'],
+            'shiprocket.testing_url' => ['nullable', 'string', 'max:500'],
+            'shiprocket.live_url' => ['nullable', 'string', 'max:500'],
             'xpressbees_surface' => ['nullable', 'array'],
             'xpressbees_surface.enabled' => ['boolean'],
             'xpressbees_surface.mode' => ['nullable', 'in:testing,live'],
             'xpressbees_surface.email' => ['nullable', 'string', 'max:160'],
-            'xpressbees_surface.password' => ['nullable', 'string', 'max:300'],
-            'xpressbees_surface.api_token' => ['nullable', 'string', 'max:400'],
+            'xpressbees_surface.password' => ['nullable', 'string', 'max:500'],
+            'xpressbees_surface.api_token' => ['nullable', 'string', 'max:2500'],
             'xpressbees_surface.pickup_pincode' => ['nullable', 'string', 'max:10'],
             'xpressbees_surface.service_type' => ['nullable', 'string', 'max:40'],
-            'xpressbees_surface.testing_url' => ['nullable', 'string', 'max:255'],
-            'xpressbees_surface.live_url' => ['nullable', 'string', 'max:255'],
+            'xpressbees_surface.testing_url' => ['nullable', 'string', 'max:500'],
+            'xpressbees_surface.live_url' => ['nullable', 'string', 'max:500'],
             'shadowfax' => ['nullable', 'array'],
             'shadowfax.enabled' => ['boolean'],
             'shadowfax.mode' => ['nullable', 'in:testing,live'],
             'shadowfax.client_code' => ['nullable', 'string', 'max:120'],
-            'shadowfax.api_token' => ['nullable', 'string', 'max:400'],
-            'shadowfax.secret_key' => ['nullable', 'string', 'max:400'],
+            'shadowfax.testing_token' => ['nullable', 'string', 'max:2500'],
+            'shadowfax.live_token' => ['nullable', 'string', 'max:2500'],
+            'shadowfax.api_token' => ['nullable', 'string', 'max:2500'],
+            'shadowfax.secret_key' => ['nullable', 'string', 'max:1000'],
             'shadowfax.pickup_pincode' => ['nullable', 'string', 'max:10'],
             'shadowfax.service_type' => ['nullable', 'string', 'max:40'],
-            'shadowfax.testing_url' => ['nullable', 'string', 'max:255'],
-            'shadowfax.live_url' => ['nullable', 'string', 'max:255'],
+            'shadowfax.testing_url' => ['nullable', 'string', 'max:500'],
+            'shadowfax.live_url' => ['nullable', 'string', 'max:500'],
             'service_charge' => ['nullable', 'array'],
             'service_charge.flat_fee' => ['nullable', 'numeric', 'min:0'],
             'service_charge.percent' => ['nullable', 'numeric', 'min:0', 'max:50'],
@@ -772,9 +855,12 @@ class AdminController extends Controller
         }
 
         if (! empty($validated['shadowfax']['enabled']) && ($validated['shadowfax']['mode'] ?? 'testing') === 'live') {
-            $hasToken = ! empty($validated['shadowfax']['api_token']) || $existing['shadowfax']['has_api_token'];
+            $hasToken = ! empty($validated['shadowfax']['live_token'])
+                || ! empty($validated['shadowfax']['api_token'])
+                || ! empty($existing['shadowfax']['has_live_token'])
+                || ! empty($existing['shadowfax']['has_api_token']);
             if (! $hasToken) {
-                return response()->json(['message' => 'Shadowfax API Token is required when enabling Live mode.'], 422);
+                return response()->json(['message' => 'Shadowfax Production Token (from shadowfax360.in/integrations/api) is required when enabling Live mode.'], 422);
             }
         }
 
@@ -876,6 +962,306 @@ class AdminController extends Controller
         }
     }
 
+    public function bookOrderReversePickup(Request $request, int $vendorOrderId): JsonResponse
+    {
+        $vendorOrder = VendorOrder::with(['shop', 'order.user', 'items.product', 'shipment'])->findOrFail($vendorOrderId);
+        $validated = $request->validate([
+            'return_type' => ['nullable', 'in:seller,origin'],
+            'status' => ['nullable', 'in:returned,rto'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        try {
+            $pickup = $this->courierService->bookReversePickup($vendorOrder, $validated);
+            ActivityLog::record($request->user()->id, 'order.admin_reverse_pickup_booked', $vendorOrder, "Admin booked Shadowfax Reverse Pickup AWB {$pickup['awb']}");
+
+            return response()->json([
+                'message' => "Shadowfax Reverse Pickup AWB {$pickup['awb']} generated cleanly.",
+                ...$pickup,
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function returns(Request $request): JsonResponse
+    {
+        $summary = [
+            'pending_requests' => VendorOrder::where('status', 'return_requested')->count(),
+            'rto_count' => VendorOrder::where('status', 'rto')->count(),
+            'returned_count' => VendorOrder::where('status', 'returned')->count(),
+            'total_payout_deductions' => round((float) VendorOrder::sum('return_payout_deduction'), 2),
+            'total_gst_amount' => round((float) VendorOrder::sum('return_gst_amount'), 2),
+            'gst_sac_code' => (string) PlatformSetting::getValue('return_courier_gst_sac_code', '996511'),
+            'gst_percent' => (float) PlatformSetting::getValue('return_courier_gst_percent', 18),
+        ];
+
+        $query = VendorOrder::with([
+            'order.user:id,name,phone,email',
+            'shop:id,name,city',
+            'vendorProfile:id,business_name',
+            'items:id,vendor_order_id,product_name,sku,quantity,line_total',
+            'shipment',
+        ]);
+
+        $scope = (string) $request->query('scope', 'active_returns');
+        if ($scope === 'shipped_eligible') {
+            $query->whereIn('status', ['shipped', 'delivered', 'return_requested']);
+        } elseif (in_array($scope, ['return_requested', 'returned', 'rto', 'refunded'], true)) {
+            $query->where('status', $scope);
+        } elseif ($scope !== 'all') {
+            $query->whereIn('status', ['return_requested', 'returned', 'rto', 'refunded']);
+        }
+
+        $orders = ServerTableQuery::apply(
+            $query,
+            $request,
+            ['sub_order_number', 'return_reason', 'return_awb', 'status', 'order.order_number', 'shop.name'],
+            ['id', 'sub_order_number', 'status', 'return_payout_deduction', 'returned_at', 'created_at'],
+            'id',
+            'desc'
+        );
+
+        return response()->json([
+            'summary' => $summary,
+            'returns' => $orders,
+        ]);
+    }
+
+    public function markOrderReturned(Request $request, int $vendorOrderId): JsonResponse
+    {
+        $vendorOrder = VendorOrder::findOrFail($vendorOrderId);
+        $validated = $request->validate([
+            'status' => ['nullable', 'in:returned,rto'],
+            'return_type' => ['nullable', 'in:customer_return,rto,exchange'],
+            'return_reverse_shipping' => ['nullable', 'numeric', 'min:0'],
+            'return_courier_name' => ['nullable', 'string', 'max:120'],
+            'return_awb' => ['nullable', 'string', 'max:120'],
+            'reason' => ['nullable', 'string', 'max:500'],
+            'admin_return_notes' => ['nullable', 'string', 'max:500'],
+            'restock_inventory' => ['nullable', 'boolean'],
+            'refund_to_wallet' => ['nullable', 'boolean'],
+        ]);
+
+        $targetStatus = $validated['status'] ?? ($request->routeIs('*mark-rto*') ? 'rto' : 'returned');
+
+        $updated = $this->orderService->processShippedReturnDeduction(
+            $vendorOrder,
+            isset($validated['return_reverse_shipping']) ? (float) $validated['return_reverse_shipping'] : null,
+            $validated['reason'] ?? null,
+            [
+                'status' => $targetStatus,
+                'return_type' => $validated['return_type'] ?? ($targetStatus === 'rto' ? 'rto' : 'customer_return'),
+                'return_courier_name' => $validated['return_courier_name'] ?? null,
+                'return_awb' => $validated['return_awb'] ?? null,
+                'admin_return_notes' => $validated['admin_return_notes'] ?? null,
+                'restock_inventory' => (bool) ($validated['restock_inventory'] ?? false),
+                'refund_to_wallet' => (bool) ($validated['refund_to_wallet'] ?? false),
+            ]
+        );
+
+        ActivityLog::record(
+            $request->user()->id,
+            'order.admin_marked_' . $targetStatus,
+            $updated,
+            "Marked {$updated->sub_order_number} as {$targetStatus}; payout deduction ₹{$updated->return_payout_deduction} (SAC {$updated->return_gst_sac_code})"
+        );
+
+        return response()->json([
+            'message' => $updated->return_payout_deduction > 0
+                ? "Order marked " . strtoupper($targetStatus) . ". Deducted ₹{$updated->return_payout_deduction} (Forward ₹{$updated->return_forward_shipping} + Return ₹{$updated->return_reverse_shipping} + GST {$updated->return_gst_percent}% SAC {$updated->return_gst_sac_code}) from vendor payout."
+                : "Order marked " . strtoupper($targetStatus) . ".",
+            'vendor_order' => $updated,
+        ]);
+    }
+
+    public function rejectOrderReturn(Request $request, int $vendorOrderId): JsonResponse
+    {
+        $vendorOrder = VendorOrder::with(['order.user', 'vendorProfile.user'])->findOrFail($vendorOrderId);
+        if ($vendorOrder->status !== 'return_requested') {
+            return response()->json(['message' => 'Only pending return requests can be rejected.'], 422);
+        }
+
+        $validated = $request->validate([
+            'admin_return_notes' => ['required', 'string', 'max:500'],
+        ]);
+
+        $restoredStatus = $vendorOrder->delivered_at ? 'delivered' : 'shipped';
+        $vendorOrder->update([
+            'status' => $restoredStatus,
+            'admin_return_notes' => $validated['admin_return_notes'],
+        ]);
+
+        if ($vendorOrder->order?->user) {
+            $vendorOrder->order->user->notify(new MarketplaceAlertNotification(
+                "Return Request Declined ({$vendorOrder->sub_order_number})",
+                "Your return request for {$vendorOrder->sub_order_number} was reviewed: {$validated['admin_return_notes']}",
+                'return_rejected',
+                ['vendor_order_id' => $vendorOrder->id]
+            ));
+        }
+
+        ActivityLog::record($request->user()->id, 'order.admin_rejected_return', $vendorOrder, "Rejected return on {$vendorOrder->sub_order_number}: {$validated['admin_return_notes']}");
+
+        return response()->json([
+            'message' => "Return request declined; order restored to {$restoredStatus}.",
+            'vendor_order' => $vendorOrder->fresh(),
+        ]);
+    }
+
+    public function bulkOrderAction(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'order_ids' => ['nullable', 'array'],
+            'order_ids.*' => ['integer', 'exists:orders,id'],
+            'vendor_order_ids' => ['nullable', 'array'],
+            'vendor_order_ids.*' => ['integer', 'exists:vendor_orders,id'],
+            'action' => ['required', 'in:confirmed,processing,shipped,delivered,cancelled,returned,rto,reject_return'],
+            'return_reverse_shipping' => ['nullable', 'numeric', 'min:0'],
+            'reason' => ['nullable', 'string', 'max:500'],
+            'admin_return_notes' => ['nullable', 'string', 'max:500'],
+            'restock_inventory' => ['nullable', 'boolean'],
+            'refund_to_wallet' => ['nullable', 'boolean'],
+        ]);
+
+        $vendorOrderIds = $validated['vendor_order_ids'] ?? [];
+        $orderIds = $validated['order_ids'] ?? [];
+        if (empty($vendorOrderIds) && empty($orderIds)) {
+            return response()->json(['message' => 'Select at least one order or sub-order.'], 422);
+        }
+
+        $query = VendorOrder::with(['order.user', 'vendorProfile.user', 'shipment', 'shop']);
+        if (! empty($vendorOrderIds)) {
+            $query->whereIn('id', $vendorOrderIds);
+        } else {
+            $query->whereIn('order_id', $orderIds);
+        }
+
+        $vendorOrders = $query->get();
+        if ($vendorOrders->isEmpty()) {
+            return response()->json(['message' => 'No matching vendor sub-orders found.'], 404);
+        }
+
+        $action = $validated['action'];
+        $updatedCount = 0;
+        $skippedCount = 0;
+        $totalDeduction = 0.0;
+        $now = Carbon::now('Asia/Kolkata');
+
+        DB::transaction(function () use ($vendorOrders, $action, $validated, $now, &$updatedCount, &$skippedCount, &$totalDeduction) {
+            foreach ($vendorOrders as $vo) {
+                if (in_array($action, ['returned', 'rto'], true)) {
+                    $updated = $this->orderService->processShippedReturnDeduction(
+                        $vo,
+                        isset($validated['return_reverse_shipping']) ? (float) $validated['return_reverse_shipping'] : null,
+                        $validated['reason'] ?? ($action === 'rto' ? 'Courier RTO — Bulk Undelivered Return to Origin' : null),
+                        [
+                            'status' => $action,
+                            'return_type' => $action === 'rto' ? 'rto' : 'customer_return',
+                            'admin_return_notes' => $validated['admin_return_notes'] ?? null,
+                            'restock_inventory' => (bool) ($validated['restock_inventory'] ?? false),
+                            'refund_to_wallet' => (bool) ($validated['refund_to_wallet'] ?? false),
+                        ]
+                    );
+                    $totalDeduction += (float) ($updated->return_payout_deduction ?? 0);
+                    $updatedCount++;
+                } elseif ($action === 'reject_return') {
+                    if ($vo->status !== 'return_requested') {
+                        $skippedCount++;
+                        continue;
+                    }
+                    $restoredStatus = $vo->delivered_at ? 'delivered' : 'shipped';
+                    $note = $validated['admin_return_notes'] ?: 'Return request declined after quality check';
+                    $vo->update([
+                        'status' => $restoredStatus,
+                        'admin_return_notes' => $note,
+                    ]);
+                    if ($vo->order?->user) {
+                        $vo->order->user->notify(new MarketplaceAlertNotification(
+                            "Return Request Declined ({$vo->sub_order_number})",
+                            "Your return request for {$vo->sub_order_number} was reviewed: {$note}",
+                            'return_rejected',
+                            ['vendor_order_id' => $vo->id]
+                        ));
+                    }
+                    $updatedCount++;
+                } else {
+                    $updates = ['status' => $action];
+                    $shStatus = null;
+                    $timelineLabel = null;
+                    if ($action === 'confirmed') {
+                        $updates['confirmed_at'] = $vo->confirmed_at ?? $now;
+                        $timelineLabel = 'Order Accepted / Confirmed by Admin';
+                    } elseif ($action === 'processing') {
+                        $shStatus = 'packed';
+                        $timelineLabel = 'Ready to Pick — Packed for Courier';
+                    } elseif ($action === 'shipped') {
+                        $updates['shipped_at'] = $vo->shipped_at ?? $now;
+                        $shStatus = 'in_transit';
+                        $timelineLabel = 'Picked Up & In Transit';
+                    } elseif ($action === 'delivered') {
+                        $updates['delivered_at'] = $vo->delivered_at ?? $now;
+                        $shStatus = 'delivered';
+                        $timelineLabel = 'Delivered to Customer';
+                    } elseif ($action === 'cancelled') {
+                        $updates['cancelled_at'] = $now;
+                    }
+                    $vo->update($updates);
+
+                    if ($vo->shipment && ($shStatus || $timelineLabel)) {
+                        $tl = is_array($vo->shipment->shipping_timeline) ? $vo->shipment->shipping_timeline : [];
+                        $tl[] = [
+                            'status' => $shStatus ?: $action,
+                            'label' => $timelineLabel,
+                            'location' => $vo->shop?->city ?? 'Courier Hub',
+                            'timestamp' => $now->toIso8601String(),
+                        ];
+                        $shUpdates = ['shipping_timeline' => $tl];
+                        if ($shStatus) {
+                            $shUpdates['status'] = $shStatus;
+                        }
+                        $vo->shipment->update($shUpdates);
+                    }
+
+                    // Sync parent Order aggregate status cleanly
+                    if ($vo->order) {
+                        $allVos = VendorOrder::where('order_id', $vo->order_id)->pluck('status');
+                        if ($allVos->every(fn ($s) => $s === 'delivered')) {
+                            $vo->order->update(['order_status' => 'delivered']);
+                        } elseif ($allVos->contains('shipped')) {
+                            $vo->order->update(['order_status' => 'shipped']);
+                        } elseif ($allVos->contains('processing')) {
+                            $vo->order->update(['order_status' => 'processing']);
+                        } elseif ($allVos->contains('confirmed')) {
+                            $vo->order->update(['order_status' => 'confirmed']);
+                        }
+                    }
+
+                    $updatedCount++;
+                }
+            }
+        });
+
+        $totalDeduction = round($totalDeduction, 2);
+        ActivityLog::record(
+            $request->user()->id,
+            'order.admin_bulk_' . $action,
+            null,
+            "Admin bulk {$action} on {$updatedCount} sub-order(s)" . ($totalDeduction > 0 ? "; payout deduction ₹{$totalDeduction} (SAC 996511)" : '')
+        );
+
+        $msg = in_array($action, ['returned', 'rto'], true) && $totalDeduction > 0
+            ? "{$updatedCount} sub-order(s) marked " . strtoupper($action) . ". Deducted ₹{$totalDeduction} (Forward + Return + GST SAC 996511) from vendor payout."
+            : "{$updatedCount} sub-order(s) updated (" . str_replace('_', ' ', $action) . ').' . ($skippedCount > 0 ? " ({$skippedCount} skipped)" : '');
+
+        return response()->json([
+            'message' => $msg,
+            'updated_count' => $updatedCount,
+            'skipped_count' => $skippedCount,
+            'total_deduction' => $totalDeduction,
+        ]);
+    }
+
     public function payouts(): JsonResponse
     {
         return response()->json([
@@ -939,6 +1325,21 @@ class AdminController extends Controller
         return response()->json([
             'total_platform_fees' => round($platformFees, 2),
             'invoices' => Invoice::latest('issued_at')->limit(25)->get(),
+        ]);
+    }
+
+    public function exportGstCsv()
+    {
+        $rows = VendorOrder::with(['order:id,order_number', 'shop:id,name'])
+            ->latest()
+            ->limit(2000)
+            ->get();
+
+        $csv = OrderService::buildGstSettlementCsv($rows);
+
+        return response($csv, 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="platform-gst-settlement-report.csv"',
         ]);
     }
 
@@ -1163,9 +1564,7 @@ class AdminController extends Controller
         if ($html === null || trim($html) === '') {
             return null;
         }
-        $clean = strip_tags($html, '<p><br><strong><b><em><i><u><s><del><h2><h3><h4><ul><ol><li><blockquote><a><span><div>');
-        $clean = preg_replace('/\son[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $clean ?? '') ?? '';
 
-        return preg_replace('/javascript\s*:/i', '', $clean) ?? '';
+        return \App\Support\SecurityHelper::sanitizeRichHtml($html);
     }
 }

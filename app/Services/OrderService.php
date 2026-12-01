@@ -15,9 +15,14 @@ use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\User;
 use App\Models\VendorOrder;
+use App\Models\VendorPayout;
+use App\Models\WalletTransaction;
 use App\Notifications\MarketplaceAlertNotification;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -29,6 +34,139 @@ class OrderService
         protected CourierService $courierService
     ) {}
 
+    public function evaluateCodRisk(?User $customer, ?string $pincode, ?string $phone, float $amount): array
+    {
+        $rtoCount = 0;
+        if ($customer) {
+            $rtoCount = VendorOrder::whereHas('order', fn ($q) => $q->where('user_id', $customer->id))
+                ->whereIn('status', ['rto', 'returned'])
+                ->count();
+        }
+
+        $rtoBlockThreshold = (int) PlatformSetting::getValue('cod_rto_block_threshold', 2);
+        $otpThreshold = (float) PlatformSetting::getValue('cod_otp_threshold', 3000.0);
+        $codAllowed = $rtoBlockThreshold <= 0 || $rtoCount < $rtoBlockThreshold;
+        $requiresOtp = $codAllowed && $otpThreshold > 0 && $amount >= $otpThreshold;
+
+        return [
+            'cod_allowed' => $codAllowed,
+            'rto_count' => $rtoCount,
+            'rto_block_threshold' => $rtoBlockThreshold,
+            'requires_otp' => $requiresOtp,
+            'otp_threshold' => $otpThreshold,
+            'reason' => ! $codAllowed
+                ? "Cash on Delivery is unavailable because {$rtoCount} prior RTO/return order(s) were recorded on this account. Pay online for instant prepaid savings."
+                : null,
+        ];
+    }
+
+    public static function codOtpCacheKey(string $identifier): string
+    {
+        return 'cod_otp:' . md5(strtolower(trim($identifier)));
+    }
+
+    public function verifyCodOtp(?User $customer, ?string $otp, ?string $fallbackPhone = null, ?string $fallbackEmail = null): bool
+    {
+        $cleanOtp = trim((string) $otp);
+        if ($cleanOtp === '') {
+            return false;
+        }
+
+        $identifiers = array_values(array_filter([
+            $customer ? "user:{$customer->id}" : null,
+            $customer?->email,
+            $customer?->phone,
+            $fallbackEmail,
+            $fallbackPhone,
+        ]));
+
+        if (empty($identifiers)) {
+            return false;
+        }
+
+        $failKey = 'cod_otp_fail:' . md5(strtolower(implode('|', $identifiers)));
+        $attempts = (int) Cache::get($failKey, 0);
+        if ($attempts >= 5) {
+            foreach ($identifiers as $idKey) {
+                Cache::forget(self::codOtpCacheKey((string) $idKey));
+            }
+            return false;
+        }
+
+        foreach ($identifiers as $idKey) {
+            $cacheKey = self::codOtpCacheKey((string) $idKey);
+            $hashed = Cache::get($cacheKey);
+            if ($hashed && Hash::check($cleanOtp, $hashed)) {
+                Cache::forget($cacheKey);
+                Cache::forget($failKey);
+
+                return true;
+            }
+        }
+
+        $nextAttempts = $attempts + 1;
+        Cache::put($failKey, $nextAttempts, now()->addMinutes(15));
+        if ($nextAttempts >= 5) {
+            foreach ($identifiers as $idKey) {
+                Cache::forget(self::codOtpCacheKey((string) $idKey));
+            }
+        }
+
+        return false;
+    }
+
+    public function creditWallet(User $user, float $amount, string $source, string $description, ?string $reference = null): WalletTransaction
+    {
+        $credit = round(max(0.0, $amount), 2);
+        if ($credit <= 0) {
+            throw new RuntimeException('Wallet credit amount must be positive.');
+        }
+
+        return DB::transaction(function () use ($user, $credit, $source, $description, $reference) {
+            $lockedUser = User::where('id', $user->id)->lockForUpdate()->firstOrFail();
+            $nextBalance = round((float) ($lockedUser->wallet_balance ?? 0) + $credit, 2);
+            $lockedUser->update(['wallet_balance' => $nextBalance]);
+
+            return WalletTransaction::create([
+                'user_id' => $lockedUser->id,
+                'type' => 'credit',
+                'amount' => $credit,
+                'balance_after' => $nextBalance,
+                'source' => $source,
+                'reference' => $reference,
+                'description' => $description,
+            ]);
+        });
+    }
+
+    public function debitWallet(User $user, float $amount, string $source, string $description, ?string $reference = null): WalletTransaction
+    {
+        $debit = round(max(0.0, $amount), 2);
+        if ($debit <= 0) {
+            throw new RuntimeException('Wallet debit amount must be positive.');
+        }
+
+        return DB::transaction(function () use ($user, $debit, $source, $description, $reference) {
+            $lockedUser = User::where('id', $user->id)->lockForUpdate()->firstOrFail();
+            $current = round((float) ($lockedUser->wallet_balance ?? 0), 2);
+            if ($current < $debit) {
+                throw new RuntimeException('Insufficient wallet balance.');
+            }
+            $nextBalance = round($current - $debit, 2);
+            $lockedUser->update(['wallet_balance' => $nextBalance]);
+
+            return WalletTransaction::create([
+                'user_id' => $lockedUser->id,
+                'type' => 'debit',
+                'amount' => $debit,
+                'balance_after' => $nextBalance,
+                'source' => $source,
+                'reference' => $reference,
+                'description' => $description,
+            ]);
+        });
+    }
+
     public function createOrderFromCart(
         User $customer,
         CustomerAddress $address,
@@ -36,7 +174,9 @@ class OrderService
         ?string $couponCode = null,
         ?string $customerNotes = null,
         string $shippingMethod = 'standard',
-        ?string $courierPartner = null
+        ?string $courierPartner = null,
+        ?string $codOtp = null,
+        bool $useWallet = false
     ): array {
         $cart = Cart::with(['items.product.images', 'items.product.shop.vendorProfile', 'items.variant'])
             ->where('user_id', $customer->id)
@@ -46,8 +186,40 @@ class OrderService
             throw new RuntimeException('Your shopping cart is empty.');
         }
 
-        // Validate every product's shop subscription access & stock before creating order
-        foreach ($cart->items as $item) {
+        return $this->createOrderFromItems(
+            $customer,
+            $address,
+            $cart->items,
+            $paymentMethod,
+            $couponCode,
+            $customerNotes,
+            $shippingMethod,
+            $courierPartner,
+            $codOtp,
+            $cart,
+            $useWallet
+        );
+    }
+
+    public function createOrderFromItems(
+        User $customer,
+        CustomerAddress $address,
+        Collection $items,
+        string $paymentMethod = 'razorpay',
+        ?string $couponCode = null,
+        ?string $customerNotes = null,
+        string $shippingMethod = 'standard',
+        ?string $courierPartner = null,
+        ?string $codOtp = null,
+        ?Cart $cartToClear = null,
+        bool $useWallet = false
+    ): array {
+        if ($items->isEmpty()) {
+            throw new RuntimeException('Your shopping cart is empty.');
+        }
+
+        // Validate every product's shop access & stock before creating order
+        foreach ($items as $item) {
             $product = $item->product;
             if (! $product || $product->status !== 'active') {
                 throw new RuntimeException("Product '{$product?->name}' is no longer available.");
@@ -64,9 +236,9 @@ class OrderService
             }
         }
 
-        return DB::transaction(function () use ($customer, $address, $cart, $paymentMethod, $couponCode, $customerNotes, $shippingMethod, $courierPartner) {
+        return DB::transaction(function () use ($customer, $address, $items, $cartToClear, $paymentMethod, $couponCode, $customerNotes, $shippingMethod, $courierPartner, $codOtp, $useWallet) {
             $now = Carbon::now('Asia/Kolkata');
-            $groupedByVendor = $cart->items->groupBy('vendor_profile_id');
+            $groupedByVendor = $items->groupBy('vendor_profile_id');
 
             $orderSubtotal = 0.0;
             $totalParcelWeightGrams = 0.0;
@@ -137,12 +309,24 @@ class OrderService
             }
 
             // Online / Prepaid Payment Discount applies strictly on product subtotal (never on COD or shipping)
+            // Uses vendor-configured per-product prepaid_discount_percent (or platform default if unset)
             $onlineDiscount = 0.0;
-            $onlineDiscountPct = max(0.0, min(90.0, (float) PlatformSetting::getValue('online_payment_discount_percent', 5.0)));
             $onlineDiscountMax = max(0.0, (float) PlatformSetting::getValue('online_payment_discount_max', 500.0));
-            if ($paymentMethod === 'razorpay' && $onlineDiscountPct > 0) {
+            if ($paymentMethod === 'razorpay' && $orderSubtotal > 0) {
                 $eligibleProductTotal = max(0.0, round($orderSubtotal - $couponDiscount, 2));
-                $onlineDiscount = round($eligibleProductTotal * ($onlineDiscountPct / 100), 2);
+                $couponFactor = $orderSubtotal > 0 ? max(0.0, $eligibleProductTotal / $orderSubtotal) : 1.0;
+
+                foreach ($items as $item) {
+                    $itemUnit = round($item->product->effectivePrice() + ($item->variant?->price_adjustment ?? 0), 2);
+                    $itemLineTotal = round($itemUnit * $item->quantity, 2);
+                    $itemPct = $item->product->resolvedPrepaidDiscountPercent();
+                    if ($itemPct > 0) {
+                        $itemEligible = $itemLineTotal * $couponFactor;
+                        $onlineDiscount += round($itemEligible * ($itemPct / 100), 2);
+                    }
+                }
+
+                $onlineDiscount = round($onlineDiscount, 2);
                 if ($onlineDiscountMax > 0) {
                     $onlineDiscount = min($onlineDiscount, $onlineDiscountMax);
                 }
@@ -188,11 +372,44 @@ class OrderService
             $shippingTotal = round($shippingTotal, 2);
             $grandTotal = max(1, round($orderSubtotal - $discountTotal + $shippingTotal, 2));
 
+            $walletUsed = 0.0;
+            if ($useWallet) {
+                $lockedBuyer = User::where('id', $customer->id)->lockForUpdate()->first();
+                $availWallet = round(max(0.0, (float) ($lockedBuyer?->wallet_balance ?? 0)), 2);
+                if ($availWallet > 0) {
+                    $walletUsed = round(min($availWallet, $grandTotal), 2);
+                }
+            }
+            $netPayable = max(0.0, round($grandTotal - $walletUsed, 2));
+
+            if ($paymentMethod === 'cod' && $netPayable > 0) {
+                $codRisk = $this->evaluateCodRisk($customer, (string) $address->pincode, (string) $address->phone, $netPayable);
+                if (! $codRisk['cod_allowed']) {
+                    throw new RuntimeException($codRisk['reason']);
+                }
+                if ($codRisk['requires_otp'] && ! $this->verifyCodOtp($customer, $codOtp, $address->phone, $customer->email)) {
+                    throw new RuntimeException(
+                        'Orders of ₹' . number_format($codRisk['otp_threshold'], 0) . ' or more require a 6-digit COD Confirmation OTP. Request an OTP and enter it to place your COD order.'
+                    );
+                }
+            }
+
             $orderNumber = 'RL-ORD-' . $now->format('Ymd') . '-' . Str::upper(Str::random(6));
 
+            if ($walletUsed > 0) {
+                $this->debitWallet(
+                    $customer,
+                    $walletUsed,
+                    'order_payment',
+                    "Applied store wallet credit to Order {$orderNumber}",
+                    $orderNumber
+                );
+            }
+
+            $paidFullyByWallet = $netPayable <= 0;
             $rzpOrder = null;
-            if ($paymentMethod === 'razorpay') {
-                $rzpOrder = $this->razorpay->createOrder($grandTotal, $orderNumber, [
+            if ($paymentMethod === 'razorpay' && $netPayable > 0) {
+                $rzpOrder = $this->razorpay->createOrder($netPayable, $orderNumber, [
                     'scope' => 'customer_order',
                     'order_number' => $orderNumber,
                     'customer_id' => (string) $customer->id,
@@ -205,6 +422,7 @@ class OrderService
                 'subtotal' => round($orderSubtotal, 2),
                 'discount_total' => $discountTotal,
                 'online_payment_discount' => round($onlineDiscount, 2),
+                'wallet_amount_used' => $walletUsed,
                 'shipping_total' => $shippingTotal,
                 'tax_total' => 0.00,
                 'grand_total' => $grandTotal,
@@ -213,9 +431,10 @@ class OrderService
                 'shipping_method' => $shippingMethod,
                 'courier_partner' => $courierPartner ?: $shippingMethod,
                 'parcel_weight_grams' => round($totalParcelWeightGrams, 2),
-                'payment_method' => $paymentMethod,
-                'payment_status' => $paymentMethod === 'cod' ? 'cod_pending' : 'pending',
-                'order_status' => 'pending',
+                'payment_method' => $paidFullyByWallet ? 'wallet' : $paymentMethod,
+                'payment_status' => $paidFullyByWallet ? 'paid' : ($paymentMethod === 'cod' ? 'cod_pending' : 'pending'),
+                'order_status' => $paidFullyByWallet ? 'confirmed' : 'pending',
+                'paid_at' => $paidFullyByWallet ? $now : null,
                 'razorpay_order_id' => $rzpOrder['id'] ?? null,
                 'shipping_address_snapshot' => [
                     'recipient_name' => $address->recipient_name,
@@ -320,10 +539,12 @@ class OrderService
                 $appliedCoupon->increment('used_count');
             }
 
-            // Clear cart
-            $cart->items()->delete();
+            // Clear DB cart if present
+            if ($cartToClear) {
+                $cartToClear->items()->delete();
+            }
 
-            if ($paymentMethod === 'cod') {
+            if ($paymentMethod === 'cod' || $paidFullyByWallet) {
                 $this->createOrderInvoice($order, $now);
             }
 
@@ -393,9 +614,30 @@ class OrderService
 
     protected function createOrderInvoice(Order $order, Carbon $now): Invoice
     {
-        $order->loadMissing('items', 'user');
+        $order->loadMissing('items.product.shop.vendorProfile', 'user');
         $issuerName = (string) PlatformSetting::getValue('marketplace_name', 'RIYANSH LIVING')
             . ' — ' . PlatformSetting::getValue('admin_shop_name', 'Riyansh Tech Solution Shop');
+
+        $taxRatePct = 5.0; // Standard handicraft GST inclusive breakup for display (HSN-wise)
+        $lineItems = $order->items->map(function ($i) use ($taxRatePct) {
+            $total = (float) $i->line_total;
+            $taxable = round($total / (1 + ($taxRatePct / 100)), 2);
+            $gst = round($total - $taxable, 2);
+            return [
+                'description' => $i->product_name . ($i->variant_name ? " ({$i->variant_name})" : ''),
+                'sku' => $i->sku,
+                'hsn_code' => $i->product?->hsn_code ?: '4420',
+                'vendor_gstin' => $i->product?->shop?->vendorProfile?->gstin ?: 'UNREGISTERED',
+                'quantity' => $i->quantity,
+                'unit_price' => $i->unit_price,
+                'gst_percent' => $taxRatePct,
+                'taxable_value' => $taxable,
+                'gst_amount' => $gst,
+                'total' => $total,
+            ];
+        })->values()->all();
+
+        $totalInclusiveGst = round(collect($lineItems)->sum('gst_amount'), 2);
 
         return Invoice::create([
             'invoice_number' => 'INV-ORD-' . $now->format('Ym') . '-' . str_pad((string) $order->id, 5, '0', STR_PAD_LEFT),
@@ -414,16 +656,227 @@ class OrderService
             ])),
             'subtotal' => $order->subtotal,
             'discount_amount' => $order->discount_total,
-            'tax_amount' => $order->tax_total,
+            'tax_amount' => $totalInclusiveGst,
             'total_amount' => $order->grand_total,
             'currency' => 'INR',
-            'line_items' => $order->items->map(fn ($i) => [
-                'description' => $i->product_name . ($i->variant_name ? " ({$i->variant_name})" : ''),
-                'quantity' => $i->quantity,
-                'unit_price' => $i->unit_price,
-                'total' => $i->line_total,
-            ])->values()->all(),
+            'line_items' => $lineItems,
             'issued_at' => $now,
         ]);
+    }
+
+    /**
+     * When a shipped order is returned or marked RTO, charge Forward Shipping + Return Shipping + Courier GST (SAC code)
+     * against the vendor's payout balance. Unshipped orders incur ₹0 deduction.
+     */
+    public function processShippedReturnDeduction(
+        VendorOrder $vendorOrder,
+        ?float $overrideReverseShipping = null,
+        ?string $reason = null,
+        array $options = []
+    ): VendorOrder {
+        return DB::transaction(function () use ($vendorOrder, $overrideReverseShipping, $reason, $options) {
+            $locked = VendorOrder::with(['shipment', 'vendorProfile.user', 'order', 'items.product'])
+                ->lockForUpdate()
+                ->findOrFail($vendorOrder->id);
+
+            $now = Carbon::now('Asia/Kolkata');
+            $shipment = $locked->shipment;
+            $targetStatus = ($options['status'] ?? 'returned') === 'rto' ? 'rto' : 'returned';
+            $returnType = $options['return_type'] ?? ($targetStatus === 'rto' ? 'rto' : 'customer_return');
+
+            $wasShipped = $targetStatus === 'rto'
+                || $locked->shipped_at !== null
+                || $locked->delivered_at !== null
+                || in_array($locked->status, ['shipped', 'delivered', 'return_requested', 'returned', 'rto'], true)
+                || ($shipment && in_array($shipment->status, ['picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'returned', 'rto'], true));
+
+            $forwardShipping = 0.0;
+            $reverseShipping = 0.0;
+            $sacCode = trim((string) PlatformSetting::getValue('return_courier_gst_sac_code', '996511')) ?: '996511';
+            $gstPercent = max(0.0, min(28.0, (float) PlatformSetting::getValue('return_courier_gst_percent', 18.0)));
+            $gstAmount = 0.0;
+            $totalDeduction = 0.0;
+
+            if ($wasShipped) {
+                $baseForward = (float) ($locked->shipping_amount > 0
+                    ? $locked->shipping_amount
+                    : ($shipment?->shipping_cost ?? 0.0));
+                $forwardShipping = round(max(0.0, $baseForward), 2);
+                $reverseShipping = round(max(0.0, $overrideReverseShipping ?? $forwardShipping), 2);
+
+                if (($forwardShipping + $reverseShipping) > 0) {
+                    $gstAmount = round(($forwardShipping + $reverseShipping) * ($gstPercent / 100), 2);
+                    $totalDeduction = round($forwardShipping + $reverseShipping + $gstAmount, 2);
+                }
+            }
+
+            $shouldRestock = ! empty($options['restock_inventory']) && ! $locked->restock_inventory;
+            if ($shouldRestock) {
+                foreach ($locked->items as $item) {
+                    if ($item->product_id) {
+                        Product::where('id', $item->product_id)->increment('stock_quantity', (int) $item->quantity);
+                        $prod = Product::find($item->product_id);
+                        if ($prod && $prod->status === 'out_of_stock' && $prod->stock_quantity > 0) {
+                            $prod->update(['status' => 'active']);
+                        }
+                    }
+                    if ($item->product_variant_id) {
+                        ProductVariant::where('id', $item->product_variant_id)->increment('stock_quantity', (int) $item->quantity);
+                    }
+                }
+            }
+
+            $locked->update([
+                'status' => $targetStatus,
+                'return_type' => $returnType,
+                'return_reason' => $reason ?: ($locked->return_reason ?: ($targetStatus === 'rto' ? 'Courier RTO (Undelivered Return to Origin)' : 'Customer Return')),
+                'return_awb' => $options['return_awb'] ?? $locked->return_awb,
+                'return_courier_name' => $options['return_courier_name'] ?? $locked->return_courier_name ?? $shipment?->courier_name,
+                'admin_return_notes' => $options['admin_return_notes'] ?? $locked->admin_return_notes,
+                'returned_at' => $locked->returned_at ?? $now,
+                'return_forward_shipping' => $forwardShipping,
+                'return_reverse_shipping' => $reverseShipping,
+                'return_gst_sac_code' => $totalDeduction > 0 ? $sacCode : null,
+                'return_gst_percent' => $totalDeduction > 0 ? $gstPercent : 0.0,
+                'return_gst_amount' => $gstAmount,
+                'return_payout_deduction' => $totalDeduction,
+                'restock_inventory' => $locked->restock_inventory || $shouldRestock,
+            ]);
+
+            if ($shipment) {
+                $timeline = is_array($shipment->shipping_timeline) ? $shipment->shipping_timeline : [];
+                $typeTag = $targetStatus === 'rto' ? 'RTO' : 'Returned';
+                $timeline[] = [
+                    'status' => $targetStatus,
+                    'label' => $totalDeduction > 0
+                        ? "{$typeTag} • Vendor Payout Deduction ₹{$totalDeduction} (Fwd ₹{$forwardShipping} + Rev ₹{$reverseShipping} + GST {$gstPercent}% SAC {$sacCode})"
+                        : $typeTag,
+                    'at' => $now->toIso8601String(),
+                ];
+                $shipment->update([
+                    'status' => $targetStatus,
+                    'shipping_timeline' => $timeline,
+                ]);
+            }
+
+            if ($totalDeduction > 0 && $locked->vendorProfile?->user) {
+                $typeTitle = $targetStatus === 'rto' ? 'RTO' : 'Returned Shipped';
+                $locked->vendorProfile->user->notify(new MarketplaceAlertNotification(
+                    "{$typeTitle} Order Deduction ({$locked->sub_order_number})",
+                    "Order {$locked->sub_order_number} marked {$typeTitle}. Forward shipping (₹{$forwardShipping}) + Return/RTO shipping (₹{$reverseShipping}) + GST {$gstPercent}% (SAC {$sacCode}: ₹{$gstAmount}) = ₹{$totalDeduction} deducted from your payout balance.",
+                    'order_return_deduction',
+                    [
+                        'vendor_order_id' => $locked->id,
+                        'return_type' => $returnType,
+                        'forward_shipping' => $forwardShipping,
+                        'reverse_shipping' => $reverseShipping,
+                        'gst_sac_code' => $sacCode,
+                        'gst_percent' => $gstPercent,
+                        'gst_amount' => $gstAmount,
+                        'total_deduction' => $totalDeduction,
+                    ]
+                ));
+            }
+
+            if (! empty($options['refund_to_wallet']) && $locked->order?->user) {
+                $refundAmt = max(0.0, round((float) $locked->subtotal - (float) $locked->discount_amount, 2));
+                $alreadyCredited = WalletTransaction::where('user_id', $locked->order->user_id)
+                    ->where('source', 'return_refund')
+                    ->where('reference', $locked->sub_order_number)
+                    ->exists();
+                if ($refundAmt > 0 && ! $alreadyCredited) {
+                    $this->creditWallet(
+                        $locked->order->user,
+                        $refundAmt,
+                        'return_refund',
+                        "Instant store wallet refund for returned order {$locked->sub_order_number}",
+                        $locked->sub_order_number
+                    );
+                }
+            }
+
+            return $locked->fresh(['shipment', 'items', 'order']);
+        });
+    }
+
+    public function vendorPayoutSummary(int $vendorProfileId): array
+    {
+        $deliveredEarned = (float) VendorOrder::where('vendor_profile_id', $vendorProfileId)
+            ->where('status', 'delivered')
+            ->sum('vendor_net_amount');
+
+        $returnDeductions = (float) VendorOrder::where('vendor_profile_id', $vendorProfileId)
+            ->sum('return_payout_deduction');
+
+        $paidOrPending = (float) VendorPayout::where('vendor_profile_id', $vendorProfileId)
+            ->whereIn('status', ['requested', 'approved', 'paid'])
+            ->sum('amount');
+
+        $netAfterReturns = round($deliveredEarned - $returnDeductions, 2);
+        $availableBalance = max(0.0, round($netAfterReturns - $paidOrPending, 2));
+
+        $returnedOrders = VendorOrder::with('order:id,order_number')
+            ->where('vendor_profile_id', $vendorProfileId)
+            ->where('return_payout_deduction', '>', 0)
+            ->latest('returned_at')
+            ->limit(25)
+            ->get([
+                'id',
+                'order_id',
+                'sub_order_number',
+                'status',
+                'return_type',
+                'return_forward_shipping',
+                'return_reverse_shipping',
+                'return_gst_sac_code',
+                'return_gst_percent',
+                'return_gst_amount',
+                'return_payout_deduction',
+                'return_reason',
+                'returned_at',
+            ]);
+
+        return [
+            'delivered_earned' => round($deliveredEarned, 2),
+            'return_deductions' => round($returnDeductions, 2),
+            'net_earned_after_returns' => $netAfterReturns,
+            'paid_or_pending_payouts' => round($paidOrPending, 2),
+            'available_balance' => $availableBalance,
+            'return_deduction_orders' => $returnedOrders,
+        ];
+    }
+
+    public static function buildGstSettlementCsv($vendorOrders): string
+    {
+        $lines = [
+            'sub_order_number,order_number,shop_name,status,created_at,subtotal_inr,discount_inr,shipping_inr,platform_fee_inr,return_forward_ship_inr,return_reverse_ship_inr,return_gst_sac_code,return_gst_percent,return_gst_amount_inr,return_payout_deduction_inr,net_vendor_earning_inr',
+        ];
+
+        $esc = fn ($v) => \App\Support\SecurityHelper::escapeCsvCell($v);
+        foreach ($vendorOrders as $vo) {
+            $net = in_array($vo->status, ['cancelled', 'refunded', 'returned', 'rto'], true)
+                ? -round((float) ($vo->return_payout_deduction ?? 0), 2)
+                : round((float) ($vo->vendor_net_amount ?? 0), 2);
+            $lines[] = implode(',', [
+                $esc($vo->sub_order_number),
+                $esc($vo->order?->order_number),
+                $esc($vo->shop?->name),
+                $esc($vo->status),
+                $esc($vo->created_at?->toDateTimeString()),
+                number_format((float) $vo->subtotal, 2, '.', ''),
+                number_format((float) $vo->discount_amount, 2, '.', ''),
+                number_format((float) $vo->shipping_amount, 2, '.', ''),
+                number_format((float) $vo->platform_fee, 2, '.', ''),
+                number_format((float) ($vo->return_forward_shipping ?? 0), 2, '.', ''),
+                number_format((float) ($vo->return_reverse_shipping ?? 0), 2, '.', ''),
+                $esc($vo->return_gst_sac_code ?: ''),
+                number_format((float) ($vo->return_gst_percent ?? 0), 2, '.', ''),
+                number_format((float) ($vo->return_gst_amount ?? 0), 2, '.', ''),
+                number_format((float) ($vo->return_payout_deduction ?? 0), 2, '.', ''),
+                number_format($net, 2, '.', ''),
+            ]);
+        }
+
+        return "\xEF\xBB\xBF" . implode("\n", $lines) . "\n";
     }
 }

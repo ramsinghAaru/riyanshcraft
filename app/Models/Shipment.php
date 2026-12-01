@@ -17,6 +17,7 @@ class Shipment extends Model
         'tracking_number',
         'external_order_id',
         'tracking_url',
+        'label_url',
         'status',
         'api_mode',
         'shipped_at',

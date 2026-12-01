@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ExternalLink, LogOut, Menu, Send, X } from 'lucide-react';
 import api, { calcPlatformAddon, formatINR, formatIST, getWebsitePrices } from '../api/client';
 import { sanitizeRichHtml } from '../components/RichTextEditor';
 import { useAuth } from '../context/AuthContext';
+import { applySeoMeta, generateProductSeoFromFields, mergeAutoSeoFields } from '../utils/seo';
 import CrmPanel from '../components/CrmPanel';
 import CmsPanel from '../components/CmsPanel';
 import ServerDataTable from '../components/ServerDataTable';
 import RichTextEditor from '../components/RichTextEditor';
 import SocialMarketingHub from '../components/social/SocialMarketingHub';
 import PromoteProductModal from '../components/social/PromoteProductModal';
+import AdminReturnsRtoPanel from '../components/operations/AdminReturnsRtoPanel';
 
 const NAV_GROUPS = [
     {
@@ -29,6 +31,7 @@ const NAV_GROUPS = [
             ['shops', 'Shops', '/images/icons/shops.png'],
             ['products', 'Products Approval', '/images/icons/plans.png'],
             ['orders', 'Orders & Shipping', '/images/icons/orders.png'],
+            ['returns', 'Returns & RTO Management', '/images/icons/orders.png'],
             ['categories', 'Categories', '/images/icons/categories.png'],
             ['coupons', 'Coupons', '/images/icons/coupons.png'],
             ['events', 'Events & Sale Campaigns', '/images/icons/cms.png'],
@@ -48,12 +51,64 @@ const NAV_GROUPS = [
 ];
 
 const ALL_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
+const VALID_ADMIN_TABS = new Set(ALL_ITEMS.map(([key]) => key));
+
+function resolveAdminTabFromLocation(pathname, search = '') {
+    const rawSegment = String(pathname || '')
+        .replace(/^\/admin\/?/, '')
+        .split('/')[0]
+        .trim()
+        .replace(/-/g, '_');
+    if (rawSegment === 'dashboard') {
+        return 'overview';
+    }
+    if (rawSegment && VALID_ADMIN_TABS.has(rawSegment)) {
+        return rawSegment;
+    }
+
+    const queryTab = new URLSearchParams(search || '').get('tab')?.trim().replace(/-/g, '_');
+    if (queryTab === 'dashboard') {
+        return 'overview';
+    }
+    if (queryTab && VALID_ADMIN_TABS.has(queryTab)) {
+        return queryTab;
+    }
+
+    return 'overview';
+}
 
 export default function AdminDashboard() {
-    const { user, logout, notify, platform, refreshPlatform } = useAuth();
+    const { user, loading: authLoading, logout, logoutAll, notify, platform, refreshPlatform } = useAuth();
     const navigate = useNavigate();
-    const [tab, setTab] = useState('overview');
+    const location = useLocation();
+    const [tab, setTabState] = useState(() => resolveAdminTabFromLocation(location.pathname, location.search));
     const [sidebarOpen, setSidebarOpen] = useState(false);
+
+    const setTab = (nextKey, replace = false) => {
+        const safeKey = VALID_ADMIN_TABS.has(nextKey) ? nextKey : 'overview';
+        setTabState(safeKey);
+        const targetPath = safeKey === 'overview' ? '/admin' : `/admin/${safeKey}`;
+        if (location.pathname !== targetPath || location.search) {
+            navigate(targetPath, { replace });
+        }
+    };
+
+    useEffect(() => {
+        const resolved = resolveAdminTabFromLocation(location.pathname, location.search);
+        setTabState((prev) => (prev === resolved ? prev : resolved));
+    }, [location.pathname, location.search]);
+
+    useEffect(() => {
+        const item = ALL_ITEMS.find(([k]) => k === tab) || ALL_ITEMS[0];
+        const label = item?.[1] || 'Overview';
+        applySeoMeta({
+            title: `${label} — Admin Console | RIYANSH LIVING`,
+            description: `Manage ${label.toLowerCase()} operations in the RIYANSH LIVING Super Admin Console.`,
+            keywords: `${label}, admin console, Riyansh Living`,
+            canonicalPath: tab === 'overview' ? '/admin' : `/admin/${tab}`,
+            noindex: true,
+        });
+    }, [tab]);
 
     const [dash, setDash] = useState(null);
     const [vendors, setVendors] = useState([]);
@@ -61,7 +116,10 @@ export default function AdminDashboard() {
     const [categoryTree, setCategoryTree] = useState([]);
     const [prodFilter, setProdFilter] = useState('');
     const [selectedProdIds, setSelectedProdIds] = useState([]);
+    const [selectedOrderIds, setSelectedOrderIds] = useState([]);
+    const [bulkActionBusy, setBulkActionBusy] = useState(false);
     const [editingProd, setEditingProd] = useState(null);
+    const [adminSeoTouched, setAdminSeoTouched] = useState({ meta_title: false, meta_description: false, meta_keywords: false });
     const [coupons, setCoupons] = useState([]);
     const [events, setEvents] = useState([]);
     const [eventForm, setEventForm] = useState({
@@ -109,15 +167,56 @@ export default function AdminDashboard() {
             testing_url: 'https://shipment.xpressbees.com/api', live_url: 'https://shipment.xpressbees.com/api',
         },
         shadowfax: {
-            enabled: false, mode: 'testing', client_code: '', api_token: '', secret_key: '',
-            has_api_token: false, api_token_preview: '', has_secret_key: false, secret_key_preview: '',
-            pickup_pincode: '452001', service_type: 'forward',
-            testing_url: 'https://dale.staging.shadowfax.in', live_url: 'https://shadowfax360.in',
+            enabled: false, mode: 'testing', testing_token: '', live_token: '', api_token: '',
+            has_testing_token: false, testing_token_preview: '', has_live_token: false, live_token_preview: '',
+            has_api_token: false, api_token_preview: '',
+            pickup_pincode: '452001', service_type: 'Regular',
+            testing_url: 'https://dale.staging.shadowfax.in', live_url: 'https://dale.shadowfax.in',
         },
         service_charge: { flat_fee: 0, percent: 0 },
     });
     const [courierTestResult, setCourierTestResult] = useState(null);
     const [courierTesting, setCourierTesting] = useState('');
+    const [courierSaving, setCourierSaving] = useState(false);
+
+    const saveCourierSettings = async (nextConfig = courierConfig, customMessage = null) => {
+        setCourierSaving(true);
+        try {
+            const { data } = await api.put('/admin/courier-settings', nextConfig);
+            if (data.couriers) {
+                setCourierConfig({
+                    shiprocket: { ...nextConfig.shiprocket, ...data.couriers.shiprocket, password: '', api_token: '' },
+                    xpressbees_surface: { ...nextConfig.xpressbees_surface, ...data.couriers.xpressbees_surface, password: '', api_token: '' },
+                    shadowfax: { ...nextConfig.shadowfax, ...data.couriers.shadowfax, testing_token: '', live_token: '', api_token: '' },
+                    service_charge: { ...nextConfig.service_charge, ...(data.couriers.service_charge || {}) },
+                });
+            }
+            const msg = customMessage || data.message || 'Courier API settings saved cleanly.';
+            notify(msg);
+            setCourierTestResult({ ok: true, message: msg });
+            return true;
+        } catch (err) {
+            const msg = err.response?.data?.message || 'Unable to save courier settings';
+            notify(msg, 'error');
+            setCourierTestResult({ ok: false, message: msg });
+            return false;
+        } finally {
+            setCourierSaving(false);
+        }
+    };
+
+    const toggleCourierEnabled = async (providerKey, providerLabel, checked) => {
+        const previousConfig = courierConfig;
+        const nextConfig = {
+            ...courierConfig,
+            [providerKey]: { ...courierConfig[providerKey], enabled: checked },
+        };
+        setCourierConfig(nextConfig);
+        const ok = await saveCourierSettings(nextConfig, `${providerLabel} ${checked ? 'enabled' : 'disabled'} & saved!`);
+        if (! ok) {
+            setCourierConfig(previousConfig);
+        }
+    };
     const [rateCalcInput, setRateCalcInput] = useState({
         origin_pincode: '452001', destination_pincode: '110001', weight_grams: '1000', payment_method: 'razorpay',
     });
@@ -186,7 +285,7 @@ export default function AdminDashboard() {
                     setCourierConfig((prev) => ({
                         shiprocket: { ...prev.shiprocket, ...crRes.data.couriers.shiprocket, password: '', api_token: '' },
                         xpressbees_surface: { ...prev.xpressbees_surface, ...crRes.data.couriers.xpressbees_surface, password: '', api_token: '' },
-                        shadowfax: { ...prev.shadowfax, ...crRes.data.couriers.shadowfax, api_token: '', secret_key: '' },
+                        shadowfax: { ...prev.shadowfax, ...crRes.data.couriers.shadowfax, testing_token: '', live_token: '', api_token: '' },
                         service_charge: { ...prev.service_charge, ...(crRes.data.couriers.service_charge || {}) },
                     }));
                 }
@@ -213,27 +312,33 @@ export default function AdminDashboard() {
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
-        const params = new URLSearchParams(window.location.search);
+        const params = new URLSearchParams(location.search);
         const connected = params.get('social_connected');
         const err = params.get('social_error');
         if (connected) {
             setSocialSubTab('accounts');
-            setTab('social_marketing');
+            setTab('social_marketing', true);
             notify(`Connected ${connected} social account successfully!`);
-            window.history.replaceState({}, '', window.location.pathname);
         } else if (err) {
             setSocialSubTab('accounts');
-            setTab('social_marketing');
+            setTab('social_marketing', true);
             notify(err, 'error');
-            window.history.replaceState({}, '', window.location.pathname);
         }
-    }, []);
+    }, [location.search]);
 
     useEffect(() => {
         if (user?.primary_role === 'super_admin') {
             loadTabResources(tab);
         }
     }, [user?.id, tab]);
+
+    if (authLoading) {
+        return (
+            <div className="min-h-screen bg-[#F8F5EF] flex items-center justify-center p-4">
+                <div className="text-sm font-medium text-[#424844]">Loading Super Admin Console...</div>
+            </div>
+        );
+    }
 
     if (!user || user.primary_role !== 'super_admin') {
         return (
@@ -434,6 +539,16 @@ export default function AdminDashboard() {
                                     </button>
                                     <button onClick={() => setTab('cms')} className="rounded bg-[#10271D] text-white px-3.5 py-2 text-xs font-semibold hover:bg-[#263D32]">
                                         Open CMS
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            await logoutAll();
+                                            navigate('/login');
+                                        }}
+                                        className="rounded border border-rose-300 bg-rose-50 text-rose-700 px-3 py-2 text-xs font-semibold hover:bg-rose-100"
+                                    >
+                                        Sign Out All Devices
                                     </button>
                                 </div>
                             </div>
@@ -668,6 +783,9 @@ export default function AdminDashboard() {
                                                 name: editingProd.name,
                                                 short_description: editingProd.short_description || null,
                                                 description: editingProd.description || null,
+                                                meta_title: editingProd.meta_title || null,
+                                                meta_description: editingProd.meta_description || null,
+                                                meta_keywords: editingProd.meta_keywords || null,
                                                 category_id: Number(editingProd.category_id),
                                                 regular_price: mrp,
                                                 sale_price: editingProd.sale_price ? Number(editingProd.sale_price) : null,
@@ -699,11 +817,23 @@ export default function AdminDashboard() {
                                     </div>
                                     <div className="sm:col-span-2">
                                         <label className="block text-xs font-semibold text-slate-700 mb-1">Product Title *</label>
-                                        <input required minLength={3} value={editingProd.name} onChange={(e) => setEditingProd({ ...editingProd, name: e.target.value })} placeholder="Product Name" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                                        <input
+                                            required
+                                            minLength={3}
+                                            value={editingProd.name}
+                                            onChange={(e) => setEditingProd((prev) => mergeAutoSeoFields({ ...prev, name: e.target.value }, adminSeoTouched, categories))}
+                                            placeholder="Product Name"
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                                        />
                                     </div>
                                     <div>
                                         <label className="block text-xs font-semibold text-slate-700 mb-1">Category *</label>
-                                        <select required value={editingProd.category_id} onChange={(e) => setEditingProd({ ...editingProd, category_id: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white">
+                                        <select
+                                            required
+                                            value={editingProd.category_id}
+                                            onChange={(e) => setEditingProd((prev) => mergeAutoSeoFields({ ...prev, category_id: e.target.value }, adminSeoTouched, categories))}
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                                        >
                                             {categoryTree.length > 0 ? categoryTree.map((parent) => (
                                                 <optgroup key={parent.id} label={parent.name}>
                                                     <option value={parent.id}>{parent.name} (Parent)</option>
@@ -800,8 +930,68 @@ export default function AdminDashboard() {
                                             minHeight="75px"
                                             placeholder="Product short summary..."
                                             value={editingProd.short_description}
-                                            onChange={(val) => setEditingProd({ ...editingProd, short_description: val })}
+                                            onChange={(val) => setEditingProd((prev) => mergeAutoSeoFields({ ...prev, short_description: val }, adminSeoTouched, categories))}
                                         />
+                                    </div>
+                                    <div className="sm:col-span-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="text-xs font-bold text-slate-800">SEO Title, Meta Description &amp; Keywords (Auto-Filled)</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const catObj = categories.find((c) => String(c.id) === String(editingProd.category_id || ''));
+                                                    const gen = generateProductSeoFromFields({
+                                                        name: editingProd.name,
+                                                        short_description: editingProd.short_description,
+                                                        brand_name: editingProd.brand_name,
+                                                        category_name: catObj?.name || '',
+                                                    });
+                                                    setAdminSeoTouched({ meta_title: false, meta_description: false, meta_keywords: false });
+                                                    setEditingProd({ ...editingProd, ...gen });
+                                                }}
+                                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                                            >
+                                                Auto-Fill SEO from Title &amp; Summary
+                                            </button>
+                                        </div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                                            <div>
+                                                <label className="block font-semibold text-slate-600 mb-1">SEO Meta Title</label>
+                                                <input
+                                                    value={editingProd.meta_title || ''}
+                                                    onChange={(e) => {
+                                                        setAdminSeoTouched((t) => ({ ...t, meta_title: true }));
+                                                        setEditingProd({ ...editingProd, meta_title: e.target.value });
+                                                    }}
+                                                    placeholder="Auto-filled from Product Title"
+                                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block font-semibold text-slate-600 mb-1">SEO Keywords</label>
+                                                <input
+                                                    value={editingProd.meta_keywords || ''}
+                                                    onChange={(e) => {
+                                                        setAdminSeoTouched((t) => ({ ...t, meta_keywords: true }));
+                                                        setEditingProd({ ...editingProd, meta_keywords: e.target.value });
+                                                    }}
+                                                    placeholder="Auto-filled keywords"
+                                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                                                />
+                                            </div>
+                                            <div className="sm:col-span-2">
+                                                <label className="block font-semibold text-slate-600 mb-1">SEO Meta Description</label>
+                                                <input
+                                                    value={editingProd.meta_description || ''}
+                                                    onChange={(e) => {
+                                                        setAdminSeoTouched((t) => ({ ...t, meta_description: true }));
+                                                        setEditingProd({ ...editingProd, meta_description: e.target.value });
+                                                    }}
+                                                    placeholder="Auto-filled from Short Summary"
+                                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                                                />
+                                            </div>
+                                        </div>
                                     </div>
                                     <div className="sm:col-span-3">
                                         <RichTextEditor
@@ -848,36 +1038,67 @@ export default function AdminDashboard() {
                                 }
                                 toolbarRight={
                                     selectedProdIds.length > 0 ? (
-                                        <button
-                                            type="button"
-                                            onClick={async () => {
-                                                await api.post('/admin/products/bulk-approve', { product_ids: selectedProdIds });
-                                                notify(`Approved ${selectedProdIds.length} product(s)!`);
-                                                setSelectedProdIds([]);
-                                                bumpRefresh();
-                                            }}
-                                            className="rounded-lg bg-emerald-600 text-white px-3.5 py-1.5 text-xs font-semibold hover:bg-emerald-700"
-                                        >
-                                            Approve Selected ({selectedProdIds.length})
-                                        </button>
+                                        <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                                            {selectedProdIds.length} selected
+                                        </span>
                                     ) : null
                                 }
+                                selectable
+                                selectedIds={selectedProdIds}
+                                onSelectionChange={setSelectedProdIds}
+                                bulkBar={
+                                    <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                                        <div className="text-xs font-bold text-slate-800">
+                                            {selectedProdIds.length} product(s) selected
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {[
+                                                ['approve', 'Approve Live', 'bg-emerald-600 text-white hover:bg-emerald-700'],
+                                                ['pause', 'Pause Sale', 'bg-amber-600 text-white hover:bg-amber-700'],
+                                                ['resume', 'Resume Sale', 'bg-teal-700 text-white hover:bg-teal-800'],
+                                                ['out_of_stock', 'Out of Stock', 'bg-orange-600 text-white hover:bg-orange-700'],
+                                                ['reject', 'Reject', 'bg-rose-600 text-white hover:bg-rose-700'],
+                                                ['delete', 'Delete', 'bg-rose-800 text-white hover:bg-rose-900'],
+                                            ].map(([act, lbl, cls]) => (
+                                                <button
+                                                    key={act}
+                                                    type="button"
+                                                    disabled={bulkActionBusy}
+                                                    onClick={async () => {
+                                                        if ((act === 'delete' || act === 'reject') && !window.confirm(`${lbl} ${selectedProdIds.length} selected product(s)?`)) {
+                                                            return;
+                                                        }
+                                                        setBulkActionBusy(true);
+                                                        try {
+                                                            const { data } = await api.post('/admin/products/bulk-action', {
+                                                                product_ids: selectedProdIds,
+                                                                action: act,
+                                                            });
+                                                            notify(data.message || `${lbl} completed!`);
+                                                            setSelectedProdIds([]);
+                                                            bumpRefresh();
+                                                        } catch (err) {
+                                                            notify(err.response?.data?.message || 'Bulk product action failed.', 'error');
+                                                        } finally {
+                                                            setBulkActionBusy(false);
+                                                        }
+                                                    }}
+                                                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 ${cls}`}
+                                                >
+                                                    {lbl}
+                                                </button>
+                                            ))}
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedProdIds([])}
+                                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                            >
+                                                Clear
+                                            </button>
+                                        </div>
+                                    </div>
+                                }
                                 columns={[
-                                    {
-                                        key: 'select',
-                                        label: 'Sel',
-                                        render: (p) => (
-                                            <input
-                                                type="checkbox"
-                                                checked={selectedProdIds.includes(p.id)}
-                                                onChange={(e) => setSelectedProdIds(
-                                                    e.target.checked
-                                                        ? [...selectedProdIds, p.id]
-                                                        : selectedProdIds.filter((id) => id !== p.id)
-                                                )}
-                                            />
-                                        ),
-                                    },
                                     {
                                         key: 'name',
                                         label: 'Product',
@@ -967,13 +1188,30 @@ export default function AdminDashboard() {
                                                     </button>
                                                 )}
                                                 <button
-                                                    onClick={() => setEditingProd({
-                                                        id: p.id,
-                                                        sku: p.sku,
-                                                        name: p.name,
-                                                        short_description: p.short_description || '',
-                                                        description: p.description || '',
-                                                        category_id: String(p.category_id),
+                                                    onClick={() => {
+                                                        setAdminSeoTouched({
+                                                            meta_title: Boolean(p.meta_title),
+                                                            meta_description: Boolean(p.meta_description),
+                                                            meta_keywords: Boolean(p.meta_keywords),
+                                                        });
+                                                        const catObj = categories.find((c) => String(c.id) === String(p.category_id || ''));
+                                                        const fallbackSeo = generateProductSeoFromFields({
+                                                            name: p.name,
+                                                            short_description: p.short_description || '',
+                                                            brand_name: p.brand_name || 'RIYANSH LIVING',
+                                                            category_name: catObj?.name || p.category?.name || '',
+                                                        });
+                                                        setEditingProd({
+                                                            id: p.id,
+                                                            sku: p.sku,
+                                                            name: p.name,
+                                                            brand_name: p.brand_name || 'RIYANSH LIVING',
+                                                            short_description: p.short_description || '',
+                                                            description: p.description || '',
+                                                            meta_title: p.meta_title || fallbackSeo.meta_title,
+                                                            meta_description: p.meta_description || fallbackSeo.meta_description,
+                                                            meta_keywords: p.meta_keywords || fallbackSeo.meta_keywords,
+                                                            category_id: String(p.category_id),
                                                         regular_price: String(p.regular_price),
                                                         sale_price: p.sale_price ? String(p.sale_price) : '',
                                                         platform_price: p.platform_price !== null && p.platform_price !== undefined ? String(p.platform_price) : '',
@@ -988,8 +1226,9 @@ export default function AdminDashboard() {
                                                         courier_enabled: p.courier_enabled ?? true,
                                                         courier_note: p.courier_note || '',
                                                         status: p.status,
-                                                    })}
-                                                    className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold text-slate-700"
+                                                    });
+                                                }}
+                                                className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold text-slate-700"
                                                 >
                                                     Edit
                                                 </button>
@@ -1275,6 +1514,63 @@ export default function AdminDashboard() {
                             refreshKey={tableRefresh}
                             searchPlaceholder="Search order #, customer, email, payment..."
                             emptyText="No orders placed yet."
+                            selectable
+                            selectedIds={selectedOrderIds}
+                            onSelectionChange={setSelectedOrderIds}
+                            bulkBar={
+                                <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                                    <div className="text-xs font-bold text-slate-800">
+                                        {selectedOrderIds.length} order(s) selected
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[
+                                            ['confirmed', 'Confirm', 'bg-slate-800 text-white hover:bg-slate-900'],
+                                            ['processing', 'Processing', 'bg-indigo-700 text-white hover:bg-indigo-800'],
+                                            ['shipped', 'Mark Shipped', 'bg-sky-700 text-white hover:bg-sky-800'],
+                                            ['delivered', 'Mark Delivered', 'bg-emerald-600 text-white hover:bg-emerald-700'],
+                                            ['returned', 'Mark Returned (-GST)', 'bg-rose-700 text-white hover:bg-rose-800'],
+                                            ['rto', 'Mark RTO (-GST)', 'bg-orange-700 text-white hover:bg-orange-800'],
+                                            ['cancelled', 'Cancel', 'bg-slate-500 text-white hover:bg-slate-600'],
+                                        ].map(([act, lbl, cls]) => (
+                                            <button
+                                                key={act}
+                                                type="button"
+                                                disabled={bulkActionBusy}
+                                                onClick={async () => {
+                                                    if (['returned', 'rto', 'cancelled'].includes(act) && !window.confirm(`Apply "${lbl}" to all sub-orders inside ${selectedOrderIds.length} selected order(s)?`)) {
+                                                        return;
+                                                    }
+                                                    setBulkActionBusy(true);
+                                                    try {
+                                                        const { data } = await api.post('/admin/orders/bulk-action', {
+                                                            order_ids: selectedOrderIds,
+                                                            action: act,
+                                                            restock_inventory: act === 'returned' || act === 'rto',
+                                                        });
+                                                        notify(data.message || 'Bulk order update applied!');
+                                                        setSelectedOrderIds([]);
+                                                        bumpRefresh();
+                                                    } catch (err) {
+                                                        notify(err.response?.data?.message || 'Bulk order action failed.', 'error');
+                                                    } finally {
+                                                        setBulkActionBusy(false);
+                                                    }
+                                                }}
+                                                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold disabled:opacity-50 ${cls}`}
+                                            >
+                                                {lbl}
+                                            </button>
+                                        ))}
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedOrderIds([])}
+                                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                        >
+                                            Clear
+                                        </button>
+                                    </div>
+                                </div>
+                            }
                             columns={[
                                 {
                                     key: 'order_number',
@@ -1303,32 +1599,71 @@ export default function AdminDashboard() {
                                                 <div key={vo.id} className="text-[11px] flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-2 py-1 rounded border border-slate-200">
                                                     <div>
                                                         <strong>{vo.shop?.name}:</strong>{' '}
-                                                        <span className="uppercase text-indigo-700 font-semibold">{vo.shipment?.status || 'preparing'}</span>
+                                                        {vo.status === 'processing' || vo.shipment?.status === 'packed' ? (
+                                                            <span className="inline-block rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
+                                                                READY TO PICK
+                                                            </span>
+                                                        ) : vo.status === 'confirmed' ? (
+                                                            <span className="inline-block rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-800">
+                                                                ACCEPTED
+                                                            </span>
+                                                        ) : (
+                                                            <span className="uppercase text-indigo-700 font-semibold">
+                                                                {vo.status === 'returned' || vo.status === 'rto'
+                                                                    ? vo.status.toUpperCase()
+                                                                    : String(vo.shipment?.status || vo.status || 'preparing').replace('_', ' ')}
+                                                            </span>
+                                                        )}
                                                         {vo.shipment?.tracking_number ? ` (${vo.shipment.courier_name} • ${vo.shipment.tracking_number})` : ` (${vo.shipment?.courier_name || o.courier_partner || 'unassigned'})`}
                                                         {vo.shipment?.notes && <div className="text-[10px] text-slate-500">Note: {vo.shipment.notes}</div>}
+                                                        {Number(vo.return_payout_deduction || 0) > 0 && (
+                                                            <div className="text-[10px] font-semibold text-rose-700">
+                                                                Vendor Payout Minus: -{formatINR(vo.return_payout_deduction)} (Fwd {formatINR(vo.return_forward_shipping)} + Ret {formatINR(vo.return_reverse_shipping)} + GST {vo.return_gst_percent}% SAC {vo.return_gst_sac_code})
+                                                            </div>
+                                                        )}
                                                     </div>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            const sh = vo.shipment || {};
-                                                            setAdminShipTarget({
-                                                                ...vo,
-                                                                _destPincode: o.shipping_address_snapshot?.pincode,
-                                                                _parcelWeight: o.parcel_weight_grams,
-                                                            });
-                                                            setAdminShipForm({
-                                                                courier_name: sh.courier_name || 'Shadowfax',
-                                                                tracking_number: sh.tracking_number || `SFX-${vo.id}-${Date.now().toString().slice(-5)}`,
-                                                                tracking_url: sh.tracking_url || '',
-                                                                status: sh.status || 'packed',
-                                                                location: vo.shop?.city || 'Indore Hub',
-                                                                notes: sh.notes || '',
-                                                            });
-                                                        }}
-                                                        className="rounded bg-slate-800 text-white px-2 py-0.5 text-[10px] font-semibold hover:bg-slate-900"
-                                                    >
-                                                        Manage Courier
-                                                    </button>
+                                                    <div className="flex items-center gap-1.5">
+                                                        {['shipped', 'delivered', 'return_requested'].includes(vo.status) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={async () => {
+                                                                    if (!window.confirm(`Mark ${vo.sub_order_number} returned and deduct forward + return shipping with courier GST from vendor payout?`)) return;
+                                                                    try {
+                                                                        const { data } = await api.post(`/admin/orders/${vo.id}/mark-returned`);
+                                                                        notify(data.message || 'Marked returned & deducted from vendor payout!');
+                                                                        bumpRefresh();
+                                                                    } catch (err) {
+                                                                        notify(err.response?.data?.message || 'Failed to mark returned.', 'error');
+                                                                    }
+                                                                }}
+                                                                className="rounded bg-rose-700 text-white px-2 py-0.5 text-[10px] font-semibold hover:bg-rose-800"
+                                                            >
+                                                                Mark Returned
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const sh = vo.shipment || {};
+                                                                setAdminShipTarget({
+                                                                    ...vo,
+                                                                    _destPincode: o.shipping_address_snapshot?.pincode,
+                                                                    _parcelWeight: o.parcel_weight_grams,
+                                                                });
+                                                                setAdminShipForm({
+                                                                    courier_name: sh.courier_name || 'Shadowfax',
+                                                                    tracking_number: sh.tracking_number || `SFX-${vo.id}-${Date.now().toString().slice(-5)}`,
+                                                                    tracking_url: sh.tracking_url || '',
+                                                                    status: sh.status || 'packed',
+                                                                    location: vo.shop?.city || 'Indore Hub',
+                                                                    notes: sh.notes || '',
+                                                                });
+                                                            }}
+                                                            className="rounded bg-slate-800 text-white px-2 py-0.5 text-[10px] font-semibold hover:bg-slate-900"
+                                                        >
+                                                            Manage Courier
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             ))}
                                         </div>
@@ -1933,31 +2268,17 @@ export default function AdminDashboard() {
                             <form
                                 onSubmit={async (e) => {
                                     e.preventDefault();
-                                    setCourierTestResult(null);
-                                    try {
-                                        const { data } = await api.put('/admin/courier-settings', courierConfig);
-                                        if (data.couriers) {
-                                            setCourierConfig({
-                                                shiprocket: { ...courierConfig.shiprocket, ...data.couriers.shiprocket, password: '', api_token: '' },
-                                                xpressbees_surface: { ...courierConfig.xpressbees_surface, ...data.couriers.xpressbees_surface, password: '', api_token: '' },
-                                                shadowfax: { ...courierConfig.shadowfax, ...data.couriers.shadowfax, api_token: '', secret_key: '' },
-                                                service_charge: { ...courierConfig.service_charge, ...(data.couriers.service_charge || {}) },
-                                            });
-                                        }
-                                        notify(data.message || 'Courier API settings saved!');
-                                    } catch (err) {
-                                        notify(err.response?.data?.message || 'Unable to save courier settings', 'error');
-                                    }
+                                    await saveCourierSettings(courierConfig);
                                 }}
                                 className="space-y-5"
                             >
                                 <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
                                     <div>
-                                        <h2 className="font-bold text-base text-slate-900">Third-Party Courier API Integration — Shiprocket &amp; XpressBees</h2>
-                                        <p className="text-xs text-slate-500">Enable/disable Shiprocket &amp; XpressBees, switch Testing vs Live keys, set optional platform Service Charge, and auto-pick the lowest-charge shipping at checkout.</p>
+                                        <h2 className="font-bold text-base text-slate-900">Third-Party Courier API Integration — Shiprocket, Shadowfax &amp; XpressBees</h2>
+                                        <p className="text-xs text-slate-500">Enable/disable couriers (auto-saves immediately), enter Testing/Live credentials, set optional platform Service Charge, and save.</p>
                                     </div>
-                                    <button type="submit" className="rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-5 py-2 text-xs font-semibold">
-                                        Save Courier API Settings
+                                    <button type="submit" disabled={courierSaving} className="rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-5 py-2 text-xs font-semibold disabled:opacity-60">
+                                        {courierSaving ? 'Saving...' : 'Save Courier API Settings'}
                                     </button>
                                 </div>
 
@@ -2006,14 +2327,12 @@ export default function AdminDashboard() {
                                                 <h3 className="font-bold text-sm text-slate-900">Shiprocket API (apiv2.shiprocket.in)</h3>
                                                 <p className="text-[11px] text-slate-500">Multi-Carrier Serviceability, Lowest Rate Fetch &amp; Adhoc AWB API</p>
                                             </div>
-                                            <label className="inline-flex items-center gap-2 text-xs font-bold">
+                                            <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
                                                 <input
                                                     type="checkbox"
+                                                    disabled={courierSaving}
                                                     checked={Boolean(courierConfig.shiprocket?.enabled)}
-                                                    onChange={(e) => setCourierConfig({
-                                                        ...courierConfig,
-                                                        shiprocket: { ...courierConfig.shiprocket, enabled: e.target.checked },
-                                                    })}
+                                                    onChange={(e) => toggleCourierEnabled('shiprocket', 'Shiprocket', e.target.checked)}
                                                 />
                                                 <span className={courierConfig.shiprocket?.enabled ? 'text-emerald-700' : 'text-slate-400'}>
                                                     {courierConfig.shiprocket?.enabled ? 'Enabled' : 'Disabled'}
@@ -2110,49 +2429,68 @@ export default function AdminDashboard() {
                                             </div>
                                         </div>
 
-                                        <button
-                                            type="button"
-                                            disabled={courierTesting === 'shiprocket'}
-                                            onClick={async () => {
-                                                setCourierTesting('shiprocket');
-                                                setCourierTestResult(null);
-                                                try {
-                                                    const { data } = await api.post('/admin/courier-settings/test', {
-                                                        provider: 'shiprocket',
-                                                        overrides: courierConfig.shiprocket,
-                                                    });
-                                                    setCourierTestResult(data);
-                                                } catch (err) {
-                                                    setCourierTestResult({ ok: false, message: err.response?.data?.message || 'Shiprocket test failed' });
-                                                } finally {
-                                                    setCourierTesting('');
-                                                }
-                                            }}
-                                            className="w-full rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 py-2 text-xs font-semibold text-slate-800"
-                                        >
-                                            {courierTesting === 'shiprocket' ? 'Testing Shiprocket...' : 'Test Shiprocket API Connection'}
-                                        </button>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <button
+                                                type="submit"
+                                                disabled={courierSaving}
+                                                className="w-full rounded-lg bg-slate-900 hover:bg-slate-800 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                                            >
+                                                {courierSaving ? 'Saving...' : 'Save Shiprocket Settings'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={courierTesting === 'shiprocket'}
+                                                onClick={async () => {
+                                                    setCourierTesting('shiprocket');
+                                                    setCourierTestResult(null);
+                                                    try {
+                                                        const { data } = await api.post('/admin/courier-settings/test', {
+                                                            provider: 'shiprocket',
+                                                            overrides: courierConfig.shiprocket,
+                                                        });
+                                                        setCourierTestResult(data);
+                                                    } catch (err) {
+                                                        setCourierTestResult({ ok: false, message: err.response?.data?.message || 'Shiprocket test failed' });
+                                                    } finally {
+                                                        setCourierTesting('');
+                                                    }
+                                                }}
+                                                className="w-full rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 py-2 text-xs font-semibold text-slate-800"
+                                            >
+                                                {courierTesting === 'shiprocket' ? 'Testing Shiprocket...' : 'Test Shiprocket Connection'}
+                                            </button>
+                                        </div>
                                     </div>
                                     {/* Shadowfax Card */}
                                     <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 shadow-xs">
                                         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                                             <div>
-                                                <h3 className="font-bold text-sm text-slate-900">Shadowfax (shadowfax360.in)</h3>
-                                                <p className="text-[11px] text-slate-500">Ecommerce / Hyperlocal Pincode Serviceability, Rate Calculator &amp; Order AWB API</p>
+                                                <h3 className="font-bold text-sm text-slate-900">Shadowfax 360 (Forward + Reverse Pickup)</h3>
+                                                <p className="text-[11px] text-slate-500">Token-only auth (<code className="font-mono">Authorization: Token ...</code>) • Forward v3 Orders &amp; Reverse v1 Pickups</p>
                                             </div>
-                                            <label className="inline-flex items-center gap-2 text-xs font-bold">
+                                            <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
                                                 <input
                                                     type="checkbox"
-                                                    checked={Boolean(courierConfig.shadowfax.enabled)}
-                                                    onChange={(e) => setCourierConfig({
-                                                        ...courierConfig,
-                                                        shadowfax: { ...courierConfig.shadowfax, enabled: e.target.checked },
-                                                    })}
+                                                    disabled={courierSaving}
+                                                    checked={Boolean(courierConfig.shadowfax?.enabled)}
+                                                    onChange={(e) => toggleCourierEnabled('shadowfax', 'Shadowfax', e.target.checked)}
                                                 />
-                                                <span className={courierConfig.shadowfax.enabled ? 'text-emerald-700' : 'text-slate-400'}>
-                                                    {courierConfig.shadowfax.enabled ? 'Enabled' : 'Disabled'}
+                                                <span className={courierConfig.shadowfax?.enabled ? 'text-emerald-700' : 'text-slate-400'}>
+                                                    {courierConfig.shadowfax?.enabled ? 'Enabled' : 'Disabled'}
                                                 </span>
                                             </label>
+                                        </div>
+
+                                        <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900 leading-relaxed">
+                                            <strong>No Client ID or Secret Key required:</strong> Shadowfax 360 manages API access strictly via Testing &amp; Production Tokens. Generate both tokens at{' '}
+                                            <a
+                                                href="https://shadowfax360.in/integrations/api"
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="font-bold underline text-sky-700 hover:text-sky-900"
+                                            >
+                                                shadowfax360.in/integrations/api
+                                            </a>.
                                         </div>
 
                                         <div className="grid grid-cols-2 gap-2">
@@ -2170,21 +2508,12 @@ export default function AdminDashboard() {
                                                             : 'border-slate-200 bg-white text-slate-600'
                                                     }`}
                                                 >
-                                                    {m === 'testing' ? 'Testing / Sandbox' : 'Live / Production'}
+                                                    {m === 'testing' ? 'Testing / Staging' : 'Live / Production'}
                                                 </button>
                                             ))}
                                         </div>
 
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                                            <div>
-                                                <label className="block font-semibold text-slate-600 mb-1">Client Code</label>
-                                                <input
-                                                    value={courierConfig.shadowfax.client_code}
-                                                    onChange={(e) => setCourierConfig({ ...courierConfig, shadowfax: { ...courierConfig.shadowfax, client_code: e.target.value } })}
-                                                    placeholder="riyansh_living"
-                                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
-                                                />
-                                            </div>
                                             <div>
                                                 <label className="block font-semibold text-slate-600 mb-1">Default Pickup Pincode</label>
                                                 <input
@@ -2195,32 +2524,43 @@ export default function AdminDashboard() {
                                                     className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
                                                 />
                                             </div>
+                                            <div>
+                                                <label className="block font-semibold text-slate-600 mb-1">Order Service Level</label>
+                                                <select
+                                                    value={courierConfig.shadowfax.service_type || 'Regular'}
+                                                    onChange={(e) => setCourierConfig({ ...courierConfig, shadowfax: { ...courierConfig.shadowfax, service_type: e.target.value } })}
+                                                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                                                >
+                                                    <option value="Regular">Regular (Standard E-Commerce)</option>
+                                                    <option value="Express">Express</option>
+                                                </select>
+                                            </div>
                                             <div className="sm:col-span-2">
                                                 <label className="block font-semibold text-slate-600 mb-1">
-                                                    API Token {courierConfig.shadowfax.has_api_token && <span className="text-emerald-700 font-mono">(Saved: {courierConfig.shadowfax.api_token_preview})</span>}
+                                                    Testing Token (Staging) {courierConfig.shadowfax.has_testing_token && <span className="text-amber-700 font-mono">(Saved: {courierConfig.shadowfax.testing_token_preview})</span>}
                                                 </label>
                                                 <input
                                                     type="password"
-                                                    value={courierConfig.shadowfax.api_token}
-                                                    onChange={(e) => setCourierConfig({ ...courierConfig, shadowfax: { ...courierConfig.shadowfax, api_token: e.target.value } })}
-                                                    placeholder={courierConfig.shadowfax.has_api_token ? 'Leave blank to keep existing encrypted token' : 'Enter Shadowfax API Token'}
+                                                    value={courierConfig.shadowfax.testing_token}
+                                                    onChange={(e) => setCourierConfig({ ...courierConfig, shadowfax: { ...courierConfig.shadowfax, testing_token: e.target.value } })}
+                                                    placeholder={courierConfig.shadowfax.has_testing_token ? 'Leave blank to keep saved Testing Token' : 'Paste Testing Token from shadowfax360.in/integrations/api'}
                                                     className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
                                                 />
                                             </div>
                                             <div className="sm:col-span-2">
                                                 <label className="block font-semibold text-slate-600 mb-1">
-                                                    Secret Key {courierConfig.shadowfax.has_secret_key && <span className="text-emerald-700 font-mono">(Saved: {courierConfig.shadowfax.secret_key_preview})</span>}
+                                                    Production Token (Live) {courierConfig.shadowfax.has_live_token && <span className="text-emerald-700 font-mono">(Saved: {courierConfig.shadowfax.live_token_preview})</span>}
                                                 </label>
                                                 <input
                                                     type="password"
-                                                    value={courierConfig.shadowfax.secret_key}
-                                                    onChange={(e) => setCourierConfig({ ...courierConfig, shadowfax: { ...courierConfig.shadowfax, secret_key: e.target.value } })}
-                                                    placeholder={courierConfig.shadowfax.has_secret_key ? 'Leave blank to keep saved secret' : 'Optional webhook/signing secret'}
+                                                    value={courierConfig.shadowfax.live_token}
+                                                    onChange={(e) => setCourierConfig({ ...courierConfig, shadowfax: { ...courierConfig.shadowfax, live_token: e.target.value } })}
+                                                    placeholder={courierConfig.shadowfax.has_live_token ? 'Leave blank to keep saved Production Token' : 'Paste Production Token from shadowfax360.in/integrations/api'}
                                                     className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
                                                 />
                                             </div>
                                             <div>
-                                                <label className="block font-semibold text-slate-600 mb-1">Testing Base URL</label>
+                                                <label className="block font-semibold text-slate-600 mb-1">Staging Base URL</label>
                                                 <input
                                                     value={courierConfig.shadowfax.testing_url}
                                                     onChange={(e) => setCourierConfig({ ...courierConfig, shadowfax: { ...courierConfig.shadowfax, testing_url: e.target.value } })}
@@ -2228,7 +2568,7 @@ export default function AdminDashboard() {
                                                 />
                                             </div>
                                             <div>
-                                                <label className="block font-semibold text-slate-600 mb-1">Live Base URL</label>
+                                                <label className="block font-semibold text-slate-600 mb-1">Production Base URL</label>
                                                 <input
                                                     value={courierConfig.shadowfax.live_url}
                                                     onChange={(e) => setCourierConfig({ ...courierConfig, shadowfax: { ...courierConfig.shadowfax, live_url: e.target.value } })}
@@ -2237,28 +2577,37 @@ export default function AdminDashboard() {
                                             </div>
                                         </div>
 
-                                        <button
-                                            type="button"
-                                            disabled={courierTesting === 'shadowfax'}
-                                            onClick={async () => {
-                                                setCourierTesting('shadowfax');
-                                                setCourierTestResult(null);
-                                                try {
-                                                    const { data } = await api.post('/admin/courier-settings/test', {
-                                                        provider: 'shadowfax',
-                                                        overrides: courierConfig.shadowfax,
-                                                    });
-                                                    setCourierTestResult(data);
-                                                } catch (err) {
-                                                    setCourierTestResult({ ok: false, message: err.response?.data?.message || 'Shadowfax test failed' });
-                                                } finally {
-                                                    setCourierTesting('');
-                                                }
-                                            }}
-                                            className="w-full rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 py-2 text-xs font-semibold text-slate-800"
-                                        >
-                                            {courierTesting === 'shadowfax' ? 'Testing Shadowfax...' : 'Test Shadowfax API Connection'}
-                                        </button>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <button
+                                                type="submit"
+                                                disabled={courierSaving}
+                                                className="w-full rounded-lg bg-slate-900 hover:bg-slate-800 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                                            >
+                                                {courierSaving ? 'Saving...' : 'Save Shadowfax Settings'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={courierTesting === 'shadowfax'}
+                                                onClick={async () => {
+                                                    setCourierTesting('shadowfax');
+                                                    setCourierTestResult(null);
+                                                    try {
+                                                        const { data } = await api.post('/admin/courier-settings/test', {
+                                                            provider: 'shadowfax',
+                                                            overrides: courierConfig.shadowfax,
+                                                        });
+                                                        setCourierTestResult(data);
+                                                    } catch (err) {
+                                                        setCourierTestResult({ ok: false, message: err.response?.data?.message || 'Shadowfax test failed' });
+                                                    } finally {
+                                                        setCourierTesting('');
+                                                    }
+                                                }}
+                                                className="w-full rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 py-2 text-xs font-semibold text-slate-800"
+                                            >
+                                                {courierTesting === 'shadowfax' ? 'Testing Shadowfax...' : 'Test Shadowfax Connection'}
+                                            </button>
+                                        </div>
                                     </div>
 
                                     {/* XpressBees Surface Card */}
@@ -2268,17 +2617,15 @@ export default function AdminDashboard() {
                                                 <h3 className="font-bold text-sm text-slate-900">XpressBees Surface API</h3>
                                                 <p className="text-[11px] text-slate-500">Pan-India Heavy/Handicraft Surface Freight Rate Calculator &amp; AWB API</p>
                                             </div>
-                                            <label className="inline-flex items-center gap-2 text-xs font-bold">
+                                            <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
                                                 <input
                                                     type="checkbox"
-                                                    checked={Boolean(courierConfig.xpressbees_surface.enabled)}
-                                                    onChange={(e) => setCourierConfig({
-                                                        ...courierConfig,
-                                                        xpressbees_surface: { ...courierConfig.xpressbees_surface, enabled: e.target.checked },
-                                                    })}
+                                                    disabled={courierSaving}
+                                                    checked={Boolean(courierConfig.xpressbees_surface?.enabled)}
+                                                    onChange={(e) => toggleCourierEnabled('xpressbees_surface', 'XpressBees Surface', e.target.checked)}
                                                 />
-                                                <span className={courierConfig.xpressbees_surface.enabled ? 'text-emerald-700' : 'text-slate-400'}>
-                                                    {courierConfig.xpressbees_surface.enabled ? 'Enabled' : 'Disabled'}
+                                                <span className={courierConfig.xpressbees_surface?.enabled ? 'text-emerald-700' : 'text-slate-400'}>
+                                                    {courierConfig.xpressbees_surface?.enabled ? 'Enabled' : 'Disabled'}
                                                 </span>
                                             </label>
                                         </div>
@@ -2365,28 +2712,37 @@ export default function AdminDashboard() {
                                             </div>
                                         </div>
 
-                                        <button
-                                            type="button"
-                                            disabled={courierTesting === 'xpressbees_surface'}
-                                            onClick={async () => {
-                                                setCourierTesting('xpressbees_surface');
-                                                setCourierTestResult(null);
-                                                try {
-                                                    const { data } = await api.post('/admin/courier-settings/test', {
-                                                        provider: 'xpressbees_surface',
-                                                        overrides: courierConfig.xpressbees_surface,
-                                                    });
-                                                    setCourierTestResult(data);
-                                                } catch (err) {
-                                                    setCourierTestResult({ ok: false, message: err.response?.data?.message || 'XpressBees test failed' });
-                                                } finally {
-                                                    setCourierTesting('');
-                                                }
-                                            }}
-                                            className="w-full rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 py-2 text-xs font-semibold text-slate-800"
-                                        >
-                                            {courierTesting === 'xpressbees_surface' ? 'Testing XpressBees Surface...' : 'Test XpressBees Surface API Connection'}
-                                        </button>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <button
+                                                type="submit"
+                                                disabled={courierSaving}
+                                                className="w-full rounded-lg bg-slate-900 hover:bg-slate-800 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                                            >
+                                                {courierSaving ? 'Saving...' : 'Save XpressBees Settings'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={courierTesting === 'xpressbees_surface'}
+                                                onClick={async () => {
+                                                    setCourierTesting('xpressbees_surface');
+                                                    setCourierTestResult(null);
+                                                    try {
+                                                        const { data } = await api.post('/admin/courier-settings/test', {
+                                                            provider: 'xpressbees_surface',
+                                                            overrides: courierConfig.xpressbees_surface,
+                                                        });
+                                                        setCourierTestResult(data);
+                                                    } catch (err) {
+                                                        setCourierTestResult({ ok: false, message: err.response?.data?.message || 'XpressBees test failed' });
+                                                    } finally {
+                                                        setCourierTesting('');
+                                                    }
+                                                }}
+                                                className="w-full rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 py-2 text-xs font-semibold text-slate-800"
+                                            >
+                                                {courierTesting === 'xpressbees_surface' ? 'Testing XpressBees...' : 'Test XpressBees Connection'}
+                                            </button>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -2585,6 +2941,10 @@ export default function AdminDashboard() {
                             notify={notify}
                             onPromoteProductModal={(prod) => setPromoteTarget(prod)}
                         />
+                    )}
+
+                    {tab === 'returns' && (
+                        <AdminReturnsRtoPanel notify={notify} onChanged={bumpRefresh} />
                     )}
                 </main>
             </div>

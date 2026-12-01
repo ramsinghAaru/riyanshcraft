@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import api from '../api/client';
+import { buildGuestCartSummary, clearGuestCart, getGuestCart } from '../utils/storefrontStorage';
 
 const AuthContext = createContext(null);
 
@@ -27,7 +28,7 @@ export function AuthProvider({ children }) {
 
     const refreshCartCount = useCallback(async () => {
         if (!localStorage.getItem('rl_token')) {
-            setCartCount(0);
+            setCartCount(buildGuestCartSummary().item_count);
             return;
         }
         try {
@@ -77,6 +78,24 @@ export function AuthProvider({ children }) {
         const { data } = await api.post('/auth/login', { email, password });
         localStorage.setItem('rl_token', data.token);
         setUser(data.user);
+
+        const guestItems = getGuestCart();
+        if (guestItems.length > 0 && data.user?.primary_role === 'customer') {
+            try {
+                await api.post('/customer/cart/bulk', {
+                    items: guestItems.map((it) => ({
+                        product_id: it.product_id,
+                        product_variant_id: it.product_variant_id || null,
+                        quantity: it.quantity || 1,
+                        custom_note: it.custom_note || null,
+                    })),
+                });
+                clearGuestCart();
+            } catch {
+                // ignore merge failure if item unavailable
+            }
+        }
+
         refreshCartCount();
         return data.user;
     };
@@ -84,6 +103,18 @@ export function AuthProvider({ children }) {
     const logout = async () => {
         try {
             await api.post('/auth/logout');
+        } catch {
+            // ignore
+        }
+        localStorage.removeItem('rl_token');
+        setUser(null);
+        setCartCount(0);
+    };
+
+    const logoutAll = async () => {
+        try {
+            const { data } = await api.post('/auth/logout-all');
+            notify(data?.message || 'Signed out from all active devices.');
         } catch {
             // ignore
         }
@@ -103,6 +134,7 @@ export function AuthProvider({ children }) {
                 refreshMe,
                 login,
                 logout,
+                logoutAll,
                 platform,
                 refreshPlatform,
                 toast,

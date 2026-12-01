@@ -5,7 +5,8 @@ import '../css/app.css';
 import { AuthProvider } from './context/AuthContext';
 import Layout from './components/Layout';
 import HomePage from './pages/HomePage';
-import { CustomerRegisterPage, LoginPage, VendorRegisterPage } from './pages/AuthPages';
+import { CustomerRegisterPage, ForgotPasswordPage, LoginPage, VendorRegisterPage } from './pages/AuthPages';
+import { applySeoMeta } from './utils/seo';
 
 const MarketplacePage = lazy(() => import('./pages/MarketplacePage'));
 const EventDetailPage = lazy(() => import('./pages/EventDetailPage'));
@@ -14,6 +15,7 @@ const ShopPage = lazy(() => import('./pages/ShopPage'));
 const ShopsDirectoryPage = lazy(() => import('./pages/ShopsDirectoryPage'));
 const CartAndCheckoutPage = lazy(() => import('./pages/CartAndCheckoutPage'));
 const CustomerPortalPage = lazy(() => import('./pages/CustomerPortalPage'));
+const TrackOrderPage = lazy(() => import('./pages/TrackOrderPage'));
 const VendorDashboard = lazy(() => import('./pages/VendorDashboard'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const CmsPage = lazy(() => import('./pages/CmsPage'));
@@ -28,6 +30,15 @@ function PageLoader() {
 }
 
 function NotFoundPage() {
+    useEffect(() => {
+        applySeoMeta({
+            title: 'Page Not Found (404) — RIYANSH LIVING',
+            description: 'Browse our curated Indian handmade home decor, wooden crafts, and verified artisan ateliers.',
+            keywords: 'Riyansh Living, handmade home decor, wooden crafts',
+            noindex: true,
+        });
+    }, []);
+
     return (
         <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
             <div className="artisanal-card rounded-2xl p-10 space-y-4">
@@ -59,12 +70,14 @@ function StorefrontRoutes() {
                     <Route path="/shops" element={<ShopsDirectoryPage />} />
                     <Route path="/shop/:slug" element={<ShopPage />} />
                     <Route path="/login" element={<LoginPage />} />
+                    <Route path="/forgot-password" element={<ForgotPasswordPage />} />
                     <Route path="/signup" element={<CustomerRegisterPage />} />
                     <Route path="/register" element={<CustomerRegisterPage />} />
                     <Route path="/register/customer" element={<CustomerRegisterPage />} />
                     <Route path="/register/vendor" element={<VendorRegisterPage />} />
                     <Route path="/cart" element={<CartAndCheckoutPage />} />
-                    <Route path="/account" element={<CustomerPortalPage />} />
+                    <Route path="/account/*" element={<CustomerPortalPage />} />
+                    <Route path="/track-order" element={<TrackOrderPage />} />
                     <Route path="/help-desk" element={<HelpDeskPage />} />
                     <Route path="/support" element={<HelpDeskPage />} />
                     <Route path="/pages/:slug" element={<CmsPage />} />

@@ -326,7 +326,7 @@ class CrmController extends Controller
 
         $lines = ["Lead Code,Contact Name,Company,Phone,Email,City,Source,Stage,Priority,Estimated Value (INR),Next Followup"];
         foreach ($leads as $l) {
-            $esc = fn ($v) => '"' . str_replace('"', '""', (string) ($v ?? '')) . '"';
+            $esc = fn ($v) => \App\Support\SecurityHelper::escapeCsvCell($v);
             $lines[] = implode(',', [
                 $esc($l->lead_code),
                 $esc($l->contact_name),

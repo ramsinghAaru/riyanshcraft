@@ -33,6 +33,7 @@ class Product extends Model
         'regular_price',
         'sale_price',
         'platform_price',
+        'prepaid_discount_percent',
         'stock_quantity',
         'weight_grams',
         'package_weight_grams',
@@ -53,6 +54,7 @@ class Product extends Model
         'website_sale_price',
         'website_regular_price',
         'platform_price_amount',
+        'effective_prepaid_discount_percent',
         'active_event',
     ];
 
@@ -64,6 +66,7 @@ class Product extends Model
             'regular_price' => 'float',
             'sale_price' => 'float',
             'platform_price' => 'float',
+            'prepaid_discount_percent' => 'float',
             'weight_grams' => 'float',
             'package_weight_grams' => 'float',
             'dimensions' => 'array',
@@ -168,6 +171,20 @@ class Product extends Model
     public function getPlatformPriceAmountAttribute(): float
     {
         return $this->platformPriceFor($this->vendorBasePrice());
+    }
+
+    public function resolvedPrepaidDiscountPercent(): float
+    {
+        if ($this->prepaid_discount_percent !== null) {
+            return round(max(0.0, min(90.0, (float) $this->prepaid_discount_percent)), 2);
+        }
+
+        return round(max(0.0, min(90.0, (float) PlatformSetting::getValue('online_payment_discount_percent', 5.0))), 2);
+    }
+
+    public function getEffectivePrepaidDiscountPercentAttribute(): float
+    {
+        return $this->resolvedPrepaidDiscountPercent();
     }
 
     public function getActiveEventAttribute(): ?array

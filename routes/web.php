@@ -17,6 +17,7 @@ Route::get('/sitemap.xml', function (Request $request) {
         ['/', 'daily', '1.0'],
         ['/marketplace', 'daily', '0.9'],
         ['/shops', 'daily', '0.9'],
+        ['/track-order', 'weekly', '0.8'],
         ['/vendor-plans', 'weekly', '0.8'],
         ['/help-desk', 'weekly', '0.8'],
         ['/pages/about-us', 'monthly', '0.6'],
@@ -82,9 +83,10 @@ Route::get('/sitemap.xml', function (Request $request) {
     $xml .= '</urlset>';
 
     return response($xml, 200, ['Content-Type' => 'application/xml; charset=UTF-8']);
-});
+})->middleware('throttle:api-public-browse');
 
-Route::get('/s/{token}', [AdminSocialController::class, 'publicClickRedirect']);
+Route::get('/s/{token}', [AdminSocialController::class, 'publicClickRedirect'])
+    ->middleware('throttle:api-public-browse');
 
 Route::get('/{any?}', function (Request $request, SeoService $seoService) {
     return view('app', ['seo' => $seoService->resolveForRequest($request)]);

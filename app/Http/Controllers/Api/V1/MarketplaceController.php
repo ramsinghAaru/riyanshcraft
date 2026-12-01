@@ -3,27 +3,43 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\ActivityLog;
+use App\Models\Cart;
+use App\Models\CartItem;
 use App\Models\Category;
 use App\Models\CmsBlock;
 use App\Models\Coupon;
 use App\Models\CrmLead;
+use App\Models\CustomerAddress;
 use App\Models\MarketplaceEvent;
+use App\Models\Order;
 use App\Models\PlatformSetting;
 use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\Role;
 use App\Models\Shop;
 use App\Models\SupportTicket;
+use App\Models\User;
 use App\Services\CourierService;
+use App\Services\OrderService;
 use App\Services\ShopAccessService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Throwable;
 
 class MarketplaceController extends Controller
 {
     public function __construct(
         protected ShopAccessService $shopAccess,
-        protected CourierService $courierService
+        protected CourierService $courierService,
+        protected OrderService $orderService
     ) {}
 
     public function home(): JsonResponse
@@ -214,10 +230,28 @@ class MarketplaceController extends Controller
             ->limit(4)
             ->get();
 
+        $bundleItems = Product::with(['images', 'variants' => fn ($q) => $q->where('is_active', true), 'shop:id,name,slug', 'category:id,name,slug'])
+            ->where('status', 'active')
+            ->where('stock_quantity', '>', 0)
+            ->where('id', '!=', $product->id)
+            ->where(function ($q) use ($product) {
+                $q->where('shop_id', $product->shop_id)
+                    ->orWhere('category_id', $product->category_id);
+            })
+            ->whereHas('shop', fn ($sq) => $this->shopAccess->scopePublicActiveShops($sq))
+            ->orderByDesc('is_featured')
+            ->latest()
+            ->limit(2)
+            ->get();
+
         return response()->json([
             'product' => $product,
             'shop_access' => $access,
             'related_products' => $relatedProducts,
+            'bundle_suggestions' => [
+                'items' => $bundleItems,
+                'bundle_badge' => 'Frequently Bought Together',
+            ],
         ]);
     }
 
@@ -535,6 +569,337 @@ class MarketplaceController extends Controller
         return response()->json([
             'message' => 'Subscribed to The Artisanal Gazette!',
         ], 201);
+    }
+
+    public function trackOrder(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'order_number' => ['required', 'string', 'max:100'],
+            'verify' => ['required', 'string', 'max:160'],
+        ]);
+
+        $lookup = trim($validated['order_number']);
+        $verify = trim($validated['verify']);
+
+        $order = Order::with([
+            'user:id,email,phone',
+            'vendorOrders.shop:id,name,slug,city,state',
+            'vendorOrders.shipment',
+            'vendorOrders.items',
+        ])
+            ->where('order_number', $lookup)
+            ->orWhereHas('vendorOrders', function ($q) use ($lookup) {
+                $q->where('sub_order_number', $lookup)
+                    ->orWhere('return_awb', $lookup)
+                    ->orWhereHas('shipment', fn ($sq) => $sq->where('tracking_number', $lookup));
+            })
+            ->first();
+
+        if (! $order) {
+            return response()->json(['message' => 'No order found matching that Order #, Sub-Order #, or AWB number.'], 404);
+        }
+
+        $addr = is_array($order->shipping_address_snapshot) ? $order->shipping_address_snapshot : [];
+        $normalizePhone = fn (?string $p) => substr(preg_replace('/\D+/', '', (string) $p), -10);
+        $verifyLower = strtolower($verify);
+        $verifyPhone = $normalizePhone($verify);
+
+        $matches = (
+            ($addr['pincode'] ?? '') === $verify
+            || ($verifyPhone !== '' && strlen($verifyPhone) >= 6 && ($normalizePhone($addr['phone'] ?? '') === $verifyPhone || $normalizePhone($order->user?->phone) === $verifyPhone))
+            || ($order->user?->email && strtolower($order->user->email) === $verifyLower)
+        );
+
+        if (! $matches) {
+            return response()->json(['message' => 'Verification failed. Please enter the matching delivery pincode, mobile number, or account email.'], 403);
+        }
+
+        $rawPhone = (string) ($addr['phone'] ?? '');
+        $maskedPhone = strlen($rawPhone) >= 4 ? str_repeat('*', max(0, strlen($rawPhone) - 4)) . substr($rawPhone, -4) : null;
+
+        return response()->json([
+            'order' => [
+                'order_number' => $order->order_number,
+                'order_status' => $order->order_status,
+                'payment_method' => $order->payment_method,
+                'payment_status' => $order->payment_status,
+                'grand_total' => (float) $order->grand_total,
+                'placed_at' => $order->created_at?->toIso8601String(),
+                'destination' => [
+                    'recipient_first_name' => strtok((string) ($addr['recipient_name'] ?? 'Customer'), ' ') ?: 'Customer',
+                    'masked_phone' => $maskedPhone,
+                    'city' => $addr['city'] ?? null,
+                    'state' => $addr['state'] ?? null,
+                    'pincode' => $addr['pincode'] ?? null,
+                ],
+                'shipments' => $order->vendorOrders->map(function ($vo) {
+                    $sh = $vo->shipment;
+                    return [
+                        'id' => $vo->id,
+                        'sub_order_number' => $vo->sub_order_number,
+                        'shop_name' => $vo->shop?->name,
+                        'shop_slug' => $vo->shop?->slug,
+                        'status' => $vo->status,
+                        'confirmed_at' => $vo->confirmed_at?->toIso8601String(),
+                        'shipped_at' => $vo->shipped_at?->toIso8601String(),
+                        'delivered_at' => $vo->delivered_at?->toIso8601String(),
+                        'cancelled_at' => $vo->cancelled_at?->toIso8601String(),
+                        'returned_at' => $vo->returned_at?->toIso8601String(),
+                        'courier_name' => $sh?->courier_name,
+                        'shipping_method' => $sh?->shipping_method,
+                        'tracking_number' => $sh?->tracking_number,
+                        'tracking_url' => $sh?->tracking_url,
+                        'shipment_status' => $sh?->status ?? 'preparing',
+                        'current_location' => $sh?->location,
+                        'estimated_delivery_at' => $sh?->estimated_delivery_at?->toIso8601String(),
+                        'shipping_timeline' => is_array($sh?->shipping_timeline) ? $sh->shipping_timeline : [],
+                        'return_type' => $vo->return_type,
+                        'return_courier_name' => $vo->return_courier_name,
+                        'return_awb' => $vo->return_awb,
+                        'items' => $vo->items->map(fn ($it) => [
+                            'product_name' => $it->product_name,
+                            'variant_name' => $it->variant_name,
+                            'quantity' => (int) $it->quantity,
+                        ])->values(),
+                    ];
+                })->values(),
+            ],
+        ]);
+    }
+
+    public function codRiskCheck(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'pincode' => ['nullable', 'string', 'max:15'],
+            'phone' => ['nullable', 'string', 'max:20'],
+            'email' => ['nullable', 'string', 'max:160'],
+            'subtotal' => ['required', 'numeric', 'min:0'],
+        ]);
+
+        $authUser = $request->user('sanctum');
+        if (! $authUser && (! empty($validated['email']) || ! empty($validated['phone']))) {
+            $authUser = User::where(function ($q) use ($validated) {
+                if (! empty($validated['email'])) {
+                    $q->where('email', trim($validated['email']));
+                }
+                if (! empty($validated['phone'])) {
+                    $q->orWhere('phone', trim($validated['phone']));
+                }
+            })->first();
+        }
+
+        return response()->json(
+            $this->orderService->evaluateCodRisk(
+                $authUser,
+                $validated['pincode'] ?? null,
+                $validated['phone'] ?? null,
+                (float) $validated['subtotal']
+            )
+        );
+    }
+
+    public function sendCodOtp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'identifier' => ['nullable', 'string', 'max:160'],
+        ]);
+
+        $authUser = $request->user('sanctum');
+        $identifier = trim((string) ($validated['identifier'] ?? ($authUser ? "user:{$authUser->id}" : '')));
+        if ($identifier === '') {
+            return response()->json(['message' => 'Enter email or mobile number first to receive your COD verification OTP.'], 422);
+        }
+
+        $code = (string) random_int(100000, 999999);
+        Cache::put(OrderService::codOtpCacheKey($identifier), Hash::make($code), now()->addMinutes(15));
+
+        if ($authUser) {
+            Cache::put(OrderService::codOtpCacheKey("user:{$authUser->id}"), Hash::make($code), now()->addMinutes(15));
+        }
+
+        $targetEmail = filter_var($identifier, FILTER_VALIDATE_EMAIL) ? $identifier : $authUser?->email;
+        if ($targetEmail) {
+            try {
+                $brand = config('marketplace.brand_name', 'RIYANSH LIVING');
+                Mail::raw(
+                    "Your {$brand} Cash on Delivery (COD) confirmation code is: {$code}\nValid for 15 minutes.",
+                    fn ($msg) => $msg->to($targetEmail)->subject("{$brand} COD Confirmation OTP")
+                );
+            } catch (\Throwable) {
+                // ignore transport failure in offline/sandbox mode
+            }
+        }
+
+        $payload = ['message' => '6-digit COD confirmation OTP issued cleanly.'];
+        if (app()->environment('local', 'testing') && in_array(config('mail.default'), ['log', 'array'], true)) {
+            $payload['dev_cod_otp'] = $code;
+        }
+
+        return response()->json($payload);
+    }
+
+    public function guestShippingQuotes(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+            'items.*.product_variant_id' => ['nullable', 'integer', 'exists:product_variants,id'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
+            'pincode' => ['nullable', 'string', 'max:15'],
+            'payment_method' => ['nullable', 'in:razorpay,cod'],
+        ]);
+
+        $items = $this->hydrateVirtualCartItems($validated['items']);
+        $virtualCart = new Cart();
+        $virtualCart->setRelation('items', $items);
+
+        $quotes = $this->courierService->calculateQuotesForCart(
+            $virtualCart,
+            $validated['pincode'] ?? null,
+            $validated['payment_method'] ?? 'razorpay'
+        );
+
+        $subtotal = (float) $items->sum(fn ($it) => round($it->product->effectivePrice() + ($it->variant?->price_adjustment ?? 0), 2) * $it->quantity);
+
+        return response()->json([
+            ...$quotes,
+            'cod_risk' => $this->orderService->evaluateCodRisk(null, $validated['pincode'] ?? null, null, $subtotal),
+        ]);
+    }
+
+    public function guestCheckout(Request $request): JsonResponse
+    {
+        $maxAdultDob = Carbon::now('Asia/Kolkata')->subYears(18)->toDateString();
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'email' => ['required', 'email', 'max:150'],
+            'phone' => ['required', 'string', 'max:20'],
+            'dob' => ['required', 'date', 'before_or_equal:' . $maxAdultDob],
+            'accepted_terms' => ['accepted'],
+            'address_line_1' => ['required', 'string', 'max:255'],
+            'city' => ['required', 'string', 'max:100'],
+            'state' => ['required', 'string', 'max:100'],
+            'pincode' => ['required', 'string', 'max:15'],
+            'payment_method' => ['required', 'in:razorpay,cod'],
+            'shipping_method' => ['nullable', 'in:standard,express'],
+            'courier_partner' => ['nullable', 'in:shiprocket,xpressbees_surface,shadowfax,studio_direct,standard,express'],
+            'coupon_code' => ['nullable', 'string', 'max:50'],
+            'customer_notes' => ['nullable', 'string', 'max:500'],
+            'cod_otp' => ['nullable', 'string', 'max:12'],
+            'items' => ['required', 'array', 'min:1', 'max:20'],
+            'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+            'items.*.product_variant_id' => ['nullable', 'integer', 'exists:product_variants,id'],
+            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
+            'items.*.custom_note' => ['nullable', 'string', 'max:300'],
+        ], [
+            'dob.before_or_equal' => 'You must be at least 18 years old to place an order.',
+            'accepted_terms.accepted' => 'You must accept the Terms & Conditions and Privacy Policy to continue.',
+        ]);
+
+        $email = strtolower(trim($validated['email']));
+        $phone = trim($validated['phone']);
+
+        if (User::where('email', $email)->orWhere('phone', $phone)->exists()) {
+            return response()->json([
+                'message' => 'An account already exists with this email or mobile number. Please sign in to complete checkout.',
+                'requires_login' => true,
+            ], 409);
+        }
+
+        try {
+            $items = $this->hydrateVirtualCartItems($validated['items']);
+
+            $result = DB::transaction(function () use ($validated, $email, $phone, $items) {
+                $now = Carbon::now('Asia/Kolkata');
+                $user = User::create([
+                    'name' => trim($validated['name']),
+                    'email' => $email,
+                    'phone' => $phone,
+                    'date_of_birth' => $validated['dob'],
+                    'terms_accepted_at' => $now,
+                    'password' => Hash::make(Str::random(24)),
+                    'status' => 'active',
+                    'address' => trim($validated['address_line_1']),
+                    'city' => trim($validated['city']),
+                    'state' => trim($validated['state']),
+                    'pincode' => trim($validated['pincode']),
+                ]);
+
+                $customerRole = Role::where('name', 'customer')->first();
+                if ($customerRole) {
+                    $user->roles()->sync([$customerRole->id]);
+                }
+
+                $address = CustomerAddress::create([
+                    'user_id' => $user->id,
+                    'label' => 'Home',
+                    'recipient_name' => trim($validated['name']),
+                    'phone' => $phone,
+                    'address_line_1' => trim($validated['address_line_1']),
+                    'city' => trim($validated['city']),
+                    'state' => trim($validated['state']),
+                    'pincode' => trim($validated['pincode']),
+                    'is_default' => true,
+                ]);
+
+                $orderResult = $this->orderService->createOrderFromItems(
+                    $user,
+                    $address,
+                    $items,
+                    $validated['payment_method'],
+                    $validated['coupon_code'] ?? null,
+                    $validated['customer_notes'] ?? null,
+                    $validated['shipping_method'] ?? 'standard',
+                    $validated['courier_partner'] ?? null,
+                    $validated['cod_otp'] ?? null
+                );
+
+                $token = $user->createToken('riyansh-guest-checkout')->plainTextToken;
+                ActivityLog::record($user->id, 'auth.guest_checkout_registered', $orderResult['order'], 'Auto-registered customer during quick guest checkout');
+
+                return [
+                    ...$orderResult,
+                    'token' => $token,
+                    'auto_created' => true,
+                    'user' => [
+                        'id' => $user->id,
+                        'name' => $user->name,
+                        'email' => $user->email,
+                        'phone' => $user->phone,
+                        'primary_role' => 'customer',
+                    ],
+                ];
+            });
+
+            return response()->json($result, 201);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    protected function hydrateVirtualCartItems(array $rawItems): Collection
+    {
+        $items = new Collection();
+        foreach ($rawItems as $entry) {
+            $product = Product::with(['images', 'shop.vendorProfile'])->findOrFail((int) $entry['product_id']);
+            $variant = ! empty($entry['product_variant_id'])
+                ? ProductVariant::where('product_id', $product->id)->where('id', (int) $entry['product_variant_id'])->first()
+                : null;
+
+            $ci = new CartItem([
+                'product_id' => $product->id,
+                'product_variant_id' => $variant?->id,
+                'vendor_profile_id' => $product->vendor_profile_id,
+                'quantity' => max(1, (int) ($entry['quantity'] ?? 1)),
+                'custom_note' => $entry['custom_note'] ?? null,
+            ]);
+            $ci->setRelation('product', $product);
+            $ci->setRelation('variant', $variant);
+            $items->push($ci);
+        }
+
+        return $items;
     }
 
     protected function platformInfo(): array

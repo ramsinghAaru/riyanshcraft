@@ -207,7 +207,7 @@ export default function Layout({ children }) {
                         <NavLink to="/shops" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
                             All Vendors
                         </NavLink>
-                        <NavLink to="/account" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
+                        <NavLink to="/track-order" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
                             Order Tracker
                         </NavLink>
                         <NavLink to="/help-desk" className={({ isActive }) => isActive ? 'text-[#10271D] border-b-2 border-[#765438] pb-0.5' : 'hover:text-[#10271D] pb-0.5'}>
@@ -245,7 +245,7 @@ export default function Layout({ children }) {
                             <Link to="/" onClick={() => setMobileOpen(false)} className="py-1.5">Home</Link>
                             <Link to="/marketplace" onClick={() => setMobileOpen(false)} className="py-1.5">Shop Catalog</Link>
                             <Link to="/shops" onClick={() => setMobileOpen(false)} className="py-1.5">All Vendors</Link>
-                            <Link to="/account" onClick={() => setMobileOpen(false)} className="py-1.5">Order Tracker</Link>
+                            <Link to="/track-order" onClick={() => setMobileOpen(false)} className="py-1.5">Order Tracker</Link>
                             <Link to="/help-desk" onClick={() => setMobileOpen(false)} className="py-1.5">Help Desk</Link>
                             {user ? (
                                 <>
@@ -333,7 +333,7 @@ export default function Layout({ children }) {
                         <Link to="/marketplace" className="block text-[#424844] hover:text-[#10271D]">Curated Catalog</Link>
                         <Link to="/shops" className="block text-[#424844] hover:text-[#10271D]">Atelier Directory</Link>
                         <Link to="/register/vendor" className="block text-[#424844] hover:text-[#10271D]">Open Vendor Atelier (Free)</Link>
-                        <Link to="/account" className="block text-[#424844] hover:text-[#10271D]">Order Tracking</Link>
+                        <Link to="/track-order" className="block text-[#424844] hover:text-[#10271D]">Order Tracking</Link>
                         <Link to="/help-desk" className="block text-[#424844] hover:text-[#10271D]">Web Help Desk &amp; FAQs</Link>
                     </div>
 

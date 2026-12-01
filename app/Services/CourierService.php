@@ -84,23 +84,32 @@ class CourierService
         $defaultEnabled = self::RATE_MATRIX[$provider]['default_enabled'] ?? false;
 
         if ($provider === 'shadowfax') {
-            $token = $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_api_token", ''));
-            $secret = $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_secret_key", ''));
+            $testingToken = $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_testing_token", ''));
+            $liveToken = $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_live_token", ''));
+            $legacyToken = $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_api_token", ''));
+            if ($liveToken === '' && $legacyToken !== '') {
+                $liveToken = $legacyToken;
+            }
+            $savedLiveUrl = rtrim((string) PlatformSetting::getValue("{$prefix}_live_url", 'https://dale.shadowfax.in'), '/');
+            if ($savedLiveUrl === '' || $savedLiveUrl === 'https://shadowfax360.in') {
+                $savedLiveUrl = 'https://dale.shadowfax.in';
+            }
 
             return [
                 'provider' => 'shadowfax',
                 'label' => self::RATE_MATRIX['shadowfax']['label'],
                 'enabled' => (bool) PlatformSetting::getValue("{$prefix}_enabled", $defaultEnabled),
                 'mode' => $this->normalizeMode((string) PlatformSetting::getValue("{$prefix}_mode", 'testing')),
-                'client_code' => (string) PlatformSetting::getValue("{$prefix}_client_code", ''),
                 'pickup_pincode' => (string) PlatformSetting::getValue("{$prefix}_pickup_pincode", '452001'),
-                'service_type' => (string) PlatformSetting::getValue("{$prefix}_service_type", 'forward'),
+                'service_type' => (string) PlatformSetting::getValue("{$prefix}_service_type", 'Regular'),
                 'testing_url' => (string) PlatformSetting::getValue("{$prefix}_testing_url", 'https://dale.staging.shadowfax.in'),
-                'live_url' => (string) PlatformSetting::getValue("{$prefix}_live_url", 'https://shadowfax360.in'),
-                'has_api_token' => $token !== '',
-                'api_token_preview' => $this->maskSecret($token),
-                'has_secret_key' => $secret !== '',
-                'secret_key_preview' => $this->maskSecret($secret),
+                'live_url' => $savedLiveUrl,
+                'has_testing_token' => $testingToken !== '',
+                'testing_token_preview' => $this->maskSecret($testingToken),
+                'has_live_token' => $liveToken !== '',
+                'live_token_preview' => $this->maskSecret($liveToken),
+                'has_api_token' => ($liveToken !== '' || $testingToken !== ''),
+                'api_token_preview' => $this->maskSecret($liveToken ?: $testingToken),
             ];
         }
 
@@ -168,6 +177,10 @@ class CourierService
         );
 
         if ($cfg['mode'] === 'testing') {
+            if ($provider === 'shadowfax' && $cfg['api_token'] !== '') {
+                return $this->testShadowfaxConnection($cfg, $sampleRate);
+            }
+
             return [
                 'ok' => true,
                 'provider' => $provider,
@@ -201,19 +214,10 @@ class CourierService
 
             if ($provider === 'shadowfax') {
                 if ($cfg['api_token'] === '') {
-                    return ['ok' => false, 'mode' => 'live', 'message' => 'Shadowfax Live API Token is required for Live connection test.'];
+                    return ['ok' => false, 'mode' => 'live', 'message' => 'Shadowfax Production Token (from shadowfax360.in/integrations/api) is required for Live connection test.'];
                 }
 
-                $resp = Http::timeout(8)
-                    ->withHeaders(['Authorization' => 'Token ' . $cfg['api_token'], 'Accept' => 'application/json'])
-                    ->get($cfg['base_url'] . '/api/v1/clients/serviceability/', [
-                        'service' => 'seller_pickup',
-                        'pincodes' => ($cfg['pickup_pincode'] ?: '452001') . ',110001',
-                    ]);
-
-                return $resp->successful()
-                    ? ['ok' => true, 'provider' => 'shadowfax', 'mode' => 'live', 'http_status' => $resp->status(), 'message' => 'Shadowfax Live API authenticated & reachable.']
-                    : ['ok' => false, 'provider' => 'shadowfax', 'mode' => 'live', 'http_status' => $resp->status(), 'message' => "Shadowfax Live API returned HTTP {$resp->status()}."];
+                return $this->testShadowfaxConnection($cfg, $sampleRate);
             }
 
             // XpressBees Surface
@@ -524,11 +528,13 @@ class CourierService
         $now = Carbon::now('Asia/Kolkata');
         $courierDisplay = self::RATE_MATRIX[$courierPartner]['short_name'];
 
-        if ($cfg['mode'] === 'live') {
+        $labelUrl = null;
+        if ($cfg['mode'] === 'live' || ($courierPartner === 'shadowfax' && $cfg['api_token'] !== '')) {
             $liveBooked = $this->dispatchLiveApiOrder($courierPartner, $cfg, $vendorOrder, $originPin, $destPin, $weightGrams);
             $awb = $liveBooked['awb'];
             $extId = $liveBooked['external_id'];
             $trackUrl = $liveBooked['tracking_url'];
+            $labelUrl = $liveBooked['label_url'] ?? null;
         } else {
             $prefix = match ($courierPartner) {
                 'shiprocket' => 'SR',
@@ -568,6 +574,7 @@ class CourierService
                 'tracking_number' => $awb,
                 'external_order_id' => $extId,
                 'tracking_url' => $trackUrl,
+                'label_url' => $labelUrl ?? $existingShipment?->label_url,
                 'status' => $status,
                 'api_mode' => $cfg['mode'],
                 'estimated_delivery_at' => $now->copy()->addDays($rate['days']),
@@ -593,6 +600,128 @@ class CourierService
         }
 
         return $shipment->fresh();
+    }
+
+    /**
+     * Reverse Operations (Customer Pickup) via Shadowfax API v1:
+     * POST {base_url}/api/v1/clients/pickup/orders/
+     */
+    public function bookReversePickup(VendorOrder $vendorOrder, array $options = []): array
+    {
+        $vendorOrder->loadMissing(['order.user', 'shop', 'items.product', 'shipment']);
+        $cfg = $this->getProviderRuntimeConfig('shadowfax');
+        if (! $cfg['enabled']) {
+            throw new RuntimeException('Shadowfax is currently disabled by Admin. Enable Shadowfax in Courier Settings first.');
+        }
+
+        $returnType = in_array(($options['return_type'] ?? ''), ['seller', 'origin'], true)
+            ? $options['return_type']
+            : (($options['status'] ?? '') === 'rto' ? 'origin' : 'seller');
+        $returnReason = trim((string) ($options['reason'] ?? $vendorOrder->return_reason ?? 'Customer Return Pickup'));
+        $addr = $vendorOrder->order?->shipping_address_snapshot ?? [];
+        $custPin = $this->sanitizePincode($addr['pincode'] ?? '') ?? '110001';
+        $destPin = $this->sanitizePincode($vendorOrder->shop?->pincode ?? '') ?? ($cfg['pickup_pincode'] ?: '452001');
+        $shopCity = trim((string) ($vendorOrder->shop?->city ?? 'Indore')) ?: 'Indore';
+        $shopAddress = trim((string) ($vendorOrder->shop?->address ?? ($shopCity . ' Artisan Studio'))) ?: ($shopCity . ' Artisan Studio');
+        $clientOrderId = 'REV-' . $vendorOrder->sub_order_number;
+
+        if ($cfg['mode'] === 'live' || $cfg['api_token'] !== '') {
+            if ($cfg['api_token'] === '') {
+                throw new RuntimeException('Shadowfax Production Token is missing. Paste your token from shadowfax360.in/integrations/api.');
+            }
+
+            $skuDetails = $vendorOrder->items->map(fn ($it) => [
+                'sku_name' => (string) $it->product_name,
+                'sku_id' => (string) ($it->sku ?: ('SKU-' . $it->product_id)),
+                'price' => round((float) $it->unit_price, 2),
+                'quantity' => max(1, (int) $it->quantity),
+                'return_reason' => $returnReason,
+            ])->values()->all();
+
+            if (empty($skuDetails)) {
+                $skuDetails[] = [
+                    'sku_name' => 'Order Items (' . $vendorOrder->sub_order_number . ')',
+                    'sku_id' => 'SKU-' . $vendorOrder->id,
+                    'price' => round((float) $vendorOrder->grand_total, 2),
+                    'quantity' => 1,
+                    'return_reason' => $returnReason,
+                ];
+            }
+
+            $payload = [
+                'customer_details' => [
+                    'name' => (string) ($addr['recipient_name'] ?? $vendorOrder->order?->user?->name ?? 'Customer'),
+                    'contact' => $this->sanitizePhone($addr['phone'] ?? '9876543210'),
+                    'address' => (string) ($addr['address_line_1'] ?? 'Customer Doorstep Address'),
+                    'city' => (string) ($addr['city'] ?? 'New Delhi'),
+                    'pincode' => (int) $custPin,
+                ],
+                'return_details' => [
+                    'return_type' => $returnType,
+                    'name' => (string) ($vendorOrder->shop?->name ?? 'Riyansh Living Studio'),
+                    'contact' => $this->sanitizePhone($vendorOrder->shop?->support_phone ?? '9203861341'),
+                    'address' => $shopAddress,
+                    'city' => $shopCity,
+                    'pincode' => (int) $destPin,
+                ],
+                'order_details' => [
+                    'client_order_id' => $clientOrderId,
+                    'product_value' => round((float) $vendorOrder->grand_total, 2),
+                    'payment_mode' => 'prepaid',
+                    'cod_amount' => 0,
+                    'order_service' => $cfg['service_type'] ?: 'Regular',
+                ],
+                'sku_details' => $skuDetails,
+            ];
+
+            $resp = Http::timeout(10)
+                ->withHeaders([
+                    'Authorization' => 'Token ' . $cfg['api_token'],
+                    'Accept' => 'application/json',
+                    'Content-Type' => 'application/json',
+                ])
+                ->post($cfg['base_url'] . '/api/v1/clients/pickup/orders/', $payload);
+
+            $data = $resp->json() ?: [];
+            if (! $resp->successful() || strcasecmp((string) ($data['message'] ?? ''), 'Failure') === 0) {
+                $errMsg = $this->extractShadowfaxError($data, $resp->status());
+                throw new RuntimeException('Shadowfax Reverse Pickup booking failed: ' . $errMsg);
+            }
+
+            $awb = (string) ($data['data']['awb_number'] ?? $data['awb_number'] ?? $data['sfx_order_id'] ?? ('SFX-REV-' . $vendorOrder->id . '-' . Str::upper(Str::random(5))));
+            $extId = (string) ($data['data']['sfx_order_id'] ?? $data['sfx_order_id'] ?? $data['data']['client_order_id'] ?? $awb);
+        } else {
+            $awb = 'SFX-REV-' . $vendorOrder->id . '-' . Str::upper(Str::random(6));
+            $extId = 'TEST-REV-' . Str::upper(Str::random(6));
+        }
+
+        $vendorOrder->update([
+            'return_courier_name' => 'Shadowfax',
+            'return_awb' => $awb,
+            'return_type' => $returnType === 'origin' ? 'rto' : 'customer_return',
+        ]);
+
+        if ($vendorOrder->shipment) {
+            $tl = is_array($vendorOrder->shipment->shipping_timeline) ? $vendorOrder->shipment->shipping_timeline : [];
+            $tl[] = [
+                'status' => 'reverse_pickup_booked',
+                'label' => "Reverse Pickup AWB Generated via Shadowfax ({$awb}) [" . strtoupper($cfg['mode']) . ']',
+                'location' => (string) ($addr['city'] ?? 'Customer Doorstep'),
+                'notes' => $returnReason,
+                'timestamp' => Carbon::now('Asia/Kolkata')->toIso8601String(),
+            ];
+            $vendorOrder->shipment->update(['shipping_timeline' => $tl]);
+        }
+
+        return [
+            'awb' => $awb,
+            'external_id' => $extId,
+            'courier_name' => 'Shadowfax',
+            'mode' => $cfg['mode'],
+            'client_order_id' => $clientOrderId,
+            'tracking_url' => "https://shadowfax360.in/track/{$awb}",
+            'vendor_order' => $vendorOrder->fresh(),
+        ];
     }
 
     public function syncManualShipment(VendorOrder $vendorOrder, array $validated, string $fallbackLocation = 'Indore'): Shipment
@@ -929,52 +1058,88 @@ class CourierService
                 $awb = 'SR-' . $vendorOrder->id . '-' . Str::upper(Str::random(5));
             }
 
+            $labelUrl = $this->fetchShiprocketLabelUrl($cfg, $token, $shipmentId);
+
             return [
                 'awb' => $awb,
                 'external_id' => (string) ($shipmentId ?: $createResp->json('order_id') ?: $awb),
                 'tracking_url' => "https://shiprocket.co/tracking/{$awb}",
+                'label_url' => $labelUrl,
             ];
         }
 
         if ($provider === 'shadowfax') {
             if ($cfg['api_token'] === '') {
-                throw new RuntimeException('Shadowfax Live API Token is missing. Switch to Testing mode or configure API Token in Admin.');
+                throw new RuntimeException('Shadowfax API Token is missing. Paste your Testing or Production Token from shadowfax360.in/integrations/api.');
             }
+
+            $shopPhone = $this->sanitizePhone($vendorOrder->shop?->support_phone ?? '9203861341');
+            $custPhone = $this->sanitizePhone($addr['phone'] ?? '9876543210');
+            $shopCity = trim((string) ($vendorOrder->shop?->city ?? 'Indore')) ?: 'Indore';
+            $shopAddress = trim((string) ($vendorOrder->shop?->address ?? ($shopCity . ' Artisan Studio'))) ?: ($shopCity . ' Artisan Studio');
+            $productDetails = $vendorOrder->items->map(fn ($it) => [
+                'sku_name' => (string) $it->product_name,
+                'sku_id' => (string) ($it->sku ?: ('SKU-' . $it->product_id)),
+                'price' => round((float) $it->unit_price, 2),
+                'category' => (string) ($it->product?->category?->name ?? 'Handcrafted Goods'),
+            ])->values()->all();
+
+            $payload = [
+                'customer_details' => [
+                    'name' => (string) ($addr['recipient_name'] ?? 'Customer'),
+                    'contact' => $custPhone,
+                    'address_line_1' => (string) ($addr['address_line_1'] ?? 'Address Line 1'),
+                    'city' => (string) ($addr['city'] ?? 'New Delhi'),
+                    'pincode' => (int) $destPin,
+                ],
+                'order_details' => [
+                    'client_order_id' => $vendorOrder->sub_order_number,
+                    'product_value' => round((float) $vendorOrder->grand_total, 2),
+                    'payment_mode' => $isCod ? 'cod' : 'prepaid',
+                    'cod_amount' => $isCod ? round((float) $vendorOrder->grand_total, 2) : 0,
+                    'order_service' => $cfg['service_type'] ?: 'Regular',
+                ],
+                'pickup_details' => [
+                    'pickup_type' => 'seller',
+                    'name' => (string) ($vendorOrder->shop?->name ?? 'Riyansh Studio'),
+                    'contact' => $shopPhone,
+                    'address_line_1' => $shopAddress,
+                    'city' => $shopCity,
+                    'pincode' => (int) $originPin,
+                ],
+                'return_details' => [
+                    'return_type' => 'seller',
+                    'name' => (string) ($vendorOrder->shop?->name ?? 'Riyansh Studio'),
+                    'contact' => $shopPhone,
+                    'address_line_1' => $shopAddress,
+                    'city' => $shopCity,
+                    'pincode' => (int) $originPin,
+                ],
+                'product_details' => $productDetails,
+            ];
+
             $resp = Http::timeout(10)
-                ->withHeaders(['Authorization' => 'Token ' . $cfg['api_token'], 'Accept' => 'application/json'])
-                ->post($cfg['base_url'] . '/api/v2/orders/', [
-                    'client_code' => $cfg['client_code'] ?: 'riyansh_living',
-                    'order_details' => [
-                        'client_order_id' => $vendorOrder->sub_order_number,
-                        'order_value' => $vendorOrder->grand_total,
-                        'paid' => $isCod ? 'false' : 'true',
-                        'total_weight' => $weightGrams,
-                    ],
-                    'pickup_details' => [
-                        'name' => $vendorOrder->shop?->name ?? 'Artisan Studio',
-                        'address' => $vendorOrder->shop?->city ?? 'Indore',
-                        'city' => $vendorOrder->shop?->city ?? 'Indore',
-                        'pincode' => $originPin,
-                        'contact_number' => $vendorOrder->shop?->support_phone ?? '9203861341',
-                    ],
-                    'drop_details' => [
-                        'name' => $addr['recipient_name'] ?? 'Customer',
-                        'address' => $addr['address_line_1'] ?? '',
-                        'city' => $addr['city'] ?? '',
-                        'state' => $addr['state'] ?? '',
-                        'pincode' => $destPin,
-                        'contact_number' => $addr['phone'] ?? '',
-                    ],
-                ]);
-            if (! $resp->successful()) {
-                throw new RuntimeException('Shadowfax Live booking failed (HTTP ' . $resp->status() . '): ' . ($resp->json('message') ?? 'Check credentials.'));
+                ->withHeaders([
+                    'Authorization' => 'Token ' . $cfg['api_token'],
+                    'Accept' => 'application/json',
+                    'Content-Type' => 'application/json',
+                ])
+                ->post($cfg['base_url'] . '/api/v3/clients/orders/', $payload);
+
+            $data = $resp->json() ?: [];
+            if (! $resp->successful() || strcasecmp((string) ($data['message'] ?? ''), 'Failure') === 0) {
+                $errMsg = $this->extractShadowfaxError($data, $resp->status());
+                throw new RuntimeException('Shadowfax Forward booking failed: ' . $errMsg);
             }
-            $data = $resp->json();
-            $awb = (string) ($data['awb_number'] ?? $data['sfx_order_id'] ?? ('SFX-' . $vendorOrder->id . '-' . Str::upper(Str::random(5))));
+
+            $awb = (string) ($data['data']['awb_number'] ?? $data['awb_number'] ?? $data['sfx_order_id'] ?? ('SFX-' . $vendorOrder->id . '-' . Str::upper(Str::random(5))));
+            $labelUrl = $data['data']['label_url'] ?? $data['label_url'] ?? $this->fetchShadowfaxLabelUrl($cfg, $awb);
+
             return [
                 'awb' => $awb,
-                'external_id' => (string) ($data['sfx_order_id'] ?? $awb),
-                'tracking_url' => (string) ($data['track_url'] ?? "https://shadowfax360.in/track/{$awb}"),
+                'external_id' => (string) ($data['data']['sfx_order_id'] ?? $data['sfx_order_id'] ?? $data['data']['client_order_id'] ?? $awb),
+                'tracking_url' => (string) ($data['data']['track_url'] ?? $data['track_url'] ?? "https://shadowfax360.in/track/{$awb}"),
+                'label_url' => $labelUrl,
             ];
         }
 
@@ -1030,7 +1195,153 @@ class CourierService
             'awb' => $awb,
             'external_id' => (string) ($data['order_id'] ?? $data['shipment_id'] ?? $awb),
             'tracking_url' => "https://www.xpressbees.com/shipment/tracking?awbNo={$awb}",
+            'label_url' => is_string($data['label'] ?? $data['label_url'] ?? null) ? ($data['label'] ?? $data['label_url']) : null,
         ];
+    }
+
+    public function getShippingLabelData(VendorOrder $vendorOrder): array
+    {
+        $vendorOrder->loadMissing(['order.user', 'shop.vendorProfile', 'items.product', 'shipment']);
+        $shipment = $vendorOrder->shipment;
+        $order = $vendorOrder->order;
+        $shop = $vendorOrder->shop;
+        $addr = $order?->shipping_address_snapshot ?? [];
+        $dims = $this->resolveParcelDimensions($vendorOrder->items);
+
+        $weightGrams = (float) ($shipment?->weight_grams ?: max(100.0, (float) $vendorOrder->items->sum(
+            fn ($it) => $this->billableProductWeightGrams($it->product) * $it->quantity
+        )));
+        $billableKg = round(max(0.5, ceil((max(100.0, $weightGrams) / 1000) * 2) / 2), 2);
+
+        $courierLabelUrl = $shipment?->label_url;
+        if (! $courierLabelUrl && $shipment && ! empty($shipment->tracking_number)) {
+            $fetched = $this->fetchLiveCourierLabelUrl($shipment);
+            if ($fetched) {
+                $shipment->update(['label_url' => $fetched]);
+                $courierLabelUrl = $fetched;
+            }
+        }
+
+        $isCod = ($order?->payment_method ?? 'razorpay') === 'cod';
+
+        return [
+            'vendor_order_id' => $vendorOrder->id,
+            'sub_order_number' => $vendorOrder->sub_order_number,
+            'order_number' => $order?->order_number,
+            'invoice_number' => 'INV-' . str_pad((string) $vendorOrder->id, 5, '0', STR_PAD_LEFT),
+            'order_date' => ($order?->created_at ?? $vendorOrder->created_at)?->timezone('Asia/Kolkata')->format('d.m.Y'),
+            'invoice_date' => now('Asia/Kolkata')->format('d.m.Y'),
+            'status' => $vendorOrder->status,
+            'courier_partner' => $shipment?->courier_partner,
+            'courier_name' => $shipment?->courier_name ?: 'Awaiting Admin Courier',
+            'api_mode' => $shipment?->api_mode ?: 'testing',
+            'shipping_method' => $shipment?->shipping_method ?: ($order?->shipping_method ?? 'standard'),
+            'awb_number' => $shipment?->tracking_number ?: '',
+            'external_order_id' => $shipment?->external_order_id,
+            'tracking_url' => $shipment?->tracking_url,
+            'courier_label_url' => $courierLabelUrl,
+            'is_official_courier_pdf' => ! empty($courierLabelUrl),
+            'payment_mode' => $isCod ? 'COD' : 'PREPAID',
+            'cod_amount' => $isCod ? round((float) $vendorOrder->grand_total, 2) : 0.0,
+            'subtotal' => round((float) $vendorOrder->subtotal, 2),
+            'discount_amount' => round((float) $vendorOrder->discount_amount, 2),
+            'shipping_amount' => round((float) $vendorOrder->shipping_amount, 2),
+            'grand_total' => round((float) $vendorOrder->grand_total, 2),
+            'weight_grams' => round($weightGrams, 2),
+            'billable_weight_kg' => $billableKg,
+            'dimensions' => $dims,
+            'ship_from' => [
+                'name' => $shop?->name ?? 'Riyansh Studio',
+                'seller_name' => $shop?->vendorProfile?->full_name ?? $shop?->name ?? 'Seller',
+                'address' => $shop?->address ?: ($shop?->city ?: 'Indore'),
+                'city' => $shop?->city ?? 'Indore',
+                'state' => $shop?->state ?? 'Madhya Pradesh',
+                'pincode' => $this->sanitizePincode($shop?->pincode) ?? '452001',
+                'phone' => $this->sanitizePhone($shop?->support_phone ?? $shop?->contact_phone ?? '9203861341'),
+                'gstin' => $shop?->vendorProfile?->gstin ?? '',
+            ],
+            'ship_to' => [
+                'name' => (string) ($addr['recipient_name'] ?? $order?->user?->name ?? 'Customer'),
+                'address_line_1' => (string) ($addr['address_line_1'] ?? ''),
+                'address_line_2' => (string) ($addr['address_line_2'] ?? ''),
+                'city' => (string) ($addr['city'] ?? ''),
+                'state' => (string) ($addr['state'] ?? ''),
+                'pincode' => (string) ($addr['pincode'] ?? ''),
+                'phone' => (string) ($addr['phone'] ?? $order?->user?->phone ?? ''),
+            ],
+            'items' => $vendorOrder->items->map(fn ($it) => [
+                'sku' => (string) ($it->sku ?: ('SKU-' . $it->product_id)),
+                'name' => (string) $it->product_name,
+                'variant_label' => (string) ($it->variant_label ?? 'Standard'),
+                'hsn_code' => (string) ($it->product?->hsn_code ?: '4420'),
+                'quantity' => (int) $it->quantity,
+                'unit_price' => round((float) $it->unit_price, 2),
+                'line_total' => round((float) $it->line_total, 2),
+            ])->values()->all(),
+        ];
+    }
+
+    protected function fetchLiveCourierLabelUrl(Shipment $shipment): ?string
+    {
+        if (! $shipment->courier_partner || ! in_array($shipment->courier_partner, ['shadowfax', 'shiprocket'], true)) {
+            return null;
+        }
+
+        $cfg = $this->getProviderRuntimeConfig($shipment->courier_partner);
+        if ($shipment->courier_partner === 'shadowfax' && $cfg['api_token'] !== '' && $shipment->tracking_number) {
+            return $this->fetchShadowfaxLabelUrl($cfg, $shipment->tracking_number);
+        }
+
+        if ($shipment->courier_partner === 'shiprocket' && ($cfg['mode'] === 'live' || $cfg['api_token'] !== '') && $shipment->external_order_id) {
+            $token = $this->resolveShiprocketToken($cfg);
+            if ($token !== '') {
+                return $this->fetchShiprocketLabelUrl($cfg, $token, $shipment->external_order_id);
+            }
+        }
+
+        return null;
+    }
+
+    protected function fetchShadowfaxLabelUrl(array $cfg, string $awb): ?string
+    {
+        if ($awb === '' || $cfg['api_token'] === '') {
+            return null;
+        }
+        try {
+            $resp = Http::timeout(8)
+                ->withHeaders([
+                    'Authorization' => 'Token ' . $cfg['api_token'],
+                    'Accept' => 'application/json',
+                    'Content-Type' => 'application/json',
+                ])
+                ->post($cfg['base_url'] . '/api/client/generate_label/', [
+                    'awb_number' => $awb,
+                    'file_type' => 'pdf',
+                ]);
+            $url = $resp->json('data.label_url') ?? $resp->json('label_url');
+            return $resp->successful() && is_string($url) && $url !== '' ? $url : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    protected function fetchShiprocketLabelUrl(array $cfg, string $token, mixed $shipmentId): ?string
+    {
+        if (! $shipmentId || $token === '' || ! is_numeric($shipmentId)) {
+            return null;
+        }
+        try {
+            $resp = Http::timeout(8)
+                ->withToken($token)
+                ->acceptJson()
+                ->post($cfg['base_url'] . '/v1/external/courier/generate/label', [
+                    'shipment_id' => [(int) $shipmentId],
+                ]);
+            $url = $resp->json('label_url');
+            return $resp->successful() && is_string($url) && $url !== '' ? $url : null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     protected function saveProviderSettings(string $provider, array $data): void
@@ -1038,7 +1349,7 @@ class CourierService
         $prefix = $this->settingPrefix($provider);
         PlatformSetting::setValue("{$prefix}_enabled", ! empty($data['enabled']), 'boolean', 'courier', "{$provider} Enabled");
         PlatformSetting::setValue("{$prefix}_mode", $this->normalizeMode((string) ($data['mode'] ?? 'testing')), 'string', 'courier', "{$provider} API Mode");
-        PlatformSetting::setValue("{$prefix}_pickup_pincode", trim((string) ($data['pickup_pincode'] ?? '452001')), 'string', 'courier', "{$provider} Pickup Pincode");
+        PlatformSetting::setValue("{$prefix}_pickup_pincode", trim((string) (! empty($data['pickup_pincode']) ? $data['pickup_pincode'] : '452001')), 'string', 'courier', "{$provider} Pickup Pincode");
 
         foreach (['testing_url', 'live_url'] as $urlKey) {
             if (isset($data[$urlKey])) {
@@ -1058,14 +1369,23 @@ class CourierService
         }
 
         if ($provider === 'shadowfax') {
+            $mode = $this->normalizeMode((string) ($data['mode'] ?? PlatformSetting::getValue("{$prefix}_mode", 'testing')));
+            if (! empty($data['testing_token'])) {
+                PlatformSetting::setValue("{$prefix}_testing_token", Crypt::encryptString(trim((string) $data['testing_token'])), 'string', 'courier', 'Encrypted Shadowfax Testing Token');
+            }
+            if (! empty($data['live_token'])) {
+                $enc = Crypt::encryptString(trim((string) $data['live_token']));
+                PlatformSetting::setValue("{$prefix}_live_token", $enc, 'string', 'courier', 'Encrypted Shadowfax Production Token');
+                PlatformSetting::setValue("{$prefix}_api_token", $enc, 'string', 'courier', 'Encrypted Shadowfax API Token');
+            }
+            if (! empty($data['api_token']) && empty($data['testing_token']) && empty($data['live_token'])) {
+                $enc = Crypt::encryptString(trim((string) $data['api_token']));
+                $slotKey = $mode === 'testing' ? "{$prefix}_testing_token" : "{$prefix}_live_token";
+                PlatformSetting::setValue($slotKey, $enc, 'string', 'courier', "Encrypted Shadowfax {$mode} Token");
+                PlatformSetting::setValue("{$prefix}_api_token", $enc, 'string', 'courier', 'Encrypted Shadowfax API Token');
+            }
             if (array_key_exists('client_code', $data)) {
                 PlatformSetting::setValue("{$prefix}_client_code", trim((string) ($data['client_code'] ?? '')), 'string', 'courier', 'Shadowfax Client Code');
-            }
-            if (! empty($data['api_token'])) {
-                PlatformSetting::setValue("{$prefix}_api_token", Crypt::encryptString(trim((string) $data['api_token'])), 'string', 'courier', 'Encrypted Shadowfax API Token');
-            }
-            if (! empty($data['secret_key'])) {
-                PlatformSetting::setValue("{$prefix}_secret_key", Crypt::encryptString(trim((string) $data['secret_key'])), 'string', 'courier', 'Encrypted Shadowfax Secret Key');
             }
             return;
         }
@@ -1094,16 +1414,26 @@ class CourierService
         };
         $defaultLiveUrl = match ($provider) {
             'shiprocket' => 'https://apiv2.shiprocket.in',
-            'shadowfax' => 'https://shadowfax360.in',
+            'shadowfax' => 'https://dale.shadowfax.in',
             default => 'https://shipment.xpressbees.com/api',
         };
 
         $testingUrl = rtrim(trim((string) ($overrides['testing_url'] ?? PlatformSetting::getValue("{$prefix}_testing_url", $defaultTestingUrl))), '/');
         $liveUrl = rtrim(trim((string) ($overrides['live_url'] ?? PlatformSetting::getValue("{$prefix}_live_url", $defaultLiveUrl))), '/');
+        if ($provider === 'shadowfax' && ($liveUrl === '' || $liveUrl === 'https://shadowfax360.in')) {
+            $liveUrl = 'https://dale.shadowfax.in';
+        }
 
         if ($provider === 'shadowfax') {
-            $token = trim((string) (! empty($overrides['api_token']) ? $overrides['api_token'] : $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_api_token", ''))));
-            $secret = trim((string) (! empty($overrides['secret_key']) ? $overrides['secret_key'] : $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_secret_key", ''))));
+            $testingToken = trim((string) (! empty($overrides['testing_token']) ? $overrides['testing_token'] : $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_testing_token", ''))));
+            $liveToken = trim((string) (! empty($overrides['live_token']) ? $overrides['live_token'] : $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_live_token", ''))));
+            $legacyToken = trim((string) (! empty($overrides['api_token']) ? $overrides['api_token'] : $this->decryptSecret((string) PlatformSetting::getValue("{$prefix}_api_token", ''))));
+            if ($liveToken === '' && $legacyToken !== '') {
+                $liveToken = $legacyToken;
+            }
+            $activeToken = ! empty($overrides['api_token'])
+                ? trim((string) $overrides['api_token'])
+                : ($mode === 'live' ? $liveToken : ($testingToken ?: $legacyToken));
 
             return [
                 'provider' => 'shadowfax',
@@ -1111,11 +1441,11 @@ class CourierService
                 'enabled' => array_key_exists('enabled', $overrides) ? (bool) $overrides['enabled'] : (bool) PlatformSetting::getValue("{$prefix}_enabled", $defaultEnabled),
                 'mode' => $mode,
                 'base_url' => $mode === 'live' ? $liveUrl : $testingUrl,
-                'api_token' => $token,
-                'secret_key' => $secret,
-                'client_code' => trim((string) ($overrides['client_code'] ?? PlatformSetting::getValue("{$prefix}_client_code", ''))),
+                'api_token' => $activeToken,
+                'testing_token' => $testingToken,
+                'live_token' => $liveToken,
                 'pickup_pincode' => trim((string) ($overrides['pickup_pincode'] ?? PlatformSetting::getValue("{$prefix}_pickup_pincode", '452001'))),
-                'service_type' => trim((string) ($overrides['service_type'] ?? PlatformSetting::getValue("{$prefix}_service_type", 'forward'))),
+                'service_type' => trim((string) ($overrides['service_type'] ?? PlatformSetting::getValue("{$prefix}_service_type", 'Regular'))),
             ];
         }
 
@@ -1196,6 +1526,74 @@ class CourierService
     {
         $clean = preg_replace('/\D/', '', (string) $pin);
         return preg_match('/^[1-9][0-9]{5}$/', $clean) ? $clean : null;
+    }
+
+    protected function sanitizePhone(?string $phone): string
+    {
+        $digits = preg_replace('/\D/', '', (string) $phone);
+        if (strlen($digits) >= 10) {
+            return substr($digits, -10);
+        }
+
+        return '9203861341';
+    }
+
+    protected function testShadowfaxConnection(array $cfg, array $sampleRate): array
+    {
+        $pincodes = ($cfg['pickup_pincode'] ?: '452001') . ',110001';
+        $modeLabel = $cfg['mode'] === 'live' ? 'Production' : 'Testing';
+        $lastResp = null;
+
+        try {
+            foreach (['customer_delivery', 'seller_pickup'] as $service) {
+                $resp = Http::timeout(8)
+                    ->withHeaders(['Authorization' => 'Token ' . $cfg['api_token'], 'Accept' => 'application/json'])
+                    ->get($cfg['base_url'] . '/api/v1/clients/serviceability/', [
+                        'service' => $service,
+                        'pincodes' => $pincodes,
+                    ]);
+                $lastResp = $resp;
+                if ($resp->successful()) {
+                    return [
+                        'ok' => true,
+                        'provider' => 'shadowfax',
+                        'mode' => $cfg['mode'],
+                        'http_status' => $resp->status(),
+                        'message' => "Shadowfax {$modeLabel} API authenticated cleanly ({$cfg['base_url']}, service={$service}). Sample 1kg quote: ₹{$sampleRate['cost']}.",
+                        'sample_quote' => $sampleRate,
+                    ];
+                }
+            }
+
+            $data = $lastResp?->json() ?: [];
+            $detail = $this->extractShadowfaxError(is_array($data) ? $data : [], (int) ($lastResp?->status() ?? 400));
+
+            return [
+                'ok' => false,
+                'provider' => 'shadowfax',
+                'mode' => $cfg['mode'],
+                'http_status' => $lastResp?->status() ?? 400,
+                'message' => "Shadowfax {$modeLabel} API failed at {$cfg['base_url']}: {$detail}",
+            ];
+        } catch (Throwable $e) {
+            return [
+                'ok' => false,
+                'provider' => 'shadowfax',
+                'mode' => $cfg['mode'],
+                'message' => "Shadowfax {$modeLabel} connection failed: " . $e->getMessage(),
+            ];
+        }
+    }
+
+    protected function extractShadowfaxError(array $data, int $httpStatus): string
+    {
+        $details = $data['errors'] ?? $data['error'] ?? $data['detail'] ?? $data['message'] ?? null;
+        if (is_array($details)) {
+            $details = json_encode($details);
+        }
+        $text = trim((string) ($details ?: 'Check API Token & payload fields.'));
+
+        return "HTTP {$httpStatus} — {$text}";
     }
 
     protected function normalizeMode(string $mode): string
