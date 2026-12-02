@@ -70,7 +70,7 @@ class _TrackOrderScreenState extends State<TrackOrderScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Track Your Handcrafted Order', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  Text('Track Your Handcrafted Order', style: RiyanshTheme.serifHeading(19)),
                   const SizedBox(height: 6),
                   const Text(
                     'Enter Order #, Sub-Order #, or Courier AWB alongside your delivery PIN code, mobile number, or email.',

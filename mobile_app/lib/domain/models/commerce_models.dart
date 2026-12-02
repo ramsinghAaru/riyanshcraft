@@ -69,30 +69,84 @@ class CartSummary {
   }
 }
 
+class OrderItemSummary {
+  const OrderItemSummary({
+    required this.id,
+    required this.productName,
+    required this.quantity,
+    required this.lineTotal,
+    this.productId,
+    this.productSlug,
+    this.variantName,
+    this.imagePath,
+    this.unitPrice = 0.0,
+  });
+
+  final int id;
+  final int? productId;
+  final String? productSlug;
+  final String productName;
+  final String? variantName;
+  final String? imagePath;
+  final int quantity;
+  final double unitPrice;
+  final double lineTotal;
+
+  String get imageUrl => AppConfig.resolveMediaUrl(imagePath);
+
+  factory OrderItemSummary.fromJson(Map<String, dynamic> json) {
+    final product = json['product'] as Map<String, dynamic>?;
+    return OrderItemSummary(
+      id: parseInt(json['id']),
+      productId: json['product_id'] != null ? parseInt(json['product_id']) : null,
+      productSlug: product?['slug']?.toString(),
+      productName: (json['product_name'] ?? product?['name'] ?? 'Craft Item').toString(),
+      variantName: json['variant_name']?.toString(),
+      imagePath: json['image_path']?.toString(),
+      quantity: parseInt(json['quantity'], 1),
+      unitPrice: parseDouble(json['unit_price']),
+      lineTotal: parseDouble(json['line_total']),
+    );
+  }
+}
+
 class VendorOrderSummary {
   const VendorOrderSummary({
     required this.id,
     required this.subOrderNumber,
     required this.status,
     this.shopName,
+    this.courierName,
     this.trackingNumber,
     this.shipmentStatus,
     this.subtotal = 0.0,
     this.vendorNetAmount = 0.0,
     this.returnPayoutDeduction = 0.0,
     this.createdAt,
+    this.items = const [],
   });
 
   final int id;
   final String subOrderNumber;
   final String status;
   final String? shopName;
+  final String? courierName;
   final String? trackingNumber;
   final String? shipmentStatus;
   final double subtotal;
   final double vendorNetAmount;
   final double returnPayoutDeduction;
   final String? createdAt;
+  final List<OrderItemSummary> items;
+
+  static const List<String> stageLabels = [
+    'Placed',
+    'Confirmed',
+    'Packed',
+    'Shipped',
+    'Transit',
+    'Delivered',
+  ];
 
   int get stepIndex {
     final s = status.toLowerCase();
@@ -100,7 +154,7 @@ class VendorOrderSummary {
     if (s == 'delivered' || sh == 'delivered') return 5;
     if (sh == 'in_transit' || sh == 'out_for_delivery') return 4;
     if (s == 'shipped' || sh == 'shipped' || sh == 'picked_up') return 3;
-    if (s == 'processing') return 2;
+    if (s == 'processing' || sh == 'packed') return 2;
     if (s == 'confirmed') return 1;
     return 0;
   }
@@ -108,17 +162,23 @@ class VendorOrderSummary {
   factory VendorOrderSummary.fromJson(Map<String, dynamic> json) {
     final shop = json['shop'] as Map<String, dynamic>?;
     final shipment = json['shipment'] as Map<String, dynamic>?;
+    final rawItems = (json['items'] as List<dynamic>?) ?? const [];
     return VendorOrderSummary(
       id: parseInt(json['id']),
       subOrderNumber: (json['sub_order_number'] ?? '').toString(),
       status: (json['status'] ?? 'pending').toString(),
       shopName: shop?['name']?.toString(),
+      courierName: shipment?['courier_name']?.toString(),
       trackingNumber: shipment?['tracking_number']?.toString(),
       shipmentStatus: shipment?['status']?.toString(),
       subtotal: parseDouble(json['subtotal']),
       vendorNetAmount: parseDouble(json['vendor_net_amount']),
       returnPayoutDeduction: parseDouble(json['return_payout_deduction']),
       createdAt: json['created_at']?.toString(),
+      items: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(OrderItemSummary.fromJson)
+          .toList(),
     );
   }
 }

@@ -6,7 +6,7 @@ import 'package:riyansh_living_app/ui/core/widgets/product_card.dart';
 import 'package:riyansh_living_app/ui/core/widgets/theme_png_icon.dart';
 
 void main() {
-  testWidgets('ProductCard shows title, website sale price, MRP, and Free Shipping', (tester) async {
+  testWidgets('ProductCard shows title, website sale price, MRP, and Add/Buy/Wishlist icons', (tester) async {
     const product = ProductItem(
       id: 1,
       name: '4mm Cotton Macrame Wall Hanging',
@@ -25,12 +25,14 @@ void main() {
         theme: RiyanshTheme.buildLightTheme(),
         home: Scaffold(
           body: SizedBox(
-            height: 300,
+            height: 310,
             width: 190,
             child: ProductCard(
               product: product,
               onTap: () {},
               onAddToBag: () {},
+              onBuyNow: () {},
+              onToggleWishlist: () {},
             ),
           ),
         ),
@@ -39,8 +41,10 @@ void main() {
 
     expect(find.text('4mm Cotton Macrame Wall Hanging'), findsOneWidget);
     expect(find.text('₹720.00'), findsOneWidget);
-    expect(find.text('Free Shipping'), findsOneWidget);
-    expect(find.text('+ Bag'), findsOneWidget);
+    expect(find.text('Free Shipping (₹0)'), findsOneWidget);
+    expect(find.byIcon(Icons.shopping_bag_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.flash_on_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.favorite_border_rounded), findsOneWidget);
   });
 
   testWidgets('ThemePngIcon renders themed asset icon image', (tester) async {

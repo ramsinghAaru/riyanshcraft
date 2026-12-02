@@ -32,7 +32,7 @@ import { addItemsToGuestCart, recordRecentlyViewed } from '../utils/storefrontSt
 export default function ProductDetailPage() {
     const { slug } = useParams();
     const navigate = useNavigate();
-    const { user, platform, refreshCartCount, notify } = useAuth();
+    const { user, platform, refreshCartCount, notify, wishlistIds = [], toggleWishlist } = useAuth();
     const [product, setProduct] = useState(null);
     const [relatedProducts, setRelatedProducts] = useState([]);
     const [bundleItems, setBundleItems] = useState([]);
@@ -251,12 +251,7 @@ export default function ProductDetailPage() {
             navigate(`/login?redirect=/products/${slug}`);
             return;
         }
-        try {
-            const { data } = await api.post('/customer/wishlist/toggle', { product_id: product.id });
-            notify(data.message);
-        } catch {
-            notify('Could not update wishlist', 'error');
-        }
+        await toggleWishlist(product.id);
     };
 
     const handleReviewSubmit = async (e) => {
@@ -614,11 +609,15 @@ export default function ProductDetailPage() {
                             <button
                                 type="button"
                                 onClick={handleWishlistToggle}
-                                title="Save to Wishlist"
+                                title={wishlistIds.includes(product.id) ? 'Saved in Wishlist' : 'Save to Wishlist'}
                                 aria-label="Save to Wishlist"
-                                className="p-3.5 rounded border border-[#E9DFD0] bg-white text-[#765438] hover:border-[#10271D] hover:text-[#10271D] transition"
+                                className={`p-3.5 rounded border transition ${
+                                    wishlistIds.includes(product.id)
+                                        ? 'border-[#BA1A1A]/30 bg-[#FFF0EE] text-[#BA1A1A]'
+                                        : 'border-[#E9DFD0] bg-white text-[#765438] hover:border-[#10271D] hover:text-[#10271D]'
+                                }`}
                             >
-                                <Heart className="w-4 h-4" />
+                                <Heart className={`w-4 h-4 ${wishlistIds.includes(product.id) ? 'fill-[#BA1A1A]' : ''}`} />
                             </button>
                         </div>
                     )}
@@ -898,7 +897,7 @@ export default function ProductDetailPage() {
                             </Link>
                         )}
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                         {relatedProducts.map((rp) => (
                             <ProductCard key={rp.id} product={rp} />
                         ))}

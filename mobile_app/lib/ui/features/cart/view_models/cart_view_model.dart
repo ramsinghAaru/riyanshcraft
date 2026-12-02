@@ -25,7 +25,7 @@ class CartViewModel extends ChangeNotifier {
   WalletSummary _wallet = const WalletSummary();
   WalletSummary get wallet => _wallet;
 
-  String _paymentMethod = 'razorpay';
+  String _paymentMethod = 'cashfree';
   String get paymentMethod => _paymentMethod;
 
   bool _useWallet = false;
@@ -128,6 +128,25 @@ class CartViewModel extends ChangeNotifier {
         paymentMethod: _paymentMethod,
         couponCode: _couponCode,
         useWallet: _useWallet,
+      );
+    } finally {
+      _checkingOut = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> verifyOrderPayment({
+    required int orderId,
+    required String cashfreeOrderId,
+    String? cashfreePaymentId,
+  }) async {
+    _checkingOut = true;
+    notifyListeners();
+    try {
+      return await _repo.verifyOrderPayment(
+        orderId: orderId,
+        cashfreeOrderId: cashfreeOrderId,
+        cashfreePaymentId: cashfreePaymentId,
       );
     } finally {
       _checkingOut = false;

@@ -161,7 +161,7 @@ class PlatformSetting extends Model
         foreach ([
             'secret', 'token', 'password', 'api_key', 'webhook',
             'shiprocket_', 'xpressbees_', 'shadowfax_', 'storage_s3_',
-            'aws_', 'gemini', 'oauth', 'razorpay_', 'ollama_',
+            'aws_', 'gemini', 'oauth', 'cashfree_', 'ollama_',
         ] as $needle) {
             if (str_contains($k, $needle)) {
                 return true;

@@ -917,7 +917,7 @@ class AdminController extends Controller
             'origin_pincode' => ['required', 'string', 'regex:/^[1-9][0-9]{5}$/'],
             'destination_pincode' => ['required', 'string', 'regex:/^[1-9][0-9]{5}$/'],
             'weight_grams' => ['required', 'numeric', 'min:100'],
-            'payment_method' => ['nullable', 'in:razorpay,cod'],
+            'payment_method' => ['nullable', 'in:cashfree,cod'],
         ]);
 
         return response()->json(
@@ -925,7 +925,7 @@ class AdminController extends Controller
                 $validated['origin_pincode'],
                 $validated['destination_pincode'],
                 (float) $validated['weight_grams'],
-                $validated['payment_method'] ?? 'razorpay',
+                $validated['payment_method'] ?? 'cashfree',
                 true
             )
         );

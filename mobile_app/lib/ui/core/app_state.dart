@@ -38,6 +38,12 @@ class AppState extends ChangeNotifier {
   CartSummary get cart => _cart;
   int get cartCount => _cart.itemCount;
 
+  List<ProductItem> _wishlistItems = const [];
+  List<ProductItem> get wishlistItems => _wishlistItems;
+  Set<int> _wishlistIds = <int>{};
+  int get wishlistCount => _wishlistIds.length;
+  bool isWishlisted(int productId) => _wishlistIds.contains(productId);
+
   bool _initializing = true;
   bool get initializing => _initializing;
 
@@ -55,7 +61,10 @@ class AppState extends ChangeNotifier {
         _platform = home.platform;
       }
       if (_user != null) {
-        await refreshCart();
+        await Future.wait([
+          refreshCart(),
+          refreshWishlist(),
+        ]);
       }
     } finally {
       _initializing = false;
@@ -72,6 +81,8 @@ class AppState extends ChangeNotifier {
     _user = next;
     if (next == null) {
       _cart = const CartSummary();
+      _wishlistItems = const [];
+      _wishlistIds = <int>{};
     }
     notifyListeners();
   }
@@ -79,11 +90,48 @@ class AppState extends ChangeNotifier {
   Future<void> refreshSession() async {
     _user = await authRepo.restoreSession();
     if (_user != null) {
-      await refreshCart();
+      await Future.wait([
+        refreshCart(),
+        refreshWishlist(),
+      ]);
     } else {
       _cart = const CartSummary();
+      _wishlistItems = const [];
+      _wishlistIds = <int>{};
     }
     notifyListeners();
+  }
+
+  Future<void> refreshWishlist() async {
+    if (_user == null) {
+      _wishlistItems = const [];
+      _wishlistIds = <int>{};
+      notifyListeners();
+      return;
+    }
+    try {
+      final list = await customerRepo.fetchWishlist();
+      _wishlistItems = list;
+      _wishlistIds = list.map((p) => p.id).toSet();
+      notifyListeners();
+    } catch (_) {
+      // Ignore transient wishlist refresh errors
+    }
+  }
+
+  Future<bool?> toggleWishlist(int productId) async {
+    if (_user == null) return null;
+    final added = await customerRepo.toggleWishlist(productId);
+    final nextIds = Set<int>.from(_wishlistIds);
+    if (added) {
+      nextIds.add(productId);
+    } else {
+      nextIds.remove(productId);
+    }
+    _wishlistIds = nextIds;
+    notifyListeners();
+    await refreshWishlist();
+    return added;
   }
 
   Future<void> refreshCart() async {
@@ -109,6 +157,8 @@ class AppState extends ChangeNotifier {
     await authRepo.logout(allDevices: allDevices);
     _user = null;
     _cart = const CartSummary();
+    _wishlistItems = const [];
+    _wishlistIds = <int>{};
     notifyListeners();
   }
 }

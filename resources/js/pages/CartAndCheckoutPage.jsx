@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, ShieldCheck, Trash2 } from 'lucide-react';
 import api, { formatINR } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { launchRazorpayCheckout } from '../components/RazorpayHelper';
+import { launchCashfreeCheckout } from '../components/CashfreeHelper';
 import { applySeoMeta } from '../utils/seo';
 import {
     buildGuestCartSummary,
@@ -39,7 +39,7 @@ export default function CartAndCheckoutPage() {
 
     const [couponCode, setCouponCode] = useState('');
     const [couponDiscount, setCouponDiscount] = useState(0);
-    const [paymentMethod, setPaymentMethod] = useState('razorpay');
+    const [paymentMethod, setPaymentMethod] = useState('cashfree');
     const [shippingMethod, setShippingMethod] = useState('standard');
     const [courierPartner, setCourierPartner] = useState('');
     const [manualCourierPick, setManualCourierPick] = useState(false);
@@ -183,7 +183,7 @@ export default function CartAndCheckoutPage() {
     const potentialOnlineDiscount = cart.items.length > 0 && rawOnlineDiscount > 0
         ? Math.min(eligibleProductTotal, onlineDiscountMax > 0 ? Math.min(rawOnlineDiscount, onlineDiscountMax) : rawOnlineDiscount)
         : 0;
-    const onlineDiscount = paymentMethod === 'razorpay' ? potentialOnlineDiscount : 0;
+    const onlineDiscount = paymentMethod === 'cashfree' ? potentialOnlineDiscount : 0;
     const effectivePrepaidPct = eligibleProductTotal > 0 ? Math.round((potentialOnlineDiscount / eligibleProductTotal) * 1000) / 10 : 0;
 
     const grandTotal = cart.items.length === 0
@@ -208,7 +208,7 @@ export default function CartAndCheckoutPage() {
             .then(({ data }) => {
                 setCodRisk(data);
                 if (data && data.cod_allowed === false && paymentMethod === 'cod') {
-                    setPaymentMethod('razorpay');
+                    setPaymentMethod('cashfree');
                 }
             })
             .catch(() => {});
@@ -285,32 +285,74 @@ export default function CartAndCheckoutPage() {
         }
     };
 
-    const handleRazorpaySuccessAndRedirect = async (orderData, verifyPin) => {
-        launchRazorpayCheckout({
-            keyId: orderData.razorpay_key_id,
-            order: orderData.razorpay_order,
-            description: `RIYANSH LIVING Order ${orderData.order.order_number}`,
-            prefill: {
-                name: user?.name || guestForm.name,
-                email: user?.email || guestForm.email,
-                contact: user?.phone || guestForm.phone,
-            },
-            onSuccess: async (resp) => {
-                await api.post(`/customer/orders/${orderData.order.id}/verify-payment`, {
-                    razorpay_order_id: resp.razorpay_order_id,
-                    razorpay_payment_id: resp.razorpay_payment_id,
-                    razorpay_signature: resp.razorpay_signature,
-                });
-                refreshCartCount();
-                notify('Payment verified! Your multi-vendor order is confirmed.');
-                navigate(`/track-order?order=${encodeURIComponent(orderData.order.order_number)}&verify=${encodeURIComponent(verifyPin || '')}`);
-            },
-            onFailure: (msg) => {
-                notify(msg, 'error');
-                refreshCartCount();
-                navigate(user ? '/account' : `/track-order?order=${encodeURIComponent(orderData.order.order_number)}&verify=${encodeURIComponent(verifyPin || '')}`);
-            },
+    const verifyCashfreeOrderAndRedirect = async (orderId, orderNumber, cfOrderId, verifyPin, fallbackErrMsg = '') => {
+        try {
+            await api.post(`/customer/orders/${orderId}/verify-payment`, {
+                cashfree_order_id: cfOrderId,
+            });
+            sessionStorage.removeItem('rl_pending_cf_payment');
+            refreshCartCount();
+            refreshMe();
+            notify('Payment verified via Cashfree! Your multi-vendor order is confirmed.');
+            navigate(`/track-order?order=${encodeURIComponent(orderNumber)}&verify=${encodeURIComponent(verifyPin || '')}`);
+        } catch (err) {
+            sessionStorage.removeItem('rl_pending_cf_payment');
+            notify(fallbackErrMsg || err.response?.data?.message || 'Cashfree payment was not completed.', 'error');
+            refreshCartCount();
+            navigate(user ? '/account' : `/track-order?order=${encodeURIComponent(orderNumber)}&verify=${encodeURIComponent(verifyPin || '')}`);
+        }
+    };
+
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        const cfOrderIdParam = params.get('cf_order_id');
+        if (!cfOrderIdParam) return;
+        let pending = null;
+        try {
+            pending = JSON.parse(sessionStorage.getItem('rl_pending_cf_payment') || 'null');
+        } catch {
+            pending = null;
+        }
+        if (pending?.orderId && pending?.cfOrderId === cfOrderIdParam) {
+            verifyCashfreeOrderAndRedirect(pending.orderId, pending.orderNumber, cfOrderIdParam, pending.verifyPin);
+        }
+    }, []);
+
+    const handleCashfreeCheckoutAndRedirect = async (orderData, verifyPin) => {
+        const cfOrder = orderData.cashfree_order || {};
+        const cfOrderId = cfOrder.order_id || orderData.order?.cashfree_order_id || orderData.order?.order_number;
+        const sessionId = cfOrder.payment_session_id || orderData.order?.cashfree_payment_session_id;
+        const env = orderData.cashfree_env || cfOrder.environment || 'sandbox';
+
+        try {
+            sessionStorage.setItem('rl_pending_cf_payment', JSON.stringify({
+                orderId: orderData.order.id,
+                orderNumber: orderData.order.order_number,
+                cfOrderId,
+                verifyPin: verifyPin || '',
+            }));
+        } catch {
+            // Storage may be disabled in private browsing
+        }
+
+        const result = await launchCashfreeCheckout({
+            paymentSessionId: sessionId,
+            environment: env,
+            mode: cfOrder.mode,
+            redirectTarget: '_modal',
         });
+
+        if (result?.redirect) {
+            return;
+        }
+
+        await verifyCashfreeOrderAndRedirect(
+            orderData.order.id,
+            orderData.order.order_number,
+            cfOrderId,
+            verifyPin,
+            result?.error?.message || ''
+        );
     };
 
     const placeOrder = async () => {
@@ -359,7 +401,7 @@ export default function CartAndCheckoutPage() {
                     return;
                 }
 
-                await handleRazorpaySuccessAndRedirect(data, guestForm.pincode);
+                await handleCashfreeCheckoutAndRedirect(data, guestForm.pincode);
             } catch (err) {
                 notify(err.response?.data?.message || 'Guest checkout failed', 'error');
             } finally {
@@ -389,7 +431,7 @@ export default function CartAndCheckoutPage() {
                 use_wallet: useWallet,
             });
 
-            if (data.order?.payment_status === 'paid' && !data.razorpay_order) {
+            if (data.order?.payment_status === 'paid' && !data.cashfree_order) {
                 refreshCartCount();
                 refreshMe();
                 notify('Order confirmed & paid completely via Store Wallet!');
@@ -405,7 +447,7 @@ export default function CartAndCheckoutPage() {
                 return;
             }
 
-            await handleRazorpaySuccessAndRedirect(data, activeAddress?.pincode);
+            await handleCashfreeCheckoutAndRedirect(data, activeAddress?.pincode);
         } catch (err) {
             notify(err.response?.data?.message || 'Checkout failed', 'error');
         } finally {
@@ -755,10 +797,10 @@ export default function CartAndCheckoutPage() {
 
                             <div className="space-y-2">
                                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#765438]">Payment Method</div>
-                                <label className={`flex items-center justify-between gap-2 p-2.5 rounded border text-xs sm:text-sm cursor-pointer ${paymentMethod === 'razorpay' ? 'border-[#10271D] bg-[#FCF9F8]' : 'border-[#E9DFD0]'}`}>
+                                <label className={`flex items-center justify-between gap-2 p-2.5 rounded border text-xs sm:text-sm cursor-pointer ${paymentMethod === 'cashfree' ? 'border-[#10271D] bg-[#FCF9F8]' : 'border-[#E9DFD0]'}`}>
                                     <span className="flex items-center gap-2">
-                                        <input type="radio" checked={paymentMethod === 'razorpay'} onChange={() => setPaymentMethod('razorpay')} className="accent-[#10271D]" />
-                                        <span>Online Payment (UPI / Cards / NetBanking)</span>
+                                        <input type="radio" checked={paymentMethod === 'cashfree'} onChange={() => setPaymentMethod('cashfree')} className="accent-[#10271D]" />
+                                        <span>Cashfree Online Payment (UPI / Cards / NetBanking)</span>
                                     </span>
                                     {potentialOnlineDiscount > 0 && (
                                         <span className="shrink-0 rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-bold">
@@ -831,7 +873,7 @@ export default function CartAndCheckoutPage() {
                                 {paymentMethod === 'cod' && potentialOnlineDiscount > 0 && (
                                     <div className="rounded bg-[#CEE9D9]/45 border border-[#10271D]/15 px-3 py-2 text-[11px] text-[#10271D] flex items-center justify-between gap-2">
                                         <span>Switch to Online Payment to save <strong>{formatINR(potentialOnlineDiscount)}</strong> ({effectivePrepaidPct}% off product total).</span>
-                                        <button type="button" onClick={() => setPaymentMethod('razorpay')} className="shrink-0 font-bold underline">
+                                        <button type="button" onClick={() => setPaymentMethod('cashfree')} className="shrink-0 font-bold underline">
                                             Apply
                                         </button>
                                     </div>

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -48,59 +49,125 @@ class ApiClient {
     return uri.replace(queryParameters: query);
   }
 
+  static const Duration _requestTimeout = Duration(seconds: 20);
+
+  Future<Map<String, dynamic>> _send(Future<http.Response> Function() requestFn) async {
+    Object? lastError;
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final response = await requestFn().timeout(_requestTimeout);
+        return _decodeResponse(response);
+      } on TimeoutException catch (e) {
+        lastError = e;
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          continue;
+        }
+        throw const ApiException(
+          'Connection timed out while contacting riyanshliving.in. Please check your internet and try again.',
+        );
+      } on HandshakeException {
+        throw const ApiException(
+          'Secure HTTPS (SSL) connection to riyanshliving.in failed. Please ensure AutoSSL is enabled on cPanel.',
+        );
+      } on TlsException {
+        throw const ApiException(
+          'Secure HTTPS (SSL) connection to riyanshliving.in failed. Please ensure AutoSSL is enabled on cPanel.',
+        );
+      } on SocketException catch (e) {
+        lastError = e;
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          continue;
+        }
+        throw ApiException(_friendlySocketMessage(e.toString()));
+      } on http.ClientException catch (e) {
+        final text = e.toString();
+        if (text.contains('HandshakeException') || text.contains('CERTIFICATE_VERIFY_FAILED')) {
+          throw const ApiException(
+            'Secure HTTPS (SSL) connection to riyanshliving.in failed. Please ensure AutoSSL is enabled on cPanel.',
+          );
+        }
+        lastError = e;
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          continue;
+        }
+        throw ApiException(_friendlySocketMessage(text));
+      }
+    }
+    throw ApiException(_friendlySocketMessage(lastError?.toString() ?? ''));
+  }
+
+  String _friendlySocketMessage(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('errno = 101') || lower.contains('network is unreachable')) {
+      return 'Internet / server network is unreachable (Code 101). Turn Mobile Data or Wi-Fi OFF/ON (or disable Private DNS / try another network) and tap Retry.';
+    }
+    if (lower.contains('failed host lookup')) {
+      return 'Could not resolve riyanshliving.in. Please check your internet or DNS connection and tap Retry.';
+    }
+    return 'Unable to connect to riyanshliving.in right now. Please check your internet connection and tap Retry.';
+  }
+
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, String>? query,
   }) async {
-    final response = await _http.get(
-      _uri(path, query),
-      headers: await _buildHeaders(jsonBody: false),
-    );
-    return _decodeResponse(response);
+    return _send(() async {
+      return _http.get(
+        _uri(path, query),
+        headers: await _buildHeaders(jsonBody: false),
+      );
+    });
   }
 
   Future<Map<String, dynamic>> post(
     String path, {
     Map<String, dynamic>? body,
   }) async {
-    final response = await _http.post(
-      _uri(path),
-      headers: await _buildHeaders(),
-      body: jsonEncode(body ?? const <String, dynamic>{}),
-    );
-    return _decodeResponse(response);
+    return _send(() async {
+      return _http.post(
+        _uri(path),
+        headers: await _buildHeaders(),
+        body: jsonEncode(body ?? const <String, dynamic>{}),
+      );
+    });
   }
 
   Future<Map<String, dynamic>> put(
     String path, {
     Map<String, dynamic>? body,
   }) async {
-    final response = await _http.put(
-      _uri(path),
-      headers: await _buildHeaders(),
-      body: jsonEncode(body ?? const <String, dynamic>{}),
-    );
-    return _decodeResponse(response);
+    return _send(() async {
+      return _http.put(
+        _uri(path),
+        headers: await _buildHeaders(),
+        body: jsonEncode(body ?? const <String, dynamic>{}),
+      );
+    });
   }
 
   Future<Map<String, dynamic>> patch(
     String path, {
     Map<String, dynamic>? body,
   }) async {
-    final response = await _http.patch(
-      _uri(path),
-      headers: await _buildHeaders(),
-      body: jsonEncode(body ?? const <String, dynamic>{}),
-    );
-    return _decodeResponse(response);
+    return _send(() async {
+      return _http.patch(
+        _uri(path),
+        headers: await _buildHeaders(),
+        body: jsonEncode(body ?? const <String, dynamic>{}),
+      );
+    });
   }
 
   Future<Map<String, dynamic>> delete(String path) async {
-    final response = await _http.delete(
-      _uri(path),
-      headers: await _buildHeaders(jsonBody: false),
-    );
-    return _decodeResponse(response);
+    return _send(() async {
+      return _http.delete(
+        _uri(path),
+        headers: await _buildHeaders(jsonBody: false),
+      );
+    });
   }
 
   Future<Map<String, dynamic>> postMultipart(
@@ -110,20 +177,21 @@ class ApiClient {
     List<File> multiImages = const [],
     String multiImagesField = 'images[]',
   }) async {
-    final req = http.MultipartRequest('POST', _uri(path));
-    req.headers.addAll(await _buildHeaders(jsonBody: false));
-    req.fields.addAll(fields);
+    return _send(() async {
+      final req = http.MultipartRequest('POST', _uri(path));
+      req.headers.addAll(await _buildHeaders(jsonBody: false));
+      req.fields.addAll(fields);
 
-    for (final entry in files.entries) {
-      req.files.add(await http.MultipartFile.fromPath(entry.key, entry.value.path));
-    }
-    for (final img in multiImages) {
-      req.files.add(await http.MultipartFile.fromPath(multiImagesField, img.path));
-    }
+      for (final entry in files.entries) {
+        req.files.add(await http.MultipartFile.fromPath(entry.key, entry.value.path));
+      }
+      for (final img in multiImages) {
+        req.files.add(await http.MultipartFile.fromPath(multiImagesField, img.path));
+      }
 
-    final streamed = await req.send();
-    final response = await http.Response.fromStream(streamed);
-    return _decodeResponse(response);
+      final streamed = await req.send();
+      return http.Response.fromStream(streamed);
+    });
   }
 
   Map<String, dynamic> _decodeResponse(http.Response response) {

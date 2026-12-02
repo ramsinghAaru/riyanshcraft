@@ -39,17 +39,16 @@ class BrandAppBar extends StatelessWidget implements PreferredSizeWidget {
                   title ?? appState.platform.marketplaceName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: RiyanshTheme.forestGreen,
-                  ),
+                  style: RiyanshTheme.serifHeading(16, color: RiyanshTheme.forestGreen, weight: FontWeight.w700),
                 ),
-                const Text(
-                  'Handmade Indian Atelier',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
+                Text(
+                  appState.platform.headerBrandSubtitle.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    letterSpacing: 0.7,
+                    fontWeight: FontWeight.w700,
                     color: RiyanshTheme.terracotta,
                   ),
                 ),
@@ -60,7 +59,21 @@ class BrandAppBar extends StatelessWidget implements PreferredSizeWidget {
       ),
       actions: [
         IconButton(
-          icon: const ThemePngIcon('support', size: 24),
+          icon: Badge.count(
+            count: appState.wishlistCount,
+            isLabelVisible: appState.wishlistCount > 0,
+            backgroundColor: RiyanshTheme.forestGreen,
+            child: Icon(
+              appState.wishlistCount > 0 ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+              color: appState.wishlistCount > 0 ? RiyanshTheme.danger : RiyanshTheme.textPrimary,
+              size: 22,
+            ),
+          ),
+          tooltip: 'Curated Wishlist',
+          onPressed: () => context.push('/wishlist'),
+        ),
+        IconButton(
+          icon: const ThemePngIcon('support', size: 22),
           tooltip: 'Help Desk & FAQs',
           onPressed: () => context.push('/help-desk'),
         ),

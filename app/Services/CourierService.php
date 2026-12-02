@@ -238,7 +238,7 @@ class CourierService
             $cfg['pickup_pincode'] ?: '452001',
             '110001',
             1000.0,
-            'razorpay',
+            'cashfree',
             $cfg
         );
 
@@ -314,7 +314,7 @@ class CourierService
         }
     }
 
-    public function calculateQuotesForCart(Cart $cart, ?string $destinationPincode, string $paymentMethod = 'razorpay'): array
+    public function calculateQuotesForCart(Cart $cart, ?string $destinationPincode, string $paymentMethod = 'cashfree'): array
     {
         $cart->loadMissing(['items.product.shop', 'items.variant']);
         $cleanPin = $this->sanitizePincode($destinationPincode);
@@ -535,7 +535,7 @@ class CourierService
         string $originPincode,
         string $destinationPincode,
         float $weightGrams,
-        string $paymentMethod = 'razorpay',
+        string $paymentMethod = 'cashfree',
         bool $allowLiveExternalLookup = false
     ): array {
         $origin = $this->sanitizePincode($originPincode) ?? '452001';
@@ -619,7 +619,7 @@ class CourierService
         $weightGrams = max(100.0, (float) $vendorOrder->items->sum(
             fn ($it) => $this->billableProductWeightGrams($it->product) * $it->quantity
         ));
-        $paymentMethod = $vendorOrder->order?->payment_method ?? 'razorpay';
+        $paymentMethod = $vendorOrder->order?->payment_method ?? 'cashfree';
         $rate = $this->calculateProviderRouteRate($courierPartner, $originPin, $destPin, $weightGrams, $paymentMethod, $cfg);
 
         $now = Carbon::now('Asia/Kolkata');
@@ -1090,7 +1090,7 @@ class CourierService
         float $weightGrams
     ): array {
         $addr = $vendorOrder->order?->shipping_address_snapshot ?? [];
-        $isCod = ($vendorOrder->order?->payment_method ?? 'razorpay') === 'cod';
+        $isCod = ($vendorOrder->order?->payment_method ?? 'cashfree') === 'cod';
         $dims = $this->resolveParcelDimensions($vendorOrder->items);
 
         if ($provider === 'shiprocket') {
@@ -1320,7 +1320,7 @@ class CourierService
             }
         }
 
-        $isCod = ($order?->payment_method ?? 'razorpay') === 'cod';
+        $isCod = ($order?->payment_method ?? 'cashfree') === 'cod';
 
         return [
             'vendor_order_id' => $vendorOrder->id,

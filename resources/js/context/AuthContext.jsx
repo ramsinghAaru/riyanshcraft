@@ -8,6 +8,7 @@ export function AuthProvider({ children }) {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
     const [cartCount, setCartCount] = useState(0);
+    const [wishlistIds, setWishlistIds] = useState([]);
     const [platform, setPlatform] = useState({
         marketplace_name: 'RIYANSH LIVING',
         tagline: 'HOME DECOR • WOODEN CRAFTS • HANDMADE',
@@ -46,10 +47,49 @@ export function AuthProvider({ children }) {
         }
     }, []);
 
+    const refreshWishlist = useCallback(async () => {
+        if (!localStorage.getItem('rl_token')) {
+            setWishlistIds([]);
+            return;
+        }
+        try {
+            const { data } = await api.get('/customer/wishlist');
+            const ids = (data.wishlist || [])
+                .map((w) => Number(w.product_id || w.product?.id || 0))
+                .filter((id) => id > 0);
+            setWishlistIds(ids);
+        } catch {
+            setWishlistIds([]);
+        }
+    }, []);
+
+    const toggleWishlist = useCallback(async (productId) => {
+        if (!localStorage.getItem('rl_token')) {
+            notify('Sign in to save favorites to your wishlist.', 'error');
+            return null;
+        }
+        try {
+            const { data } = await api.post('/customer/wishlist/toggle', { product_id: productId });
+            const wishlisted = Boolean(data.wishlisted);
+            setWishlistIds((prev) => {
+                if (wishlisted) {
+                    return prev.includes(productId) ? prev : [...prev, productId];
+                }
+                return prev.filter((id) => id !== productId);
+            });
+            notify(data.message || (wishlisted ? 'Saved to wishlist.' : 'Removed from wishlist.'));
+            return wishlisted;
+        } catch {
+            notify('Could not update wishlist', 'error');
+            return null;
+        }
+    }, [notify]);
+
     const refreshMe = useCallback(async () => {
         const token = localStorage.getItem('rl_token');
         if (!token) {
             setUser(null);
+            setWishlistIds([]);
             setLoading(false);
             return null;
         }
@@ -57,15 +97,17 @@ export function AuthProvider({ children }) {
             const { data } = await api.get('/auth/me');
             setUser(data.user);
             refreshCartCount();
+            refreshWishlist();
             return data.user;
         } catch {
             localStorage.removeItem('rl_token');
             setUser(null);
+            setWishlistIds([]);
             return null;
         } finally {
             setLoading(false);
         }
-    }, [refreshCartCount]);
+    }, [refreshCartCount, refreshWishlist]);
 
     const refreshPlatform = useCallback(async () => {
         try {
@@ -104,6 +146,7 @@ export function AuthProvider({ children }) {
         }
 
         refreshCartCount();
+        refreshWishlist();
         return data.user;
     };
 
@@ -116,6 +159,7 @@ export function AuthProvider({ children }) {
         localStorage.removeItem('rl_token');
         setUser(null);
         setCartCount(0);
+        setWishlistIds([]);
     };
 
     const logoutAll = async () => {
@@ -128,6 +172,7 @@ export function AuthProvider({ children }) {
         localStorage.removeItem('rl_token');
         setUser(null);
         setCartCount(0);
+        setWishlistIds([]);
     };
 
     return (
@@ -138,6 +183,10 @@ export function AuthProvider({ children }) {
                 loading,
                 cartCount,
                 refreshCartCount,
+                wishlistIds,
+                wishlistCount: wishlistIds.length,
+                refreshWishlist,
+                toggleWishlist,
                 refreshMe,
                 login,
                 logout,

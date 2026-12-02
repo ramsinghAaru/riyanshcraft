@@ -254,7 +254,7 @@ class CustomerController extends Controller
         $validated = $request->validate([
             'pincode' => ['nullable', 'string', 'max:15'],
             'address_id' => ['nullable', 'integer'],
-            'payment_method' => ['nullable', 'in:razorpay,cod'],
+            'payment_method' => ['nullable', 'in:cashfree,cod'],
         ]);
 
         $pincode = $validated['pincode'] ?? null;
@@ -272,7 +272,7 @@ class CustomerController extends Controller
             $this->courierService->calculateQuotesForCart(
                 $cart,
                 $pincode,
-                $validated['payment_method'] ?? 'razorpay'
+                $validated['payment_method'] ?? 'cashfree'
             )
         );
     }
@@ -281,7 +281,7 @@ class CustomerController extends Controller
     {
         $validated = $request->validate([
             'address_id' => ['required', 'integer'],
-            'payment_method' => ['required', 'in:razorpay,cod'],
+            'payment_method' => ['required', 'in:cashfree,cod'],
             'shipping_method' => ['nullable', 'in:standard,express'],
             'courier_partner' => ['nullable', 'in:shiprocket,xpressbees_surface,shadowfax,studio_direct,standard,express'],
             'coupon_code' => ['nullable', 'string', 'max:50'],
@@ -316,9 +316,9 @@ class CustomerController extends Controller
     public function verifyOrderPayment(Request $request, int $orderId): JsonResponse
     {
         $validated = $request->validate([
-            'razorpay_order_id' => ['required', 'string'],
-            'razorpay_payment_id' => ['required', 'string'],
-            'razorpay_signature' => ['required', 'string'],
+            'cashfree_order_id' => ['required', 'string'],
+            'cashfree_payment_id' => ['nullable', 'string'],
+            'cashfree_signature' => ['nullable', 'string'],
         ]);
 
         $order = Order::where('user_id', $request->user()->id)->where('id', $orderId)->firstOrFail();
@@ -326,12 +326,12 @@ class CustomerController extends Controller
         try {
             $updated = $this->orderService->verifyOrderPayment(
                 $order,
-                $validated['razorpay_order_id'],
-                $validated['razorpay_payment_id'],
-                $validated['razorpay_signature']
+                $validated['cashfree_order_id'],
+                $validated['cashfree_payment_id'] ?? null,
+                $validated['cashfree_signature'] ?? null
             );
 
-            return response()->json(['message' => 'Order payment verified.', 'order' => $updated]);
+            return response()->json(['message' => 'Order payment verified via Cashfree.', 'order' => $updated]);
         } catch (Throwable $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -339,7 +339,12 @@ class CustomerController extends Controller
 
     public function orders(Request $request): JsonResponse
     {
-        $orders = Order::with(['vendorOrders.shop:id,name,slug', 'vendorOrders.items', 'vendorOrders.shipment', 'invoices'])
+        $orders = Order::with([
+            'vendorOrders.shop:id,name,slug',
+            'vendorOrders.items.product:id,slug,name,status,stock_quantity',
+            'vendorOrders.shipment',
+            'invoices',
+        ])
             ->where('user_id', $request->user()->id)
             ->latest()
             ->paginate(12);
@@ -349,12 +354,132 @@ class CustomerController extends Controller
 
     public function orderDetail(Request $request, int $id): JsonResponse
     {
-        $order = Order::with(['vendorOrders.shop:id,name,slug', 'vendorOrders.items', 'vendorOrders.shipment', 'invoices'])
+        $order = Order::with([
+            'vendorOrders.shop:id,name,slug',
+            'vendorOrders.items.product:id,slug,name,status,stock_quantity',
+            'vendorOrders.shipment',
+            'invoices',
+        ])
             ->where('user_id', $request->user()->id)
             ->where('id', $id)
             ->firstOrFail();
 
         return response()->json(['order' => $order]);
+    }
+
+    public function reorder(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'vendor_order_id' => ['nullable', 'integer'],
+            'clear_existing_cart' => ['nullable', 'boolean'],
+        ]);
+
+        $order = Order::with([
+            'vendorOrders.items.product.shop.vendorProfile',
+            'vendorOrders.items.variant',
+        ])
+            ->where('user_id', $request->user()->id)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $targetVendorOrders = ! empty($validated['vendor_order_id'])
+            ? $order->vendorOrders->where('id', (int) $validated['vendor_order_id'])
+            : $order->vendorOrders;
+
+        if ($targetVendorOrders->isEmpty()) {
+            return response()->json(['message' => 'No matching order items found to reorder.'], 404);
+        }
+
+        $cart = Cart::firstOrCreate(['user_id' => $request->user()->id]);
+        if (! empty($validated['clear_existing_cart'])) {
+            $cart->items()->delete();
+        }
+
+        $addedCount = 0;
+        $skippedItems = [];
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($targetVendorOrders, $cart, &$addedCount, &$skippedItems) {
+            foreach ($targetVendorOrders as $vo) {
+                foreach ($vo->items as $item) {
+                    $product = $item->product;
+                    if (! $product || $product->status !== 'active' || (int) $product->stock_quantity < 1) {
+                        $skippedItems[] = ($item->product_name ?: 'Item') . ' (out of stock or unavailable)';
+                        continue;
+                    }
+
+                    $access = $this->shopAccess->evaluateShopAccess($product->shop);
+                    if (! $access['allowed']) {
+                        $skippedItems[] = ($product->name ?: $item->product_name) . ' (atelier temporarily unavailable)';
+                        continue;
+                    }
+
+                    $variant = $item->variant;
+                    $variantId = null;
+                    if ($item->product_variant_id) {
+                        if (! $variant || (int) $variant->product_id !== (int) $product->id || ! $variant->is_active || (int) $variant->stock_quantity < 1) {
+                            $skippedItems[] = "{$product->name} ({$item->variant_name} unavailable)";
+                            continue;
+                        }
+                        $variantId = $variant->id;
+                    }
+
+                    $availableStock = $variant
+                        ? min((int) $product->stock_quantity, (int) $variant->stock_quantity)
+                        : (int) $product->stock_quantity;
+
+                    $existing = CartItem::where('cart_id', $cart->id)
+                        ->where('product_id', $product->id)
+                        ->where('product_variant_id', $variantId)
+                        ->first();
+
+                    $alreadyInCart = (int) ($existing?->quantity ?? 0);
+                    $remainingAllowance = max(0, min(50 - $alreadyInCart, $availableStock - $alreadyInCart));
+                    if ($remainingAllowance < 1) {
+                        $skippedItems[] = "{$product->name} (max stock already in bag)";
+                        continue;
+                    }
+
+                    $qtyToAdd = min(max(1, (int) $item->quantity), $remainingAllowance);
+
+                    if ($existing) {
+                        $existing->update([
+                            'quantity' => $alreadyInCart + $qtyToAdd,
+                            'custom_note' => $item->custom_note ?? $existing->custom_note,
+                        ]);
+                    } else {
+                        CartItem::create([
+                            'cart_id' => $cart->id,
+                            'product_id' => $product->id,
+                            'product_variant_id' => $variantId,
+                            'vendor_profile_id' => $product->vendor_profile_id,
+                            'quantity' => $qtyToAdd,
+                            'custom_note' => $item->custom_note,
+                        ]);
+                    }
+
+                    $addedCount++;
+                }
+            }
+        });
+
+        if ($addedCount === 0) {
+            return response()->json([
+                'message' => 'None of the items from this order are currently available to reorder.',
+                'added_count' => 0,
+                'skipped_items' => $skippedItems,
+            ], 422);
+        }
+
+        $msg = $skippedItems !== []
+            ? "{$addedCount} item(s) added to bag (" . count($skippedItems) . ' unavailable item(s) skipped).'
+            : "{$addedCount} item(s) added to bag from order {$order->order_number}!";
+
+        return response()->json([
+            'message' => $msg,
+            'added_count' => $addedCount,
+            'skipped_items' => $skippedItems,
+            ...$this->formatCart($cart->fresh(['items.product.images', 'items.product.shop', 'items.variant'])),
+        ]);
     }
 
     public function cancelOrder(Request $request, int $id): JsonResponse

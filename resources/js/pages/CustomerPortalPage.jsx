@@ -9,6 +9,7 @@ import {
     Package,
     PackageCheck,
     Printer,
+    RotateCcw,
     Search,
     ShieldCheck,
     ShoppingBag,
@@ -95,7 +96,7 @@ const stepRank = (voStatus, shStatus) => {
 export default function CustomerPortalPage() {
     const navigate = useNavigate();
     const location = useLocation();
-    const { user, loading: authLoading, logout, logoutAll, refreshCartCount, refreshMe, notify } = useAuth();
+    const { user, loading: authLoading, logout, logoutAll, refreshCartCount, refreshWishlist, refreshMe, notify } = useAuth();
     const [searchParams] = useSearchParams();
     const [tab, setTabState] = useState(() => resolveCustomerTabFromLocation(location.pathname, location.search));
 
@@ -136,7 +137,26 @@ export default function CustomerPortalPage() {
     const [ticketForm, setTicketForm] = useState({ subject: '', message: '' });
     const [returnTargetId, setReturnTargetId] = useState(null);
     const [returnReason, setReturnReason] = useState('');
+    const [reorderingKey, setReorderingKey] = useState(null);
     const [walletData, setWalletData] = useState({ wallet_balance: 0, referral_code: '', referral_bonus_amount: 100, transactions: [] });
+
+    const handleReorder = async (orderId, vendorOrderId = null) => {
+        const key = vendorOrderId ? `vo-${vendorOrderId}` : `ord-${orderId}`;
+        setReorderingKey(key);
+        try {
+            const { data } = await api.post(
+                `/customer/orders/${orderId}/reorder`,
+                vendorOrderId ? { vendor_order_id: vendorOrderId } : {}
+            );
+            refreshCartCount();
+            notify(data.message || 'Items added to your bag!');
+            navigate('/cart');
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to reorder right now.', 'error');
+        } finally {
+            setReorderingKey(null);
+        }
+    };
 
     const loadWallet = () => {
         if (!user) return;
@@ -226,9 +246,21 @@ export default function CustomerPortalPage() {
         try {
             await api.post('/customer/wishlist/toggle', { product_id: productId });
             setWishlist((prev) => prev.filter((item) => item.product_id !== productId && item.product?.id !== productId));
+            refreshWishlist?.();
             notify('Removed from your curated wishlist.');
         } catch {
             notify('Could not update wishlist', 'error');
+        }
+    };
+
+    const buyWishlistItemNow = async (product) => {
+        if (!product?.id) return;
+        try {
+            await api.post('/customer/cart', { product_id: product.id, quantity: 1 });
+            await refreshCartCount();
+            navigate('/cart');
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to proceed to checkout', 'error');
         }
     };
 
@@ -438,6 +470,21 @@ export default function CustomerPortalPage() {
                                                 </div>
                                             )}
                                             <div className="flex flex-wrap justify-end gap-2 pt-1">
+                                                <button
+                                                    type="button"
+                                                    disabled={reorderingKey === `ord-${order.id}`}
+                                                    onClick={() => handleReorder(order.id)}
+                                                    className="inline-flex items-center gap-1 rounded border border-[#10271D] bg-[#10271D] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-95 disabled:opacity-60"
+                                                >
+                                                    <RotateCcw className="w-3 h-3" />
+                                                    {reorderingKey === `ord-${order.id}` ? 'Adding...' : 'Buy Again'}
+                                                </button>
+                                                <Link
+                                                    to={`/track-order?order=${encodeURIComponent(order.order_number)}`}
+                                                    className="inline-flex items-center gap-1 rounded border border-[#E9DFD0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#10271D] hover:bg-[#FCF9F8]"
+                                                >
+                                                    <Truck className="w-3 h-3" /> Track
+                                                </Link>
                                                 {order.invoices?.length > 0 && (
                                                     <button
                                                         type="button"
@@ -519,10 +566,31 @@ export default function CustomerPortalPage() {
                                                             <div className="text-[10px] uppercase tracking-wider text-[#765438] font-semibold">Craft Items</div>
                                                             {vo.items?.map((it) => (
                                                                 <div key={it.id} className="flex justify-between gap-2 text-[#1B1C1C]">
-                                                                    <span className="truncate">{it.product_name} × {it.quantity}</span>
+                                                                    {it.product?.slug ? (
+                                                                        <Link to={`/products/${it.product.slug}`} className="truncate text-[#10271D] hover:underline font-medium">
+                                                                            {it.product_name}{it.variant_name ? ` (${it.variant_name})` : ''} × {it.quantity}
+                                                                        </Link>
+                                                                    ) : (
+                                                                        <span className="truncate">
+                                                                            {it.product_name}{it.variant_name ? ` (${it.variant_name})` : ''} × {it.quantity}
+                                                                        </span>
+                                                                    )}
                                                                     <span className="font-semibold shrink-0">{formatINR(it.line_total)}</span>
                                                                 </div>
                                                             ))}
+                                                            {(order.vendor_orders || []).length > 1 && (
+                                                                <div className="pt-1.5">
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={reorderingKey === `vo-${vo.id}`}
+                                                                        onClick={() => handleReorder(order.id, vo.id)}
+                                                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#10271D] hover:underline disabled:opacity-60"
+                                                                    >
+                                                                        <RotateCcw className="w-3 h-3" />
+                                                                        {reorderingKey === `vo-${vo.id}` ? 'Adding...' : 'Reorder this shipment'}
+                                                                    </button>
+                                                                </div>
+                                                            )}
                                                         </div>
                                                         <div className="space-y-1.5 border-t md:border-t-0 md:border-l border-[#F0EDED] md:pl-4 pt-2.5 md:pt-0">
                                                             <div className="text-[10px] uppercase tracking-wider text-[#765438] font-semibold">Courier Telemetry</div>
@@ -593,7 +661,7 @@ export default function CustomerPortalPage() {
                                     <Heart className="w-8 h-8 text-[#765438] mx-auto opacity-75" />
                                     <div className="font-serif text-xl font-semibold text-[#1B1C1C]">Your Curated Wishlist is Empty</div>
                                     <p className="text-xs text-[#424844]">Save your favourite handcrafted wooden &amp; macrame creations while browsing ateliers.</p>
-                                    <Link to="/shop" className="inline-block rounded-lg bg-[#10271D] text-white px-5 py-2 text-xs font-semibold">
+                                    <Link to="/marketplace" className="inline-block rounded-lg bg-[#10271D] text-white px-5 py-2 text-xs font-semibold">
                                         Discover Creations
                                     </Link>
                                 </div>
@@ -625,9 +693,17 @@ export default function CustomerPortalPage() {
                                                         type="button"
                                                         onClick={() => addWishlistToBag(prod)}
                                                         title="Add to Bag"
-                                                        className="inline-flex items-center gap-1 rounded-lg bg-[#10271D] text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-[#263D32]"
+                                                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#10271D] text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-[#263D32]"
                                                     >
-                                                        <ShoppingBag className="w-3.5 h-3.5" /> Bag
+                                                        <ShoppingBag className="w-3.5 h-3.5" /> Add
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => buyWishlistItemNow(prod)}
+                                                        title="Buy Now"
+                                                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#765438] text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-[#5F4026]"
+                                                    >
+                                                        Buy Now
                                                     </button>
                                                     <button
                                                         type="button"

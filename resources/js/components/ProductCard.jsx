@@ -6,7 +6,8 @@ import { useAuth } from '../context/AuthContext';
 
 export default function ProductCard({ product }) {
     const navigate = useNavigate();
-    const { user, refreshCartCount, notify, platform } = useAuth();
+    const { user, refreshCartCount, notify, platform, wishlistIds = [], toggleWishlist } = useAuth();
+    const isWishlisted = wishlistIds.includes(product.id);
     const image = product.images?.[0]?.image_path || product.category?.image_path || '/images/craft-placeholder.svg';
     const { hasSale, websiteSale: activePrice, websiteMrp, discountPct, activeEvent } = getWebsitePrices(product);
     const includeShippingInPrice = platform?.include_shipping_in_website_price !== false;
@@ -52,12 +53,7 @@ export default function ProductCard({ product }) {
             notify('Sign in to save favorites to your wishlist.', 'error');
             return;
         }
-        try {
-            const { data } = await api.post('/customer/wishlist/toggle', { product_id: product.id });
-            notify(data.message);
-        } catch {
-            notify('Could not update wishlist', 'error');
-        }
+        await toggleWishlist(product.id);
     };
 
     return (
@@ -90,9 +86,13 @@ export default function ProductCard({ product }) {
                 <button
                     onClick={handleWishlist}
                     aria-label="Wishlist"
-                    className="absolute top-3 right-3 h-8 w-8 rounded-full bg-white/95 text-[#1B1C1C] border border-[#E9DFD0] flex items-center justify-center hover:bg-[#10271D] hover:text-white hover:border-[#10271D] transition"
+                    className={`absolute top-3 right-3 h-8 w-8 rounded-full border flex items-center justify-center transition ${
+                        isWishlisted
+                            ? 'bg-[#FFF0EE] border-[#BA1A1A]/30 text-[#BA1A1A]'
+                            : 'bg-white/95 text-[#1B1C1C] border-[#E9DFD0] hover:bg-[#10271D] hover:text-white hover:border-[#10271D]'
+                    }`}
                 >
-                    <Heart className="w-3.5 h-3.5" />
+                    <Heart className={`w-3.5 h-3.5 ${isWishlisted ? 'fill-[#BA1A1A]' : ''}`} />
                 </button>
             </Link>
 

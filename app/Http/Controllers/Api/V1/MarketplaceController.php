@@ -218,7 +218,12 @@ class MarketplaceController extends Controller
             ], 403);
         }
 
-        $relatedProducts = Product::with(['images', 'shop:id,name,slug', 'category:id,name,slug'])
+        $relatedProducts = Product::with([
+            'images',
+            'variants' => fn ($q) => $q->where('is_active', true),
+            'shop:id,name,slug',
+            'category:id,name,slug',
+        ])
             ->where('status', 'active')
             ->where('id', '!=', $product->id)
             ->where(function ($q) use ($product) {
@@ -226,10 +231,31 @@ class MarketplaceController extends Controller
                     ->orWhere('shop_id', $product->shop_id);
             })
             ->whereHas('shop', fn ($sq) => $this->shopAccess->scopePublicActiveShops($sq))
+            ->orderByRaw('CASE WHEN stock_quantity > 0 THEN 0 ELSE 1 END')
             ->orderByDesc('is_featured')
             ->latest()
-            ->limit(4)
+            ->limit(6)
             ->get();
+
+        if ($relatedProducts->count() < 6) {
+            $excludeIds = $relatedProducts->pluck('id')->push($product->id)->all();
+            $fallbackRelated = Product::with([
+                'images',
+                'variants' => fn ($q) => $q->where('is_active', true),
+                'shop:id,name,slug',
+                'category:id,name,slug',
+            ])
+                ->where('status', 'active')
+                ->where('stock_quantity', '>', 0)
+                ->whereNotIn('id', $excludeIds)
+                ->whereHas('shop', fn ($sq) => $this->shopAccess->scopePublicActiveShops($sq))
+                ->orderByDesc('is_featured')
+                ->latest()
+                ->limit(6 - $relatedProducts->count())
+                ->get();
+
+            $relatedProducts = $relatedProducts->concat($fallbackRelated);
+        }
 
         $bundleItems = Product::with(['images', 'variants' => fn ($q) => $q->where('is_active', true), 'shop:id,name,slug', 'category:id,name,slug'])
             ->where('status', 'active')
@@ -509,7 +535,7 @@ class MarketplaceController extends Controller
             'product_id' => ['required', 'integer', 'exists:products,id'],
             'pincode' => ['required', 'string', 'regex:/^[1-9][0-9]{5}$/'],
             'quantity' => ['nullable', 'integer', 'min:1', 'max:50'],
-            'payment_method' => ['nullable', 'in:razorpay,cod'],
+            'payment_method' => ['nullable', 'in:cashfree,cod'],
         ]);
 
         $product = Product::with('shop')->findOrFail($validated['product_id']);
@@ -565,7 +591,7 @@ class MarketplaceController extends Controller
             (string) ($product->shop?->pincode ?? '452001'),
             $validated['pincode'],
             $weightGrams,
-            $validated['payment_method'] ?? 'razorpay',
+            $validated['payment_method'] ?? 'cashfree',
             false
         );
 
@@ -783,7 +809,7 @@ class MarketplaceController extends Controller
             'items.*.product_variant_id' => ['nullable', 'integer', 'exists:product_variants,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:50'],
             'pincode' => ['nullable', 'string', 'max:15'],
-            'payment_method' => ['nullable', 'in:razorpay,cod'],
+            'payment_method' => ['nullable', 'in:cashfree,cod'],
         ]);
 
         $items = $this->hydrateVirtualCartItems($validated['items']);
@@ -793,7 +819,7 @@ class MarketplaceController extends Controller
         $quotes = $this->courierService->calculateQuotesForCart(
             $virtualCart,
             $validated['pincode'] ?? null,
-            $validated['payment_method'] ?? 'razorpay'
+            $validated['payment_method'] ?? 'cashfree'
         );
 
         $subtotal = (float) $items->sum(fn ($it) => round($it->product->effectivePrice() + ($it->variant?->price_adjustment ?? 0), 2) * $it->quantity);
@@ -818,7 +844,7 @@ class MarketplaceController extends Controller
             'city' => ['required', 'string', 'max:100'],
             'state' => ['required', 'string', 'max:100'],
             'pincode' => ['required', 'string', 'max:15'],
-            'payment_method' => ['required', 'in:razorpay,cod'],
+            'payment_method' => ['required', 'in:cashfree,cod'],
             'shipping_method' => ['nullable', 'in:standard,express'],
             'courier_partner' => ['nullable', 'in:shiprocket,xpressbees_surface,shadowfax,studio_direct,standard,express'],
             'coupon_code' => ['nullable', 'string', 'max:50'],

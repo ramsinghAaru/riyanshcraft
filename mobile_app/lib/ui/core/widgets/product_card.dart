@@ -9,11 +9,17 @@ class ProductCard extends StatelessWidget {
     required this.product,
     required this.onTap,
     this.onAddToBag,
+    this.onBuyNow,
+    this.onToggleWishlist,
+    this.isWishlisted = false,
   });
 
   final ProductItem product;
   final VoidCallback onTap;
   final VoidCallback? onAddToBag;
+  final VoidCallback? onBuyNow;
+  final VoidCallback? onToggleWishlist;
+  final bool isWishlisted;
 
   @override
   Widget build(BuildContext context) {
@@ -31,7 +37,7 @@ class ProductCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AspectRatio(
-              aspectRatio: 1.08,
+              aspectRatio: 1.12,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -43,29 +49,9 @@ class ProductCard extends StatelessWidget {
                     )
                   else
                     _imagePlaceholder(),
-                  if (discountPct > 0)
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: RiyanshTheme.terracotta,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          '$discountPct% OFF',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
                   if (outOfStock)
                     Positioned(
-                      bottom: 8,
+                      top: 8,
                       left: 8,
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -74,8 +60,75 @@ class ProductCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: const Text(
-                          'Out of Stock',
-                          style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                          'OUT OF STOCK',
+                          style: TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    )
+                  else if (discountPct > 0)
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: RiyanshTheme.terracotta,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '$discountPct% OFF',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: RiyanshTheme.forestGreen,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          'ARTISAN MADE',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (onToggleWishlist != null)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Material(
+                        color: isWishlisted ? const Color(0xFFFFF0EE) : Colors.white.withValues(alpha: 0.94),
+                        shape: CircleBorder(
+                          side: BorderSide(
+                            color: isWishlisted ? RiyanshTheme.danger.withValues(alpha: 0.35) : RiyanshTheme.linenBorder,
+                          ),
+                        ),
+                        child: InkWell(
+                          onTap: onToggleWishlist,
+                          customBorder: const CircleBorder(),
+                          child: SizedBox(
+                            width: 30,
+                            height: 30,
+                            child: Icon(
+                              isWishlisted ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                              size: 16,
+                              color: isWishlisted ? RiyanshTheme.danger : RiyanshTheme.textPrimary,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -84,17 +137,18 @@ class ProductCard extends StatelessWidget {
             ),
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (product.shop?.name != null)
                       Text(
-                        product.shop!.name,
+                        product.shop!.name.toUpperCase(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 10,
+                          fontSize: 9.5,
+                          letterSpacing: 0.5,
                           fontWeight: FontWeight.w700,
                           color: RiyanshTheme.terracotta,
                         ),
@@ -104,74 +158,100 @@ class ProductCard extends StatelessWidget {
                       product.name,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: RiyanshTheme.textPrimary,
-                        height: 1.25,
-                      ),
+                      style: RiyanshTheme.serifHeading(13.5, height: 1.22),
                     ),
                     const Spacer(),
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Text(
-                          RiyanshTheme.formatInr(product.displayPrice),
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: RiyanshTheme.forestGreen,
-                          ),
-                        ),
-                        if (hasDiscount) ...[
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              RiyanshTheme.formatInr(product.displayMrp),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: RiyanshTheme.textMuted,
-                                decoration: TextDecoration.lineThrough,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        const Text(
-                          'Free Shipping',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: RiyanshTheme.forestAccent,
-                          ),
-                        ),
-                        if (onAddToBag != null && !outOfStock)
-                          InkWell(
-                            onTap: onAddToBag,
-                            borderRadius: BorderRadius.circular(6),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: RiyanshTheme.mintPill,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: const Text(
-                                '+ Bag',
-                                style: TextStyle(
-                                  fontSize: 10,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                RiyanshTheme.formatInr(product.displayPrice),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w700,
+                                  color: RiyanshTheme.terracotta,
+                                ),
+                              ),
+                              if (hasDiscount)
+                                Text(
+                                  RiyanshTheme.formatInr(product.displayMrp),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    color: RiyanshTheme.textMuted,
+                                    decoration: TextDecoration.lineThrough,
+                                  ),
+                                ),
+                              const Text(
+                                'Free Shipping (₹0)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
                                   color: RiyanshTheme.forestGreen,
                                 ),
                               ),
-                            ),
+                            ],
+                          ),
+                        ),
+                        if (!outOfStock && (onAddToBag != null || onBuyNow != null))
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (onAddToBag != null)
+                                Tooltip(
+                                  message: 'Add to Bag',
+                                  child: Material(
+                                    color: RiyanshTheme.forestGreen,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: InkWell(
+                                      onTap: onAddToBag,
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: const SizedBox(
+                                        width: 32,
+                                        height: 32,
+                                        child: Icon(
+                                          Icons.shopping_bag_outlined,
+                                          size: 16,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (onAddToBag != null && onBuyNow != null) const SizedBox(width: 5),
+                              if (onBuyNow != null)
+                                Tooltip(
+                                  message: 'Buy Now',
+                                  child: Material(
+                                    color: RiyanshTheme.terracotta,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: InkWell(
+                                      onTap: onBuyNow,
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: const SizedBox(
+                                        width: 32,
+                                        height: 32,
+                                        child: Icon(
+                                          Icons.flash_on_rounded,
+                                          size: 16,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                       ],
                     ),

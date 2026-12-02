@@ -14,7 +14,7 @@ import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
 export default function Layout({ children }) {
-    const { user, cartCount, logout, platform, notify } = useAuth();
+    const { user, cartCount, wishlistCount, logout, platform, notify } = useAuth();
     const [mobileOpen, setMobileOpen] = useState(false);
     const [searchText, setSearchText] = useState('');
     const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -126,10 +126,15 @@ export default function Layout({ children }) {
                     <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                         <Link
                             to="/account?tab=wishlist"
-                            className="p-2 rounded border border-transparent hover:border-[#E9DFD0] hover:bg-white text-[#1B1C1C] transition"
+                            className="relative p-2 rounded border border-transparent hover:border-[#E9DFD0] hover:bg-white text-[#1B1C1C] transition"
                             title="Curated Wishlist"
                         >
                             <Heart className="w-4 h-4 sm:w-5 sm:h-5" />
+                            {wishlistCount > 0 && (
+                                <span className="absolute -top-1 -right-1 bg-[#10271D] text-white text-[10px] font-bold h-4 min-w-4 px-1 rounded-full flex items-center justify-center">
+                                    {wishlistCount}
+                                </span>
+                            )}
                         </Link>
                         <Link
                             to="/cart"

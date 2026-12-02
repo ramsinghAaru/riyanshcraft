@@ -21,7 +21,7 @@ class SecurityHeadersMiddleware
         $response->headers->set('Cross-Origin-Resource-Policy', $request->is('storage/*') ? 'cross-origin' : 'same-site');
         $response->headers->set(
             'Permissions-Policy',
-            'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com")'
+            'camera=(), microphone=(), geolocation=(), payment=(self "https://sdk.cashfree.com" "https://payments.cashfree.com" "https://payments-test.cashfree.com")'
         );
 
         if ($request->isSecure()) {
@@ -42,16 +42,16 @@ class SecurityHeadersMiddleware
             $csp = implode('; ', [
                 "default-src 'self'",
                 "base-uri 'self'",
-                "form-action 'self'",
+                "form-action 'self' https://payments.cashfree.com https://payments-test.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com",
                 "frame-ancestors 'self'",
                 "object-src 'none'",
                 "img-src 'self' data: blob: https:",
                 "media-src 'self' blob: https:",
                 "font-src 'self' data: https://fonts.gstatic.com",
                 "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com{$devViteOrigins}",
-                "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com{$devViteOrigins}",
-                "connect-src 'self' https://riyanshliving.in https://www.riyanshliving.in https://api.razorpay.com https://lumberjack.razorpay.com{$devViteOrigins}",
-                "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com",
+                "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com{$devViteOrigins}",
+                "connect-src 'self' https://riyanshliving.in https://www.riyanshliving.in https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com{$devViteOrigins}",
+                "frame-src 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
             ]);
 
             $response->headers->set('Content-Security-Policy', $csp);

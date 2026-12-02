@@ -1,5 +1,6 @@
 import '../../domain/models/app_user.dart';
 import '../../domain/models/commerce_models.dart';
+import '../../domain/models/marketplace_models.dart';
 import '../services/api_client.dart';
 
 class CustomerRepository {
@@ -98,6 +99,17 @@ class CustomerRepository {
     });
   }
 
+  Future<Map<String, dynamic>> verifyOrderPayment({
+    required int orderId,
+    required String cashfreeOrderId,
+    String? cashfreePaymentId,
+  }) {
+    return _api.post('/customer/orders/$orderId/verify-payment', body: {
+      'cashfree_order_id': cashfreeOrderId,
+      if (cashfreePaymentId != null && cashfreePaymentId.isNotEmpty) 'cashfree_payment_id': cashfreePaymentId,
+    });
+  }
+
   Future<List<CustomerOrder>> fetchOrders() async {
     final json = await _api.get('/customer/orders');
     return ((json['data'] as List<dynamic>?) ?? const [])
@@ -108,6 +120,23 @@ class CustomerRepository {
 
   Future<void> cancelOrder(int orderId) async {
     await _api.post('/customer/orders/$orderId/cancel');
+  }
+
+  Future<({String message, int addedCount, List<String> skippedItems, CartSummary cart})> reorderOrder(
+    int orderId, {
+    int? vendorOrderId,
+  }) async {
+    final json = await _api.post('/customer/orders/$orderId/reorder', body: {
+      if (vendorOrderId != null) 'vendor_order_id': vendorOrderId,
+    });
+    return (
+      message: (json['message'] ?? 'Items added to bag.').toString(),
+      addedCount: ((json['added_count'] as num?) ?? 0).toInt(),
+      skippedItems: ((json['skipped_items'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      cart: CartSummary.fromJson(json),
+    );
   }
 
   Future<void> requestReturn({
@@ -122,6 +151,18 @@ class CustomerRepository {
   Future<WalletSummary> fetchWallet() async {
     final json = await _api.get('/customer/wallet');
     return WalletSummary.fromJson(json);
+  }
+
+  Future<List<ProductItem>> fetchWishlist() async {
+    final json = await _api.get('/customer/wishlist');
+    final raw = (json['wishlist'] as List<dynamic>?) ?? const [];
+    final items = <ProductItem>[];
+    for (final entry in raw) {
+      if (entry is Map<String, dynamic> && entry['product'] is Map<String, dynamic>) {
+        items.add(ProductItem.fromJson(entry['product'] as Map<String, dynamic>));
+      }
+    }
+    return items;
   }
 
   Future<bool> toggleWishlist(int productId) async {

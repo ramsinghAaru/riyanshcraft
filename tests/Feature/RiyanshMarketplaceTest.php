@@ -15,7 +15,7 @@ use App\Models\User;
 use App\Models\VendorOrder;
 use App\Models\VendorProfile;
 use App\Notifications\MarketplaceAlertNotification;
-use App\Services\RazorpayService;
+use App\Services\CashfreeService;
 use Carbon\Carbon;
 use Database\Seeders\PlatformSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -1015,7 +1015,7 @@ class RiyanshMarketplaceTest extends TestCase
         $this->assertSame('super-secret-s3-value-9988', $s3Cfg['secret']);
     }
 
-    public function test_online_payment_applies_prepaid_discount_only_on_razorpay_and_respects_admin_settings(): void
+    public function test_online_payment_applies_prepaid_discount_only_on_cashfree_and_respects_admin_settings(): void
     {
         $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
         $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
@@ -1062,7 +1062,7 @@ class RiyanshMarketplaceTest extends TestCase
         $this->assertSame(0.0, (float) $codRes->json('order.discount_total'));
         $this->assertSame(2000.0, (float) $codRes->json('order.grand_total'));
 
-        // 3. Razorpay Online Payment order gets 5% off product subtotal only (2000 -> 100 off; Free ₹0 shipping => 1900)
+        // 3. Cashfree Online Payment order gets 5% off product subtotal only (2000 -> 100 off; Free ₹0 shipping => 1900)
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
             'product_id' => $product->id,
             'quantity' => 2,
@@ -1070,14 +1070,15 @@ class RiyanshMarketplaceTest extends TestCase
 
         $onlineRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
             'shipping_method' => 'standard',
         ])->assertCreated();
 
         $this->assertSame(100.0, (float) $onlineRes->json('order.online_payment_discount'));
         $this->assertSame(100.0, (float) $onlineRes->json('order.discount_total'));
         $this->assertSame(1900.0, (float) $onlineRes->json('order.grand_total'));
-        $this->assertSame(190000, (int) $onlineRes->json('razorpay_order.amount'));
+        $this->assertSame(1900.0, (float) $onlineRes->json('cashfree_order.order_amount'));
+        $this->assertNotEmpty($onlineRes->json('cashfree_order.payment_session_id'));
 
         // 4. Super Admin updates online payment discount to 10% capped at ₹150
         $this->actingAs($admin)->putJson('/api/v1/admin/settings', [
@@ -1094,7 +1095,7 @@ class RiyanshMarketplaceTest extends TestCase
 
         $cappedRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
             'shipping_method' => 'standard',
         ])->assertCreated();
 
@@ -1124,11 +1125,11 @@ class RiyanshMarketplaceTest extends TestCase
 
         $vendorPrepaidOrd = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
             'shipping_method' => 'standard',
         ])->assertCreated();
 
-        // 12% of 1000 = 120 off on prepaid Razorpay order
+        // 12% of 1000 = 120 off on prepaid Cashfree order
         $this->assertSame(120.0, (float) $vendorPrepaidOrd->json('order.online_payment_discount'));
 
         // Vendor setting 0% explicitly disables prepaid discount on that product even if global default is 10%
@@ -1144,7 +1145,7 @@ class RiyanshMarketplaceTest extends TestCase
 
         $zeroPrepaidOrd = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
             'shipping_method' => 'standard',
         ])->assertCreated();
 
@@ -1265,7 +1266,7 @@ class RiyanshMarketplaceTest extends TestCase
 
         $bothQuote = $this->actingAs($customer)->postJson('/api/v1/customer/shipping-quotes', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
         ])->assertOk()
             ->assertJsonPath('pincode', '110001')
             ->assertJsonPath('recommended_courier', 'xpressbees_surface');
@@ -1277,7 +1278,7 @@ class RiyanshMarketplaceTest extends TestCase
         // Selecting Shiprocket instead of XpressBees changes shipping cost at checkout cleanly
         $srOrderRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
             'courier_partner' => 'shiprocket',
         ])->assertCreated();
 
@@ -2673,10 +2674,10 @@ class RiyanshMarketplaceTest extends TestCase
             'payment_method' => 'cod',
         ])->assertStatus(422);
 
-        // Online Razorpay prepaid still succeeds even when COD is blocked!
+        // Online Cashfree prepaid still succeeds even when COD is blocked!
         $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
         ])->assertCreated();
     }
 
@@ -3043,7 +3044,7 @@ class RiyanshMarketplaceTest extends TestCase
             $extraProd->update(['regular_price' => 199, 'sale_price' => 109]);
             $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $extraProd->id, 'quantity' => 1])->assertOk();
         }
-        $ord1 = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', ['address_id' => $address->id, 'payment_method' => 'razorpay'])->assertCreated();
+        $ord1 = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', ['address_id' => $address->id, 'payment_method' => 'cashfree'])->assertCreated();
         $voId1 = (int) $ord1->json('order.vendor_orders.0.id');
 
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $p2->id, 'quantity' => 1])->assertOk();
@@ -3537,7 +3538,7 @@ class RiyanshMarketplaceTest extends TestCase
 
         $this->postJson('/api/v1/marketplace/guest-shipping-quotes', [
             'pincode' => '400001',
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ])->assertOk();
 
@@ -3597,7 +3598,7 @@ class RiyanshMarketplaceTest extends TestCase
 
         $ord1Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
             'shipping_method' => 'standard',
             'subtotal' => 1,
             'grand_total' => 1,
@@ -3606,7 +3607,7 @@ class RiyanshMarketplaceTest extends TestCase
         ])->assertCreated();
 
         $order1Id = (int) $ord1Res->json('order.id');
-        $rzpOrder1Id = (string) $ord1Res->json('order.razorpay_order_id');
+        $cfOrder1Id = (string) $ord1Res->json('order.cashfree_order_id');
         $this->assertEquals(1000.0, (float) $ord1Res->json('order.subtotal'));
         $this->assertEquals(0.0, (float) $ord1Res->json('order.wallet_amount_used'));
         $this->assertNotEquals(999.0, (float) $ord1Res->json('order.discount_total'));
@@ -3614,19 +3615,19 @@ class RiyanshMarketplaceTest extends TestCase
 
         // Forged payment signature fails
         $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order1Id}/verify-payment", [
-            'razorpay_order_id' => $rzpOrder1Id,
-            'razorpay_payment_id' => 'pay_forged_123',
-            'razorpay_signature' => 'invalid_sig_abc',
+            'cashfree_order_id' => $cfOrder1Id,
+            'cashfree_payment_id' => 'cf_pay_forged_123',
+            'cashfree_signature' => 'invalid_sig_abc',
         ])->assertStatus(422);
 
-        // Valid signature settles Order 1
-        $razorpaySvc = app(RazorpayService::class);
-        $sharedPaymentId = 'pay_real_shared_001';
-        $sig1 = $razorpaySvc->generatePaymentSignature($rzpOrder1Id, $sharedPaymentId);
+        // Valid verification settles Order 1 via Cashfree
+        $cashfreeSvc = app(CashfreeService::class);
+        $sharedPaymentId = 'cf_pay_real_shared_001';
+        $sig1 = $cashfreeSvc->generateTestSignature($cfOrder1Id, $sharedPaymentId);
         $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order1Id}/verify-payment", [
-            'razorpay_order_id' => $rzpOrder1Id,
-            'razorpay_payment_id' => $sharedPaymentId,
-            'razorpay_signature' => $sig1,
+            'cashfree_order_id' => $cfOrder1Id,
+            'cashfree_payment_id' => $sharedPaymentId,
+            'cashfree_signature' => $sig1,
         ])->assertOk()
             ->assertJsonPath('order.payment_status', 'paid');
 
@@ -3638,17 +3639,17 @@ class RiyanshMarketplaceTest extends TestCase
 
         $ord2Res = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
-            'payment_method' => 'razorpay',
+            'payment_method' => 'cashfree',
         ])->assertCreated();
 
         $order2Id = (int) $ord2Res->json('order.id');
-        $rzpOrder2Id = (string) $ord2Res->json('order.razorpay_order_id');
-        $sig2 = $razorpaySvc->generatePaymentSignature($rzpOrder2Id, $sharedPaymentId);
+        $cfOrder2Id = (string) $ord2Res->json('order.cashfree_order_id');
+        $sig2 = $cashfreeSvc->generateTestSignature($cfOrder2Id, $sharedPaymentId);
 
         $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order2Id}/verify-payment", [
-            'razorpay_order_id' => $rzpOrder2Id,
-            'razorpay_payment_id' => $sharedPaymentId,
-            'razorpay_signature' => $sig2,
+            'cashfree_order_id' => $cfOrder2Id,
+            'cashfree_payment_id' => $sharedPaymentId,
+            'cashfree_signature' => $sig2,
         ])->assertStatus(422);
 
         // 4. Another customer cannot cancel Customer 1's order; Customer 1 cannot double-cancel to inflate stock
@@ -3666,9 +3667,9 @@ class RiyanshMarketplaceTest extends TestCase
 
         // Payment verification on a cancelled order is rejected
         $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$order2Id}/verify-payment", [
-            'razorpay_order_id' => $rzpOrder2Id,
-            'razorpay_payment_id' => 'pay_fresh_after_cancel',
-            'razorpay_signature' => $razorpaySvc->generatePaymentSignature($rzpOrder2Id, 'pay_fresh_after_cancel'),
+            'cashfree_order_id' => $cfOrder2Id,
+            'cashfree_payment_id' => 'cf_pay_fresh_after_cancel',
+            'cashfree_signature' => $cashfreeSvc->generateTestSignature($cfOrder2Id, 'cf_pay_fresh_after_cancel'),
         ])->assertStatus(422);
 
         // 5. Vendor cannot revert delivered or cancelled vendor orders back to confirmed/processing
@@ -3682,5 +3683,77 @@ class RiyanshMarketplaceTest extends TestCase
         $this->actingAs($vendorUser)->patchJson("/api/v1/vendor/orders/{$vo2->id}/status", [
             'status' => 'processing',
         ])->assertStatus(422);
+    }
+
+    public function test_order_reorder_flow_and_product_detail_related_products(): void
+    {
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $cat = Category::firstOrFail();
+
+        $pMain = $this->createActiveProductForVendor($vendor, $cat, 'REL-MAIN-01', 'Carved Mango Wood Tray');
+        $pRel1 = $this->createActiveProductForVendor($vendor, $cat, 'REL-SUB-01', 'Brass Inlay Coaster Set');
+        $pRel2 = $this->createActiveProductForVendor($vendor, $cat, 'REL-SUB-02', 'Macrame Hanging Mirror');
+        $pOutLater = $this->createActiveProductForVendor($vendor, $cat, 'REORD-OUT-01', 'Limited Brass Urli');
+        $pMain->update(['stock_quantity' => 8]);
+        $pOutLater->update(['stock_quantity' => 2]);
+
+        // 1. Product detail returns related_products excluding current product
+        $detailRes = $this->getJson("/api/v1/marketplace/products/{$pMain->slug}")
+            ->assertOk();
+        $relatedIds = collect($detailRes->json('related_products'))->pluck('id')->all();
+        $this->assertNotContains($pMain->id, $relatedIds);
+        $this->assertContains($pRel1->id, $relatedIds);
+        $this->assertContains($pRel2->id, $relatedIds);
+
+        // 2. Customer creates an order with 2 products, then one goes out of stock later
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'label' => 'Home',
+            'recipient_name' => 'Karan Mehta',
+            'phone' => '9893044556',
+            'address_line_1' => '45 Palasia Square',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart/bulk', [
+            'items' => [
+                ['product_id' => $pMain->id, 'quantity' => 2],
+                ['product_id' => $pOutLater->id, 'quantity' => 1],
+            ],
+        ])->assertOk();
+
+        $ordRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cashfree',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+        $orderId = (int) $ordRes->json('order.id');
+
+        // Orders API exposes product slug for linking back from order history
+        $this->actingAs($customer)->getJson('/api/v1/customer/orders')
+            ->assertOk()
+            ->assertJsonPath('data.0.vendor_orders.0.items.0.product.slug', $pMain->slug);
+
+        // Mark second item out of stock after original purchase
+        $pOutLater->update(['stock_quantity' => 0]);
+
+        // 3. Reorder adds available item cleanly & reports skipped out-of-stock item
+        $reorderRes = $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$orderId}/reorder")
+            ->assertOk()
+            ->assertJsonPath('added_count', 1)
+            ->assertJsonPath('item_count', 2);
+
+        $this->assertCount(1, $reorderRes->json('skipped_items'));
+        $this->assertSame($pMain->id, (int) $reorderRes->json('items.0.product_id'));
+
+        // If ALL ordered items become unavailable, reorder returns 422 cleanly
+        $pMain->update(['status' => 'paused']);
+        $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$orderId}/reorder")
+            ->assertStatus(422)
+            ->assertJsonPath('added_count', 0);
     }
 }

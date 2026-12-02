@@ -30,7 +30,7 @@ class OrderService
 {
     public function __construct(
         protected ShopAccessService $shopAccess,
-        protected RazorpayService $razorpay,
+        protected CashfreeService $cashfree,
         protected CourierService $courierService
     ) {}
 
@@ -170,7 +170,7 @@ class OrderService
     public function createOrderFromCart(
         User $customer,
         CustomerAddress $address,
-        string $paymentMethod = 'razorpay',
+        string $paymentMethod = 'cashfree',
         ?string $couponCode = null,
         ?string $customerNotes = null,
         string $shippingMethod = 'standard',
@@ -205,7 +205,7 @@ class OrderService
         User $customer,
         CustomerAddress $address,
         Collection $items,
-        string $paymentMethod = 'razorpay',
+        string $paymentMethod = 'cashfree',
         ?string $couponCode = null,
         ?string $customerNotes = null,
         string $shippingMethod = 'standard',
@@ -319,7 +319,7 @@ class OrderService
             // Uses vendor-configured per-product prepaid_discount_percent (or platform default if unset)
             $onlineDiscount = 0.0;
             $onlineDiscountMax = max(0.0, (float) PlatformSetting::getValue('online_payment_discount_max', 500.0));
-            if ($paymentMethod === 'razorpay' && $orderSubtotal > 0) {
+            if ($paymentMethod === 'cashfree' && $orderSubtotal > 0) {
                 $eligibleProductTotal = max(0.0, round($orderSubtotal - $couponDiscount, 2));
                 $couponFactor = $orderSubtotal > 0 ? max(0.0, $eligibleProductTotal / $orderSubtotal) : 1.0;
 
@@ -424,13 +424,28 @@ class OrderService
             }
 
             $paidFullyByWallet = $netPayable <= 0;
-            $rzpOrder = null;
-            if ($paymentMethod === 'razorpay' && $netPayable > 0) {
-                $rzpOrder = $this->razorpay->createOrder($netPayable, $orderNumber, [
-                    'scope' => 'customer_order',
-                    'order_number' => $orderNumber,
-                    'customer_id' => (string) $customer->id,
-                ]);
+            $cfOrder = null;
+            if ($paymentMethod === 'cashfree' && $netPayable > 0) {
+                $appBaseUrl = rtrim((string) config('app.url', ''), '/');
+                $cfOrder = $this->cashfree->createOrder(
+                    $netPayable,
+                    $orderNumber,
+                    [
+                        'id' => 'cust_' . $customer->id,
+                        'name' => $address->recipient_name ?: $customer->name,
+                        'email' => $customer->email,
+                        'phone' => $address->phone ?: $customer->phone,
+                    ],
+                    [
+                        'return_url' => $appBaseUrl !== '' ? "{$appBaseUrl}/cart?cf_order_id={order_id}" : '',
+                        'notify_url' => $appBaseUrl !== '' ? "{$appBaseUrl}/api/v1/webhooks/cashfree" : '',
+                    ],
+                    [
+                        'scope' => 'customer_order',
+                        'order_number' => $orderNumber,
+                        'customer_id' => (string) $customer->id,
+                    ]
+                );
             }
 
             $order = Order::create([
@@ -452,7 +467,8 @@ class OrderService
                 'payment_status' => $paidFullyByWallet ? 'paid' : ($paymentMethod === 'cod' ? 'cod_pending' : 'pending'),
                 'order_status' => $paidFullyByWallet ? 'confirmed' : 'pending',
                 'paid_at' => $paidFullyByWallet ? $now : null,
-                'razorpay_order_id' => $rzpOrder['id'] ?? null,
+                'cashfree_order_id' => $cfOrder['order_id'] ?? null,
+                'cashfree_payment_session_id' => $cfOrder['payment_session_id'] ?? null,
                 'shipping_address_snapshot' => [
                     'recipient_name' => $address->recipient_name,
                     'phone' => $address->phone,
@@ -533,7 +549,7 @@ class OrderService
                         'custom_note' => $item->custom_note,
                     ]);
 
-                    // Reserve stock cleanly for COD immediately; for Razorpay we also decrement safely inside transaction
+                    // Reserve stock cleanly for COD and Cashfree prepaid orders inside transaction
                     if ($item->variant) {
                         $item->variant->decrement('stock_quantity', $item->quantity);
                     } else {
@@ -569,20 +585,25 @@ class OrderService
 
             return [
                 'order' => $order->load('vendorOrders.items', 'vendorOrders.shop'),
-                'razorpay_order' => $rzpOrder,
-                'razorpay_key_id' => $this->razorpay->keyId() ?: (app()->environment('local', 'testing') ? 'rzp_test_local_key' : ''),
+                'cashfree_order' => $cfOrder,
+                'cashfree_env' => $this->cashfree->environment(),
             ];
         });
     }
 
-    public function verifyOrderPayment(Order $order, string $razorpayOrderId, string $razorpayPaymentId, string $signature): Order
-    {
-        $razorpayOrderId = trim($razorpayOrderId);
-        $razorpayPaymentId = trim($razorpayPaymentId);
-        $signature = trim($signature);
+    public function verifyOrderPayment(
+        Order $order,
+        string $cashfreeOrderId,
+        ?string $cashfreePaymentId = null,
+        ?string $signature = null,
+        bool $trustedWebhookVerified = false
+    ): Order {
+        $cashfreeOrderId = trim($cashfreeOrderId);
+        $cashfreePaymentId = trim((string) $cashfreePaymentId);
+        $signature = trim((string) $signature);
 
-        if ($order->payment_method !== 'razorpay') {
-            throw new RuntimeException('Online payment verification is only valid for Razorpay orders.');
+        if ($order->payment_method !== 'cashfree') {
+            throw new RuntimeException('Online payment verification is only valid for Cashfree prepaid orders.');
         }
 
         if (in_array($order->order_status, ['cancelled', 'refunded'], true)) {
@@ -590,27 +611,49 @@ class OrderService
         }
 
         if (
-            empty($order->razorpay_order_id)
-            || $razorpayOrderId === ''
-            || $razorpayPaymentId === ''
-            || $signature === ''
-            || ! hash_equals((string) $order->razorpay_order_id, $razorpayOrderId)
+            empty($order->cashfree_order_id)
+            || $cashfreeOrderId === ''
+            || ! hash_equals((string) $order->cashfree_order_id, $cashfreeOrderId)
         ) {
-            throw new RuntimeException('Order mismatch during payment verification.');
+            throw new RuntimeException('Order mismatch during Cashfree payment verification.');
         }
 
-        if (! $this->razorpay->verifyPaymentSignature($razorpayOrderId, $razorpayPaymentId, $signature)) {
-            if ($order->payment_status !== 'paid') {
-                $order->update(['payment_status' => 'failed']);
+        $expectedPayable = max(0.0, round((float) $order->grand_total - (float) ($order->wallet_amount_used ?? 0), 2));
+        $resolvedPaymentId = $cashfreePaymentId;
+
+        if ($this->cashfree->isLiveConfigured()) {
+            $gatewayCheck = $this->cashfree->verifyOrderPaymentWithGateway(
+                $cashfreeOrderId,
+                $expectedPayable,
+                $cashfreePaymentId !== '' ? $cashfreePaymentId : null
+            );
+
+            if (! $gatewayCheck['verified']) {
+                if ($order->payment_status !== 'paid' && ($gatewayCheck['order_status'] ?? '') !== 'ACTIVE') {
+                    $order->update(['payment_status' => 'failed']);
+                }
+                throw new RuntimeException('Cashfree payment status or amount could not be confirmed yet.');
             }
-            throw new RuntimeException('Order payment signature verification failed.');
+
+            $resolvedPaymentId = (string) ($gatewayCheck['cf_payment_id'] ?: $cashfreePaymentId);
+        } elseif (! $trustedWebhookVerified) {
+            if ($cashfreePaymentId === '' || ! $this->cashfree->verifyTestSignature($cashfreeOrderId, $cashfreePaymentId, $signature)) {
+                if ($order->payment_status !== 'paid') {
+                    $order->update(['payment_status' => 'failed']);
+                }
+                throw new RuntimeException('Order payment verification failed.');
+            }
         }
 
-        return DB::transaction(function () use ($order, $razorpayOrderId, $razorpayPaymentId) {
+        if ($resolvedPaymentId === '') {
+            throw new RuntimeException('Missing Cashfree payment reference ID.');
+        }
+
+        return DB::transaction(function () use ($order, $cashfreeOrderId, $resolvedPaymentId) {
             $locked = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
 
-            if ($locked->payment_method !== 'razorpay') {
-                throw new RuntimeException('Online payment verification is only valid for Razorpay orders.');
+            if ($locked->payment_method !== 'cashfree') {
+                throw new RuntimeException('Online payment verification is only valid for Cashfree prepaid orders.');
             }
 
             if (in_array($locked->order_status, ['cancelled', 'refunded'], true)) {
@@ -618,24 +661,18 @@ class OrderService
             }
 
             if ($locked->payment_status === 'paid') {
-                if (! empty($locked->razorpay_payment_id) && ! hash_equals((string) $locked->razorpay_payment_id, $razorpayPaymentId)) {
+                if (! empty($locked->cashfree_payment_id) && ! hash_equals((string) $locked->cashfree_payment_id, $resolvedPaymentId)) {
                     throw new RuntimeException('Order is already settled with a different payment reference.');
                 }
 
                 return $locked->load('vendorOrders.items', 'invoices');
             }
 
-            $replayed = PaymentTransaction::where('gateway_payment_id', $razorpayPaymentId)
+            $replayed = PaymentTransaction::where('gateway_payment_id', $resolvedPaymentId)
                 ->where('order_id', '!=', $locked->id)
                 ->exists();
             if ($replayed) {
                 throw new RuntimeException('Duplicate payment reference detected.');
-            }
-
-            $expectedPayable = max(0.0, round((float) $locked->grand_total - (float) ($locked->wallet_amount_used ?? 0), 2));
-            $expectedPaise = (int) round($expectedPayable * 100);
-            if (! $this->razorpay->verifyPaymentAmountIfLive($razorpayOrderId, $razorpayPaymentId, $expectedPaise)) {
-                throw new RuntimeException('Gateway payment amount or capture status could not be confirmed.');
             }
 
             $now = Carbon::now('Asia/Kolkata');
@@ -643,7 +680,7 @@ class OrderService
             $locked->update([
                 'payment_status' => 'paid',
                 'order_status' => 'confirmed',
-                'razorpay_payment_id' => $razorpayPaymentId,
+                'cashfree_payment_id' => $resolvedPaymentId,
                 'paid_at' => $now,
             ]);
 
@@ -657,9 +694,9 @@ class OrderService
                 'transaction_scope' => 'product_order',
                 'user_id' => $locked->user_id,
                 'order_id' => $locked->id,
-                'gateway' => 'razorpay',
-                'gateway_order_id' => $razorpayOrderId,
-                'gateway_payment_id' => $razorpayPaymentId,
+                'gateway' => 'cashfree',
+                'gateway_order_id' => $cashfreeOrderId,
+                'gateway_payment_id' => $resolvedPaymentId,
                 'gross_amount' => $locked->grand_total,
                 'gateway_fee' => 0.00,
                 'platform_fee' => (float) $locked->vendorOrders()->sum('platform_fee'),

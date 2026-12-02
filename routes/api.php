@@ -63,9 +63,9 @@ Route::prefix('v1')->group(function () {
     Route::post('/marketplace/cod-otp', [MarketplaceController::class, 'sendCodOtp'])->middleware('throttle:api-auth-otp');
     Route::post('/marketplace/guest-checkout', [MarketplaceController::class, 'guestCheckout'])->middleware('throttle:api-guest-checkout');
 
-    // Razorpay & Courier Webhooks (signature-verified + rate limited)
+    // Cashfree & Courier Webhooks (signature-verified + rate limited)
     Route::middleware('throttle:api-webhooks')->group(function () {
-        Route::post('/webhooks/razorpay', [WebhookController::class, 'razorpay']);
+        Route::post('/webhooks/cashfree', [WebhookController::class, 'cashfree']);
         Route::post('/webhooks/courier', [WebhookController::class, 'courier']);
     });
 
@@ -110,6 +110,7 @@ Route::prefix('v1')->group(function () {
             Route::middleware('throttle:api-customer-sensitive')->group(function () {
                 Route::post('/checkout', [CustomerController::class, 'checkout']);
                 Route::post('/orders/{orderId}/verify-payment', [CustomerController::class, 'verifyOrderPayment']);
+                Route::post('/orders/{id}/reorder', [CustomerController::class, 'reorder']);
                 Route::post('/orders/{id}/cancel', [CustomerController::class, 'cancelOrder']);
                 Route::post('/orders/{vendorOrderId}/return-request', [CustomerController::class, 'requestReturn']);
                 Route::post('/products/{productId}/reviews', [CustomerController::class, 'submitReview']);

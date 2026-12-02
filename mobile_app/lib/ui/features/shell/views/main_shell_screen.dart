@@ -20,10 +20,15 @@ class MainShellScreen extends StatelessWidget {
 
     return Scaffold(
       body: navigationShell,
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: Colors.white,
-        indicatorColor: RiyanshTheme.mintPill,
-        selectedIndex: navigationShell.currentIndex,
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: RiyanshTheme.linenBorder, width: 0.9)),
+        ),
+        child: NavigationBar(
+          backgroundColor: Colors.white,
+          indicatorColor: RiyanshTheme.mintPill,
+          selectedIndex: navigationShell.currentIndex,
         onDestinationSelected: (idx) {
           navigationShell.goBranch(
             idx,
@@ -70,6 +75,7 @@ class MainShellScreen extends StatelessWidget {
             label: user?.isVendor == true ? 'Studio' : 'Account',
           ),
         ],
+        ),
       ),
     );
   }

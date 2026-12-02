@@ -18,6 +18,16 @@ class HomeMarketplaceBundle {
   final List<MarketplaceEventItem> events;
 }
 
+class ProductDetailBundle {
+  const ProductDetailBundle({
+    required this.product,
+    this.relatedProducts = const [],
+  });
+
+  final ProductItem product;
+  final List<ProductItem> relatedProducts;
+}
+
 class MarketplaceRepository {
   MarketplaceRepository({required ApiClient apiClient}) : _api = apiClient;
 
@@ -64,9 +74,20 @@ class MarketplaceRepository {
         .toList();
   }
 
-  Future<ProductItem> fetchProductDetail(String slug) async {
+  Future<ProductDetailBundle> fetchProductDetailBundle(String slug) async {
     final json = await _api.get('/marketplace/products/$slug');
-    return ProductItem.fromJson(json['product'] as Map<String, dynamic>);
+    return ProductDetailBundle(
+      product: ProductItem.fromJson(json['product'] as Map<String, dynamic>),
+      relatedProducts: ((json['related_products'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ProductItem.fromJson)
+          .toList(),
+    );
+  }
+
+  Future<ProductItem> fetchProductDetail(String slug) async {
+    final bundle = await fetchProductDetailBundle(slug);
+    return bundle.product;
   }
 
   Future<List<ShopItem>> fetchShops({String? query}) async {

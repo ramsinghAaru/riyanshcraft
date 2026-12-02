@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 
 import '../ui/features/account/views/account_screen.dart';
 import '../ui/features/account/views/track_order_screen.dart';
+import '../ui/features/account/views/wishlist_screen.dart';
 import '../ui/features/auth/views/customer_register_screen.dart';
 import '../ui/features/auth/views/forgot_password_screen.dart';
 import '../ui/features/auth/views/login_screen.dart';
@@ -97,6 +98,10 @@ GoRouter buildAppRouter() {
       GoRoute(
         path: '/vendor-studio',
         builder: (context, state) => const VendorStudioScreen(),
+      ),
+      GoRoute(
+        path: '/wishlist',
+        builder: (context, state) => const WishlistScreen(),
       ),
       GoRoute(
         path: '/help-desk',

@@ -45,10 +45,12 @@ MAIL_PASSWORD=your_mail_password
 MAIL_FROM_ADDRESS="no-reply@yourdomain.com"
 MAIL_FROM_NAME="RIYANSH LIVING"
 
-RAZORPAY_KEY_ID=rzp_live_xxxxxxxx
-RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxxxx
-RAZORPAY_WEBHOOK_SECRET=xxxxxxxxxxxxxxxx
-VITE_RAZORPAY_KEY_ID="${RAZORPAY_KEY_ID}"
+CASHFREE_APP_ID=CF_LIVE_xxxxxxxx
+CASHFREE_SECRET_KEY=cfsk_ma_prod_xxxxxxxxxxxxxxxx
+CASHFREE_WEBHOOK_SECRET=
+CASHFREE_ENV=production
+CASHFREE_API_VERSION=2025-01-01
+VITE_CASHFREE_ENV="${CASHFREE_ENV}"
 ```
 
 ## 4. Database Initialization & Storage Link
@@ -75,8 +77,9 @@ In **cPanel > Cron Jobs**, configure:
    * * * * * cd /home/<cpanel_user>/riyanshliving && /usr/local/bin/php artisan queue:work --stop-when-empty --tries=3 >> /dev/null 2>&1
    ```
 
-## 6. Razorpay Webhook Setup
-In Razorpay Dashboard > Webhooks, add:
-- **URL:** `https://yourdomain.com/api/v1/webhooks/razorpay`
-- **Events:** `payment.captured`, `payment.failed`, `refund.processed`
-- **Secret:** Match `RAZORPAY_WEBHOOK_SECRET` in `.env`
+## 6. Cashfree Payment Gateway Webhook Setup
+In Cashfree Merchant Dashboard > Developers > Payment Gateway > Webhooks, add:
+- **URL:** `https://yourdomain.com/api/v1/webhooks/cashfree`
+- **API Version:** `2025-01-01`
+- **Events:** `PAYMENT_SUCCESS_WEBHOOK`, `PAYMENT_FAILED_WEBHOOK`, `PAYMENT_USER_DROPPED_WEBHOOK`
+- **Secret:** Uses `CASHFREE_SECRET_KEY` (or optional `CASHFREE_WEBHOOK_SECRET` override) in `.env`

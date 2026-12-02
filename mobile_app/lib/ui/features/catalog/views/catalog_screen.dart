@@ -134,14 +134,29 @@ class _CatalogScreenState extends State<CatalogScreen> {
                               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: 2,
                                 crossAxisSpacing: 10,
-                                mainAxisSpacing: 10,
-                                childAspectRatio: 0.65,
+                                mainAxisSpacing: 12,
+                                childAspectRatio: 0.62,
                               ),
-                              itemBuilder: (context, idx) {
+                                itemBuilder: (context, idx) {
                                 final p = vm.products[idx];
                                 return ProductCard(
                                   product: p,
                                   onTap: () => context.push('/products/${p.slug}'),
+                                  isWishlisted: appState.isWishlisted(p.id),
+                                  onToggleWishlist: () async {
+                                    if (appState.user == null) {
+                                      context.push('/login');
+                                      return;
+                                    }
+                                    try {
+                                      final added = await appState.toggleWishlist(p.id);
+                                      if (context.mounted && added != null) {
+                                        showAppSnack(context, added ? 'Saved to wishlist.' : 'Removed from wishlist.');
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                                    }
+                                  },
                                   onAddToBag: () async {
                                     if (appState.user == null) {
                                       context.push('/login');
@@ -150,7 +165,20 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                     try {
                                       final cart = await appState.customerRepo.addToCart(productId: p.id);
                                       appState.setCart(cart);
-                                      if (context.mounted) showAppSnack(context, 'Added to bag.');
+                                      if (context.mounted) showAppSnack(context, 'Added to atelier bag.');
+                                    } catch (e) {
+                                      if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                                    }
+                                  },
+                                  onBuyNow: () async {
+                                    if (appState.user == null) {
+                                      context.push('/login');
+                                      return;
+                                    }
+                                    try {
+                                      final cart = await appState.customerRepo.addToCart(productId: p.id);
+                                      appState.setCart(cart);
+                                      if (context.mounted) context.go('/cart');
                                     } catch (e) {
                                       if (context.mounted) showAppSnack(context, e.toString(), isError: true);
                                     }

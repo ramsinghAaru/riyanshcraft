@@ -14,6 +14,7 @@ dependencies:
   go_router: ^14.6.2
   shared_preferences: ^2.3.3
   image_picker: ^1.1.2
+  flutter_cashfree_pg_sdk: ^2.7.0+55
 
 dev_dependencies:
   flutter_test:
@@ -27,3 +28,22 @@ flutter:
     - assets/images/riyansh-logo.png
     - assets/images/riyansh-craft-studio-logo.png
     - assets/images/icons/
+  fonts:
+    - family: PlusJakartaSans
+      fonts:
+        - asset: assets/fonts/PlusJakartaSans-400.ttf
+          weight: 400
+        - asset: assets/fonts/PlusJakartaSans-500.ttf
+          weight: 500
+        - asset: assets/fonts/PlusJakartaSans-600.ttf
+          weight: 600
+        - asset: assets/fonts/PlusJakartaSans-700.ttf
+          weight: 700
+    - family: PlayfairDisplay
+      fonts:
+        - asset: assets/fonts/PlayfairDisplay-500.ttf
+          weight: 500
+        - asset: assets/fonts/PlayfairDisplay-600.ttf
+          weight: 600
+        - asset: assets/fonts/PlayfairDisplay-700.ttf
+          weight: 700

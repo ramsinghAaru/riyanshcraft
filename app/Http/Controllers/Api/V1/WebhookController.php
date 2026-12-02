@@ -4,10 +4,11 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
+use App\Models\Order;
 use App\Models\PlatformSetting;
 use App\Models\VendorOrder;
+use App\Services\CashfreeService;
 use App\Services\OrderService;
-use App\Services\RazorpayService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,31 +17,54 @@ use Throwable;
 class WebhookController extends Controller
 {
     public function __construct(
-        protected RazorpayService $razorpay,
+        protected CashfreeService $cashfree,
         protected OrderService $orderService
     ) {}
 
-    public function razorpay(Request $request): JsonResponse
+    public function cashfree(Request $request): JsonResponse
     {
-        $signature = (string) $request->header('X-Razorpay-Signature', '');
+        $signature = (string) $request->header('x-webhook-signature', '');
+        $timestamp = (string) $request->header('x-webhook-timestamp', '');
         $rawBody = $request->getContent();
 
-        if (! $this->razorpay->verifyWebhookSignature($rawBody, $signature)) {
-            return response()->json(['message' => 'Invalid Razorpay webhook signature.'], 400);
+        if (! $this->cashfree->verifyWebhookSignature($rawBody, $signature, $timestamp)) {
+            return response()->json(['message' => 'Invalid Cashfree webhook signature.'], 400);
         }
 
         try {
             $payload = json_decode($rawBody, true) ?: [];
-            $event = (string) ($payload['event'] ?? '');
-            $entity = $payload['payload']['payment']['entity'] ?? [];
+            $event = strtoupper((string) ($payload['type'] ?? ''));
+            $cfOrder = $payload['data']['order'] ?? [];
+            $cfPayment = $payload['data']['payment'] ?? [];
+            $cfOrderId = trim((string) ($cfOrder['order_id'] ?? ''));
+            $cfPaymentId = trim((string) ($cfPayment['cf_payment_id'] ?? ''));
+            $paymentStatus = strtoupper((string) ($cfPayment['payment_status'] ?? ''));
 
-            if ($event === 'payment.captured' && ! empty($entity['order_id']) && ! empty($entity['id'])) {
-                return response()->json(['status' => 'captured', 'order_id' => $entity['order_id']]);
+            if ($event === 'PAYMENT_SUCCESS_WEBHOOK' && $cfOrderId !== '' && $cfPaymentId !== '' && $paymentStatus === 'SUCCESS') {
+                $order = Order::where('cashfree_order_id', $cfOrderId)->first();
+                if ($order && $order->payment_method === 'cashfree' && $order->payment_status !== 'paid' && ! in_array($order->order_status, ['cancelled', 'refunded'], true)) {
+                    $this->orderService->verifyOrderPayment($order, $cfOrderId, $cfPaymentId, null, true);
+                }
+
+                return response()->json([
+                    'status' => 'captured',
+                    'order_id' => $cfOrderId,
+                    'cf_payment_id' => $cfPaymentId,
+                ]);
+            }
+
+            if (in_array($event, ['PAYMENT_FAILED_WEBHOOK', 'PAYMENT_USER_DROPPED_WEBHOOK'], true) && $cfOrderId !== '') {
+                $order = Order::where('cashfree_order_id', $cfOrderId)->first();
+                if ($order && $order->payment_status === 'pending') {
+                    $order->update(['payment_status' => 'failed']);
+                }
+
+                return response()->json(['status' => 'recorded_failed', 'order_id' => $cfOrderId]);
             }
 
             return response()->json(['status' => 'ignored', 'event' => $event]);
         } catch (Throwable $e) {
-            return response()->json(['message' => 'Webhook processing error.'], 400);
+            return response()->json(['message' => 'Cashfree webhook processing error.'], 400);
         }
     }
 

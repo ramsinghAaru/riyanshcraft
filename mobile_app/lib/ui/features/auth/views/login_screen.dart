@@ -64,10 +64,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 children: [
                   Center(child: Image.asset('assets/images/riyansh-logo.png', height: 54)),
                   const SizedBox(height: 10),
-                  const Text(
+                  Text(
                     'Customer & Artisan Access',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                    style: RiyanshTheme.serifHeading(22),
                   ),
                   const SizedBox(height: 18),
                   TextField(

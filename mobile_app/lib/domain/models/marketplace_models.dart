@@ -4,6 +4,11 @@ class PlatformConfig {
   const PlatformConfig({
     this.marketplaceName = 'RIYANSH LIVING',
     this.tagline = 'HOME DECOR • WOODEN CRAFTS • HANDMADE',
+    this.headerBrandSubtitle = 'Handmade Indian Atelier',
+    this.searchPlaceholder = 'Search heirloom woodwork, macrame tapestries, verified artisans...',
+    this.homeHeroHeading = 'Handcrafted Warmth for Mindful Homes',
+    this.homeProvenanceLabel = 'Craft Provenance',
+    this.homeProvenanceTitle = 'Solid Sheesham & 4mm Cotton Cord',
     this.ownerCompany = 'RIYANSH TECH SOLUTIONS',
     this.supportEmail = 'support@anubhavorbit.co.in',
     this.adminAddress = '14 Ahirkhedi, Hawabangla, Indore',
@@ -21,6 +26,11 @@ class PlatformConfig {
 
   final String marketplaceName;
   final String tagline;
+  final String headerBrandSubtitle;
+  final String searchPlaceholder;
+  final String homeHeroHeading;
+  final String homeProvenanceLabel;
+  final String homeProvenanceTitle;
   final String ownerCompany;
   final String supportEmail;
   final String adminAddress;
@@ -40,6 +50,11 @@ class PlatformConfig {
     return PlatformConfig(
       marketplaceName: (json['marketplace_name'] ?? 'RIYANSH LIVING').toString(),
       tagline: (json['tagline'] ?? 'HOME DECOR • WOODEN CRAFTS • HANDMADE').toString(),
+      headerBrandSubtitle: (json['header_brand_subtitle'] ?? 'Handmade Indian Atelier').toString(),
+      searchPlaceholder: (json['search_placeholder'] ?? 'Search heirloom woodwork, macrame tapestries, verified artisans...').toString(),
+      homeHeroHeading: (json['home_hero_heading'] ?? 'Handcrafted Warmth for Mindful Homes').toString(),
+      homeProvenanceLabel: (json['home_provenance_label'] ?? 'Craft Provenance').toString(),
+      homeProvenanceTitle: (json['home_provenance_title'] ?? 'Solid Sheesham & 4mm Cotton Cord').toString(),
       ownerCompany: (json['owner_company'] ?? 'RIYANSH TECH SOLUTIONS').toString(),
       supportEmail: (json['support_email'] ?? 'support@anubhavorbit.co.in').toString(),
       adminAddress: (json['admin_address'] ?? '14 Ahirkhedi, Hawabangla, Indore').toString(),

@@ -228,7 +228,7 @@ export default function AdminDashboard() {
         }
     };
     const [rateCalcInput, setRateCalcInput] = useState({
-        origin_pincode: '452001', destination_pincode: '110001', weight_grams: '1000', payment_method: 'razorpay',
+        origin_pincode: '452001', destination_pincode: '110001', weight_grams: '1000', payment_method: 'cashfree',
     });
     const [rateCalcResult, setRateCalcResult] = useState(null);
     const [adminShipTarget, setAdminShipTarget] = useState(null);
@@ -2932,7 +2932,7 @@ export default function AdminDashboard() {
                                     <input maxLength={6} required value={rateCalcInput.destination_pincode} onChange={(e) => setRateCalcInput({ ...rateCalcInput, destination_pincode: e.target.value })} placeholder="Customer PIN (110001)" className="rounded-lg border border-slate-300 px-3 py-2 font-mono" />
                                     <input type="number" min={100} required value={rateCalcInput.weight_grams} onChange={(e) => setRateCalcInput({ ...rateCalcInput, weight_grams: e.target.value })} placeholder="Weight (grams)" className="rounded-lg border border-slate-300 px-3 py-2" />
                                     <select value={rateCalcInput.payment_method} onChange={(e) => setRateCalcInput({ ...rateCalcInput, payment_method: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
-                                        <option value="razorpay">Online Prepaid</option>
+                                        <option value="cashfree">Online Prepaid (Cashfree)</option>
                                         <option value="cod">Cash on Delivery (COD)</option>
                                     </select>
                                     <button type="submit" className="rounded-lg bg-slate-900 text-white py-2 px-4 font-semibold">Calculate Rate</button>

@@ -39,6 +39,13 @@ class AccountViewModel extends ChangeNotifier {
     await loadAll();
   }
 
+  Future<({String message, int addedCount, List<String> skippedItems, CartSummary cart})> reorderOrder(
+    int orderId, {
+    int? vendorOrderId,
+  }) {
+    return _repo.reorderOrder(orderId, vendorOrderId: vendorOrderId);
+  }
+
   Future<void> requestReturn({
     required int vendorOrderId,
     required String reason,

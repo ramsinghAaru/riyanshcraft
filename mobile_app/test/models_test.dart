@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riyansh_living_app/config/app_config.dart';
 import 'package:riyansh_living_app/domain/models/app_user.dart';
+import 'package:riyansh_living_app/domain/models/commerce_models.dart';
 import 'package:riyansh_living_app/domain/models/marketplace_models.dart';
 
 void main() {
@@ -50,5 +51,47 @@ void main() {
 
     expect(user.isVendor, isTrue);
     expect(user.vendorProfile?.isApproved, isTrue);
+  });
+
+  test('CustomerOrder parses ordered items, product slug, and fulfillment step', () {
+    final order = CustomerOrder.fromJson({
+      'id': 11,
+      'order_number': 'RL-ORD-2026-0011',
+      'order_status': 'shipped',
+      'payment_status': 'paid',
+      'payment_method': 'cashfree',
+      'grand_total': 1250,
+      'vendor_orders': [
+        {
+          'id': 21,
+          'sub_order_number': 'RL-SUB-21',
+          'status': 'shipped',
+          'shop': {'name': 'Indore Woodcraft'},
+          'shipment': {
+            'courier_name': 'Shiprocket',
+            'tracking_number': 'AWB123456',
+            'status': 'in_transit',
+          },
+          'items': [
+            {
+              'id': 31,
+              'product_id': 9,
+              'product_name': 'Sheesham Bowl',
+              'variant_name': 'Natural Walnut',
+              'quantity': 2,
+              'unit_price': 625,
+              'line_total': 1250,
+              'product': {'id': 9, 'slug': 'sheesham-bowl'},
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(order.vendorOrders.length, 1);
+    expect(order.vendorOrders.first.stepIndex, 4);
+    expect(order.vendorOrders.first.items.length, 1);
+    expect(order.vendorOrders.first.items.first.productSlug, 'sheesham-bowl');
+    expect(order.vendorOrders.first.items.first.quantity, 2);
   });
 }
