@@ -122,6 +122,11 @@ class CustomerRepository {
     await _api.post('/customer/orders/$orderId/cancel');
   }
 
+  Future<OrderInvoice> fetchOrderInvoice(int orderId) async {
+    final json = await _api.get('/customer/orders/$orderId/invoice');
+    return OrderInvoice.fromJson((json['invoice'] as Map<String, dynamic>?) ?? const {});
+  }
+
   Future<({String message, int addedCount, List<String> skippedItems, CartSummary cart})> reorderOrder(
     int orderId, {
     int? vendorOrderId,

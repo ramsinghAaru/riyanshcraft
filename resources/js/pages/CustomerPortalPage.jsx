@@ -39,9 +39,9 @@ const CUSTOMER_TAB_SEO = {
         keywords: 'store wallet, referral code, cashback rewards, instant refunds, Riyansh Living',
     },
     wishlist: {
-        title: 'Saved Wishlist Heirlooms — My Account | RIYANSH LIVING',
-        description: 'Manage your saved wooden crafts, macrame wall hangings, and handcrafted home decor favorites.',
-        keywords: 'saved wishlist, handmade decor favorites, Riyansh Living wishlist',
+        title: 'Saved Wishlist Collections — My Account | RIYANSH LIVING',
+        description: 'Manage your saved handcrafted home decor, ceramics, brassware, woodwork, macrame, and luxury gift favorites.',
+        keywords: 'saved wishlist, luxury home decor favorites, Riyansh Living wishlist',
     },
     profile: {
         title: 'Profile, Saved Addresses & Security — My Account | RIYANSH LIVING',

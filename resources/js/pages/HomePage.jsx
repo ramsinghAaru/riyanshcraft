@@ -20,8 +20,8 @@ export default function HomePage() {
 
     useEffect(() => {
         applySeoMeta({
-            title: 'RIYANSH LIVING — Handcrafted Indian Wooden Decor & Macrame Marketplace',
-            description: 'Discover authentic solid wood crafts, 4mm cotton macrame decor, and verified independent Indian artisan studios on RIYANSH LIVING.',
+            title: 'RIYANSH LIVING — Premium Home Decor, Crafts & Multi-Category Marketplace',
+            description: 'Discover luxury home decor, solid wood crafts, hammered brassware, ceramics, woven textiles, and curated multi-category sellers across India on RIYANSH LIVING.',
             canonicalPath: '/',
         });
         api.get('/marketplace/home')
@@ -30,7 +30,7 @@ export default function HomePage() {
                 const pf = homeRes.data?.platform;
                 if (pf) {
                     applySeoMeta({
-                        title: pf.seo_default_title || 'RIYANSH LIVING — Handcrafted Indian Wooden Decor & Macrame Marketplace',
+                        title: pf.seo_default_title || 'RIYANSH LIVING — Premium Home Decor, Crafts & Multi-Category Marketplace',
                         description: pf.seo_default_description,
                         keywords: pf.seo_default_keywords,
                         canonicalPath: '/',
@@ -44,9 +44,9 @@ export default function HomePage() {
     const hero = (data.cms_blocks || []).find((b) => b.block_type === 'banner' && b.placement === 'home_hero')
         || (data.cms_blocks || []).find((b) => b.block_type === 'banner')
         || {
-            title: p.home_hero_heading || 'Handcrafted Warmth for Mindful Homes',
-            subtitle: 'ETHICAL INDIAN WOODCRAFT & FIBER ARTS',
-            content: 'Elevate your sanctuaries with heirloom teakwood vessels, carved walnut desk fixtures, and tactile bohemian macrame hangings crafted by verified Indian ateliers.',
+            title: p.home_hero_heading || 'Curated Luxury for Mindful Modern Living',
+            subtitle: 'HOME DECOR • ARTISAN CRAFTS • MULTI-CATEGORY MARKETPLACE',
+            content: 'Explore premium decor, handcrafted wood, hammered brassware, ceramic pieces, cotton macrame, and boutique lifestyle collections created by independent Indian sellers.',
             cta_label: 'Explore Collection',
             cta_url: '/marketplace',
         };
@@ -59,14 +59,14 @@ export default function HomePage() {
         '/images/products/macrame-4mm-main.jpg';
 
     return (
-        <div className="bg-[#FCF9F8]">
+        <div style={{ backgroundColor: 'var(--brand-canvas, #FCF9F8)' }}>
             {/* Asymmetric Editorial Hero */}
-            <section className="relative overflow-hidden border-b border-[#E9DFD0] bg-gradient-to-br from-[#FCF9F8] via-[#F8F5EF] to-[#F0EDED]">
+            <section className="relative overflow-hidden border-b border-[#E9DFD0]" style={{ background: 'linear-gradient(135deg, var(--brand-canvas, #FCF9F8) 0%, #F8F5EF 55%, #F0EDED 100%)' }}>
                 <div className="max-w-[1440px] mx-auto px-4 lg:px-10 py-14 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
                     <div className="lg:col-span-7 space-y-6">
-                        <span className="inline-flex items-center gap-2 rounded-full bg-[#FFDCC2] text-[#765438] px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase">
+                        <span className="inline-flex items-center gap-2 rounded-full bg-[#FFDCC2] theme-text-accent px-3.5 py-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase">
                             <Sparkles className="w-3.5 h-3.5" />
-                            {hero.subtitle || 'ETHICAL INDIAN WOODCRAFT & FIBER ARTS'}
+                            {hero.subtitle || 'HOME DECOR • ARTISAN CRAFTS • MULTI-CATEGORY MARKETPLACE'}
                         </span>
 
                         <h1 className="font-serif text-4xl sm:text-5xl lg:text-[56px] font-semibold text-[#1B1C1C] leading-[1.14] tracking-[-0.02em]">
@@ -80,17 +80,19 @@ export default function HomePage() {
                         <div className="flex flex-wrap gap-3.5 pt-2">
                             <Link
                                 to={hero.cta_url || '/marketplace'}
-                                className="inline-flex items-center gap-2 rounded bg-[#10271D] text-white px-7 py-3.5 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] transition shadow-xs"
+                                style={{ backgroundColor: 'var(--brand-primary, #10271D)' }}
+                                className="inline-flex items-center gap-2 rounded text-white px-7 py-3.5 text-xs font-semibold uppercase tracking-[0.08em] hover:opacity-90 transition shadow-xs"
                             >
                                 <span>{hero.cta_label || 'Explore Collection'}</span>
                                 <ArrowRight className="w-4 h-4" />
                             </Link>
                             <Link
                                 to="/shops"
-                                className="inline-flex items-center gap-2 rounded border border-[#765438] text-[#765438] bg-white/70 px-7 py-3.5 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#765438]/5 transition"
+                                style={{ borderColor: 'var(--brand-accent, #765438)', color: 'var(--brand-accent, #765438)' }}
+                                className="inline-flex items-center gap-2 rounded border bg-white/80 px-7 py-3.5 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-white transition"
                             >
                                 <Store className="w-4 h-4" />
-                                <span>Explore Artisan Shops</span>
+                                <span>Explore Verified Sellers</span>
                             </Link>
                         </div>
 
@@ -101,8 +103,8 @@ export default function HomePage() {
                                 <img src="/images/categories/wall-decor-art.jpg" alt="" className="inline-block h-9 w-9 rounded-full ring-2 ring-[#FCF9F8] object-cover" />
                             </div>
                             <div className="text-xs text-[#424844]">
-                                <div className="font-semibold text-[#1B1C1C]">Independent Craft Studios Across India</div>
-                                <div>Hand-turned woodwork &amp; 4mm cotton macrame decor</div>
+                                <div className="font-semibold text-[#1B1C1C]">Verified Multi-Category Brands &amp; Makers Across India</div>
+                                <div>Woodcraft, Brassware, Ceramics, Cotton Textiles, Gifting &amp; Future Lifestyle Lines</div>
                             </div>
                         </div>
                     </div>
@@ -112,20 +114,20 @@ export default function HomePage() {
                             <div className="relative rounded overflow-hidden bg-[#F6F3F2] aspect-[4/3]">
                                 <img
                                     src={heroShowcaseImage}
-                                    alt="RIYANSH LIVING Wooden & Macrame Crafts"
+                                    alt={`${p.marketplace_name || 'RIYANSH LIVING'} Curated Premium Collection`}
                                     className="w-full h-full object-cover"
                                 />
-                                <div className="hidden sm:flex items-center gap-2 absolute top-3 left-3 bg-[#FCF9F8]/95 backdrop-blur px-3 py-1.5 rounded border border-[#E9DFD0] text-[10px] font-semibold uppercase tracking-[0.08em] text-[#765438]">
-                                    <Award className="w-3.5 h-3.5 text-[#263D32]" />
-                                    Natural Cotton &amp; Seasoned Wood
+                                <div className="hidden sm:flex items-center gap-2 absolute top-3 left-3 bg-[#FCF9F8]/95 backdrop-blur px-3 py-1.5 rounded border border-[#E9DFD0] text-[10px] font-semibold uppercase tracking-[0.08em] theme-text-accent">
+                                    <Award className="w-3.5 h-3.5 theme-text-primary" />
+                                    Curated Multi-Category Quality
                                 </div>
                             </div>
                             <div className="mt-3.5 flex items-center justify-between px-1.5 pb-1">
                                 <div>
-                                    <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#765438]">{p.home_provenance_label || 'Craft Provenance'}</div>
-                                    <div className="font-serif text-base font-medium text-[#1B1C1C]">{p.home_provenance_title || 'Solid Sheesham & 4mm Cotton Cord'}</div>
+                                    <div className="text-[10px] font-semibold uppercase tracking-[0.08em] theme-text-accent">{p.home_provenance_label || 'Multi-Category Provenance'}</div>
+                                    <div className="font-serif text-base font-medium text-[#1B1C1C]">{p.home_provenance_title || 'Woodcraft, Brassware, Ceramics, Textiles & Signature Decor'}</div>
                                 </div>
-                                <Link to="/shops" className="text-xs font-semibold text-[#10271D] underline underline-offset-4">
+                                <Link to="/shops" className="text-xs font-semibold theme-text-primary underline underline-offset-4">
                                     View Shops →
                                 </Link>
                             </div>
@@ -134,35 +136,35 @@ export default function HomePage() {
                 </div>
             </section>
 
-            {/* Forest Green Artisanal Trust Strip */}
-            <section className="bg-[#10271D] text-white">
+            {/* Primary Brand Trust Strip */}
+            <section className="text-white" style={{ backgroundColor: 'var(--brand-primary, #10271D)' }}>
                 <div className="max-w-[1440px] mx-auto px-4 lg:px-10 py-6 grid grid-cols-2 lg:grid-cols-4 gap-6 text-xs">
                     <div className="flex items-center gap-3">
                         <ShieldCheck className="w-5 h-5 text-[#CEE9D9] shrink-0" />
                         <div>
-                            <div className="font-semibold tracking-wider uppercase text-[11px]">Verified Artisans</div>
+                            <div className="font-semibold tracking-wider uppercase text-[11px]">Verified Sellers &amp; Brands</div>
                             <div className="text-[#B2CDBD] text-[11px]">KYC-checked independent studios</div>
                         </div>
                     </div>
                     <div className="flex items-center gap-3">
                         <Award className="w-5 h-5 text-[#CEE9D9] shrink-0" />
                         <div>
-                            <div className="font-semibold tracking-wider uppercase text-[11px]">100% Handcrafted</div>
-                            <div className="text-[#B2CDBD] text-[11px]">Natural timber &amp; pure cotton cord</div>
+                            <div className="font-semibold tracking-wider uppercase text-[11px]">Multi-Category Curation</div>
+                            <div className="text-[#B2CDBD] text-[11px]">Decor, wood, brass, ceramics, gifting &amp; more</div>
                         </div>
                     </div>
                     <div className="flex items-center gap-3">
                         <PackageCheck className="w-5 h-5 text-[#CEE9D9] shrink-0" />
                         <div>
-                            <div className="font-semibold tracking-wider uppercase text-[11px]">Safe Eco Packaging</div>
-                            <div className="text-[#B2CDBD] text-[11px]">7-day transit replacement cover</div>
+                            <div className="font-semibold tracking-wider uppercase text-[11px]">All-Inclusive Free Shipping</div>
+                            <div className="text-[#B2CDBD] text-[11px]">Zero hidden fees + 7-day replacement cover</div>
                         </div>
                     </div>
                     <div className="flex items-center gap-3">
                         <Truck className="w-5 h-5 text-[#CEE9D9] shrink-0" />
                         <div>
-                            <div className="font-semibold tracking-wider uppercase text-[11px]">Doorstep Delivery</div>
-                            <div className="text-[#B2CDBD] text-[11px]">Live order tracking</div>
+                            <div className="font-semibold tracking-wider uppercase text-[11px]">Pan-India Dispatch</div>
+                            <div className="text-[#B2CDBD] text-[11px]">Live 6-stage order tracking &amp; GST invoices</div>
                         </div>
                     </div>
                 </div>
@@ -412,24 +414,57 @@ export default function HomePage() {
             {/* Recently Viewed Crafts */}
             <RecentlyViewedSection />
 
-            {/* Dark Forest Green Atelier CTA Banner */}
+            {/* Multi-Category Future-Ready Seller & Premium Collections Showcase */}
             <section className="max-w-[1440px] mx-auto px-4 lg:px-10 py-6">
-                <div className="rounded-lg bg-[#10271D] text-white p-8 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                <div className="artisanal-card rounded-2xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6 border-[#E9DFD0]">
+                    <div className="space-y-2 max-w-2xl">
+                        <span className="text-[10px] font-bold uppercase tracking-[0.14em] theme-text-accent">
+                            Built For Expanding Premium Product Lines
+                        </span>
+                        <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-[#1B1C1C]">
+                            One Curated Marketplace For Every Craft &amp; Lifestyle Discipline
+                        </h3>
+                        <p className="text-xs sm:text-sm text-[#424844] leading-relaxed">
+                            Beyond signature woodcraft and cotton macrame, sellers can launch premium ceramics, hammered brassware, handloom table linens, lighting accents, organic wellness gifts, and future categories seamlessly.
+                        </p>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-[11px] font-semibold text-[#1B1C1C] shrink-0">
+                        {[
+                            'Wooden & Heritage Decor',
+                            'Macrame & Woven Textiles',
+                            'Brass & Metal Artifacts',
+                            'Studio Ceramics & Pottery',
+                            'Festive & Spiritual Accents',
+                            'Luxury Gifting & Lifestyle',
+                        ].map((tag) => (
+                            <div key={tag} className="rounded-lg border border-[#E9DFD0] bg-[#FAF7F3] px-3 py-2 flex items-center gap-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5 theme-text-primary shrink-0" />
+                                <span className="truncate">{tag}</span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* Primary Seller CTA Banner */}
+            <section className="max-w-[1440px] mx-auto px-4 lg:px-10 py-6">
+                <div className="rounded-lg text-white p-8 sm:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6" style={{ backgroundColor: 'var(--brand-primary, #10271D)' }}>
                     <div className="space-y-2 max-w-2xl">
                         <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#EBBE9B]">
-                            {p.home_cta_eyebrow || 'Are you an Indian Artisan or Craft Studio?'}
+                            {p.home_cta_eyebrow || 'Grow Your Brand Across Multiple Product Categories'}
                         </div>
                         <h3 className="font-serif text-2xl sm:text-3xl font-medium text-white">
-                            {p.home_cta_title || 'Open Your Digital Atelier on RIYANSH LIVING'}
+                            {p.home_cta_title || 'Launch Your Store & Sell Premium Products on RIYANSH LIVING'}
                         </h3>
                         <p className="text-xs sm:text-sm text-[#B2CDBD] leading-relaxed">
-                            {p.home_cta_desc || 'Access pan-India patrons with an independent shop URL, bulk catalog upload, courier shipment tracking, and zero subscription fee — pay only a transparent Platform Charge per sale.'}
+                            {p.home_cta_desc || 'Sell home decor, wooden crafts, ceramics, brassware, textiles, gifting, or new lifestyle categories nationwide — with ₹0 subscription fee, instant Excel bulk QC upload, 4×6 courier labels, and direct Bank Transfer settlements.'}
                         </p>
                     </div>
                     <div className="flex flex-wrap gap-3 shrink-0">
                         <Link
                             to="/register/vendor"
-                            className="rounded bg-[#765438] hover:bg-[#5F4026] text-white px-6 py-3 text-xs font-semibold uppercase tracking-[0.08em] transition"
+                            style={{ backgroundColor: 'var(--brand-accent, #765438)' }}
+                            className="rounded hover:opacity-90 text-white px-6 py-3 text-xs font-semibold uppercase tracking-[0.08em] transition"
                         >
                             Become a Seller / Open Free Shop
                         </Link>
@@ -443,35 +478,35 @@ export default function HomePage() {
                 </div>
             </section>
 
-            {/* Editorial Craft Manifesto */}
+            {/* Editorial Quality & Luxury Living Manifesto */}
             <section className="max-w-[1440px] mx-auto px-4 lg:px-10 py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
                 <div className="lg:col-span-6">
                     <div className="artisanal-card rounded-lg p-3">
                         <img
                             src="/images/categories/wall-decor-art.jpg"
-                            alt="Hand-turned woodcraft & cotton macrame"
+                            alt="Premium Multi-Category Home Decor & Craftsmanship"
                             className="w-full h-80 object-cover rounded"
                         />
                     </div>
                 </div>
                 <div className="lg:col-span-6 space-y-5">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#765438]">{p.home_manifesto_eyebrow || 'Our Living Craft Manifesto'}</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] theme-text-accent">{p.home_manifesto_eyebrow || 'Our Multi-Category Quality Charter'}</p>
                     <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1B1C1C] leading-snug">
-                        {p.home_manifesto_title || 'Honoring the Spirit of Hand-Turned Wood & Loom'}
+                        {p.home_manifesto_title || 'Elevated Everyday Living Across Craft & Modern Categories'}
                     </h2>
                     <p className="text-sm text-[#424844] leading-relaxed">
-                        {p.home_manifesto_desc || 'In an era of mass-manufactured particle board, RIYANSH LIVING preserves authentic Indian artisanry. Every wood organizer and 4mm cotton macrame piece is crafted cleanly for durable daily living.'}
+                        {p.home_manifesto_desc || 'RIYANSH LIVING brings verified sellers from diverse craft, decor, wellness, and boutique lifestyle disciplines under one roof — pairing museum-grade finish with all-inclusive customer pricing.'}
                     </p>
                     <div className="grid grid-cols-2 gap-4 pt-2 border-t border-[#E9DFD0]">
                         <div>
-                            <div className="font-serif text-2xl font-semibold text-[#10271D]">100%</div>
-                            <div className="text-xs font-semibold text-[#1B1C1C] mt-0.5">Handcrafted Materials</div>
-                            <div className="text-[11px] text-[#727974]">Seasoned timber &amp; pure cotton cord</div>
+                            <div className="font-serif text-2xl font-semibold theme-text-primary">Multi-Category</div>
+                            <div className="text-xs font-semibold text-[#1B1C1C] mt-0.5">Curated Luxury &amp; Artisanal Range</div>
+                            <div className="text-[11px] text-[#727974]">Wood, brass, ceramics, textiles, wellness &amp; gifting</div>
                         </div>
                         <div>
-                            <div className="font-serif text-2xl font-semibold text-[#765438]">7-Day</div>
+                            <div className="font-serif text-2xl font-semibold theme-text-accent">7-Day</div>
                             <div className="text-xs font-semibold text-[#1B1C1C] mt-0.5">Replacement Assurance</div>
-                            <div className="text-[11px] text-[#727974]">Protected transit &amp; craft guarantee</div>
+                            <div className="text-[11px] text-[#727974]">Protected transit &amp; quality guarantee</div>
                         </div>
                     </div>
                 </div>

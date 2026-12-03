@@ -1,18 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { Pause, Play, Volume2, VolumeX } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 export default function ProductVideoClip({ product, images = [] }) {
+    const { platform } = useAuth() || {};
+    const categoryLabel = product?.category?.name || 'Curated Artisan Collection';
     const slides = images.length > 0
         ? images.map((img, i) => ({
             src: img.image_path,
             caption: [
-                '4mm 100% Pure Unbleached Cotton Macrame Cord',
-                'Hand-Knotted Diamond Weave & Built-in Organizer Pocket',
-                'Seasoned Wooden Dowels & 4 Solid Brass Key Hooks',
-                'Handcrafted by Indian Artisans • RIYANSH LIVING',
+                `${product?.name || 'Handcrafted Edition'} • ${categoryLabel}`,
+                `Fine Finish & Multi-Point Quality Check • Crafted for Daily Living`,
+                `${product?.shop?.name || 'Verified Seller Studio'} • Pan-India Insured Dispatch`,
+                `${platform?.marketplace_name || 'RIYANSH LIVING'} • Curated Multi-Category Marketplace`,
             ][i % 4],
         }))
-        : [{ src: '/images/craft-placeholder.svg', caption: product?.name || 'RIYANSH LIVING Craft' }];
+        : [{ src: '/images/craft-placeholder.svg', caption: product?.name || 'RIYANSH LIVING Collection' }];
 
     const [playing, setPlaying] = useState(true);
     const [muted, setMuted] = useState(true);
@@ -61,7 +64,7 @@ export default function ProductVideoClip({ product, images = [] }) {
             {/* Top Brand Watermark */}
             <div className="absolute top-3 left-3 right-3 flex items-center justify-between pointer-events-none">
                 <div className="bg-white/95 backdrop-blur px-2.5 py-1 rounded-lg shadow flex items-center gap-2">
-                    <img src="/images/riyansh-logo.png" alt="RIYANSH LIVING" className="h-6 w-auto object-contain" />
+                    <img src={platform?.brand_logo_url || '/images/riyansh-logo.png'} alt={platform?.marketplace_name || 'RIYANSH LIVING'} className="h-6 w-auto object-contain" />
                 </div>
                 <span className="bg-black/65 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full">
                     PRODUCT VIDEO CLIP • HD

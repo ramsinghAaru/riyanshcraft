@@ -975,6 +975,7 @@ class MarketplaceController extends Controller
             'admin_name' => PlatformSetting::getValue('admin_name', config('marketplace.admin_name')),
             'admin_address' => PlatformSetting::getValue('admin_address', config('marketplace.admin_address')),
             'support_email' => PlatformSetting::getValue('support_email', config('marketplace.admin_email')),
+            'design_presets' => PlatformSetting::designPresets(),
             'timezone' => 'Asia/Kolkata',
         ]);
     }

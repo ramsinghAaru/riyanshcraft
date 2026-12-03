@@ -20,6 +20,7 @@ use Carbon\Carbon;
 use Database\Seeders\PlatformSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -35,6 +36,9 @@ class RiyanshMarketplaceTest extends TestCase
     {
         parent::setUp();
         Notification::fake();
+        Config::set('services.cashfree.app_id', '');
+        Config::set('services.cashfree.secret_key', '');
+        Config::set('services.cashfree.webhook_secret', '');
         $this->seed(PlatformSeeder::class);
     }
 
@@ -458,7 +462,7 @@ class RiyanshMarketplaceTest extends TestCase
         $category = Category::where('slug', 'macrame-wall-hanging')->firstOrFail();
         $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
 
-        // 1. Vendor creates a new product -> saved as pending_approval (cannot be published directly)
+        // 1. Vendor creates a draft product -> not yet publicly active until published/approved
         $createRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
             'category_id' => $category->id,
             'name' => 'Handwoven 4mm Boho Mirror Frame',
@@ -466,49 +470,43 @@ class RiyanshMarketplaceTest extends TestCase
             'regular_price' => 1800,
             'sale_price' => 1499,
             'stock_quantity' => 12,
+            'status' => 'draft',
         ])->assertCreated();
 
         $prodId = $createRes->json('product.id');
         $prodSlug = $createRes->json('product.slug');
-        $this->assertSame('pending_approval', $createRes->json('product.status'));
+        $this->assertSame('draft', $createRes->json('product.status'));
 
-        // Public detail & cart must block unapproved product
+        // Public detail & cart must block unpublished draft product
         $this->getJson("/api/v1/marketplace/products/{$prodSlug}")->assertForbidden();
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', ['product_id' => $prodId, 'quantity' => 1])->assertUnprocessable();
 
-        // 2. Vendor edits the product before approval
+        // 2. Vendor edits the product before publishing
         $this->actingAs($vendor->user)->postJson("/api/v1/vendor/products/{$prodId}", [
             'name' => 'Handwoven 4mm Boho Round Mirror',
             'sale_price' => 1399,
             'stock_quantity' => 20,
         ])->assertOk()->assertJsonPath('product.name', 'Handwoven 4mm Boho Round Mirror');
 
-        // 3. Super Admin approves product -> now publicly active and purchasable
+        // 3. Super Admin approves/activates product -> now publicly active and purchasable
         $this->actingAs($admin)->postJson("/api/v1/admin/products/{$prodId}/approve")->assertOk();
         $this->getJson("/api/v1/marketplace/products/{$prodSlug}")->assertOk();
 
-        // 4. Category-wise Bulk Upload -> creates batch under category as pending_approval, then Admin bulk approves
+        // 4. Category-wise Bulk Upload -> passes QC check and goes LIVE (active) directly without waiting for Admin approval
         $bulkRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk', [
             'category_id' => $category->id,
             'items' => [
                 ['sku' => 'BLK-MAC-101', 'name' => 'Bulk Macrame Key Holder', 'regular_price' => 799, 'sale_price' => 599, 'stock_quantity' => 15],
                 ['sku' => 'BLK-MAC-102', 'name' => 'Bulk Macrame Shelf Hanger', 'regular_price' => 1199, 'sale_price' => 949, 'stock_quantity' => 10],
             ],
-        ])->assertCreated();
+        ])->assertCreated()
+            ->assertJsonPath('qc_passed', true);
 
         $this->assertSame(2, $bulkRes->json('count'));
         $bulkIds = collect($bulkRes->json('products'))->pluck('id')->all();
         foreach ($bulkIds as $bId) {
-            $this->assertSame('pending_approval', Product::findOrFail($bId)->status);
-            $this->assertSame($category->id, Product::findOrFail($bId)->category_id);
-        }
-
-        $this->actingAs($admin)->postJson('/api/v1/admin/products/bulk-approve', [
-            'product_ids' => $bulkIds,
-        ])->assertOk();
-
-        foreach ($bulkIds as $bId) {
             $this->assertSame('active', Product::findOrFail($bId)->status);
+            $this->assertSame($category->id, Product::findOrFail($bId)->category_id);
         }
     }
 
@@ -538,8 +536,8 @@ class RiyanshMarketplaceTest extends TestCase
 
         $rows = $adminRes->json('data');
         $this->assertCount(2, $rows);
-        $this->assertSame('DT-AAA-101', $rows[0]['sku']);
-        $this->assertSame('DT-CCC-103', $rows[1]['sku']);
+        $this->assertSame('DT-AAA-101', $rows[0]['client_sku']);
+        $this->assertSame('DT-CCC-103', $rows[1]['client_sku']);
 
         // 2. Admin orders endpoint returns DataTable paginator structure cleanly
         $this->actingAs($admin)
@@ -556,7 +554,7 @@ class RiyanshMarketplaceTest extends TestCase
 
         $vendorRows = $vendorRes->json('data');
         $this->assertCount(2, $vendorRows);
-        $this->assertSame('DT-BBB-102', $vendorRows[0]['sku']);
+        $this->assertSame('DT-BBB-102', $vendorRows[0]['client_sku']);
         $this->assertSame($vendor->id, $vendorRows[0]['vendor_profile_id']);
 
         // 4. Another vendor must NOT see the first vendor's products
@@ -623,6 +621,104 @@ class RiyanshMarketplaceTest extends TestCase
             'description' => 'Handwoven glass & cotton hanging pots',
         ])->assertCreated()
             ->assertJsonPath('category.parent_id', $garden->id);
+    }
+
+    public function test_admin_can_create_edit_upload_image_and_delete_categories_and_children(): void
+    {
+        Storage::fake('public');
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+
+        // 1. Create Parent Category with uploaded image
+        $parentRes = $this->actingAs($admin)->post('/api/v1/admin/categories', [
+            'name' => 'Bamboo Craft Basketry',
+            'description' => 'Handwoven Assam bamboo baskets',
+            'sort_order' => 5,
+            'is_active' => 1,
+            'image' => UploadedFile::fake()->image('bamboo-parent.png', 1600, 1200),
+        ])->assertCreated()
+            ->assertJsonPath('category.name', 'Bamboo Craft Basketry');
+
+        $parentId = (int) $parentRes->json('category.id');
+        $parentImg = (string) $parentRes->json('category.image_path');
+        $this->assertStringStartsWith('/storage/categories/', $parentImg);
+
+        // 2. Create Child Category with uploaded image
+        $childRes = $this->actingAs($admin)->post('/api/v1/admin/categories', [
+            'parent_id' => $parentId,
+            'name' => 'Laundry Cane Hampers',
+            'description' => 'Lidded woven laundry hampers',
+            'sort_order' => 2,
+            'image' => UploadedFile::fake()->image('cane-child.jpg', 1200, 900),
+        ])->assertCreated()
+            ->assertJsonPath('category.parent_id', $parentId);
+
+        $childId = (int) $childRes->json('category.id');
+        $this->assertStringStartsWith('/storage/categories/', (string) $childRes->json('category.image_path'));
+
+        // 3. Edit Parent & Child (name, sort_order, active toggle) + standalone image upload
+        $this->actingAs($admin)->post("/api/v1/admin/categories/{$parentId}", [
+            'name' => 'Bamboo & Cane Decor',
+            'sort_order' => 1,
+        ])->assertOk()
+            ->assertJsonPath('category.name', 'Bamboo & Cane Decor')
+            ->assertJsonPath('category.sort_order', 1);
+
+        $this->actingAs($admin)->post("/api/v1/admin/categories/{$childId}", [
+            'parent_id' => $parentId,
+            'name' => 'Cane Storage Baskets',
+            'is_active' => 0,
+        ])->assertOk()
+            ->assertJsonPath('category.name', 'Cane Storage Baskets')
+            ->assertJsonPath('category.is_active', false);
+
+        $imgUploadRes = $this->actingAs($admin)->post("/api/v1/admin/categories/{$childId}/image", [
+            'image' => UploadedFile::fake()->image('updated-child.webp', 1000, 1000),
+        ])->assertOk();
+        $this->assertStringStartsWith('/storage/categories/', (string) $imgUploadRes->json('image_path'));
+
+        // Prevent circular hierarchy (making parent a child of its own child)
+        $this->actingAs($admin)->postJson("/api/v1/admin/categories/{$parentId}", [
+            'parent_id' => $childId,
+        ])->assertStatus(422);
+
+        // 4. Delete guard requires cascade for parent with child categories
+        $this->actingAs($admin)->deleteJson("/api/v1/admin/categories/{$parentId}")
+            ->assertStatus(422)
+            ->assertJsonPath('requires_cascade', true)
+            ->assertJsonPath('children_count', 1);
+
+        // Cascade delete cleans parent + child safely
+        $this->actingAs($admin)->deleteJson("/api/v1/admin/categories/{$parentId}?cascade=1")
+            ->assertOk()
+            ->assertJsonPath('deleted_children', 1);
+
+        $this->assertSoftDeleted('categories', ['id' => $parentId]);
+        $this->assertSoftDeleted('categories', ['id' => $childId]);
+    }
+
+    public function test_admin_can_change_website_logo_and_sync_dynamic_design_theme(): void
+    {
+        Storage::fake('public');
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+
+        $res = $this->actingAs($admin)->post('/api/v1/admin/brand-logo', [
+            'image' => UploadedFile::fake()->image('brand-gold-logo.png', 512, 512),
+            'design_preset' => 'obsidian_gold',
+        ])->assertOk()
+            ->assertJsonPath('platform.design_preset', 'obsidian_gold')
+            ->assertJsonPath('platform.theme_primary_color', '#18181B')
+            ->assertJsonPath('platform.theme_accent_color', '#B45309')
+            ->assertJsonPath('platform.theme_header_style', 'dark');
+
+        $logoUrl = (string) $res->json('brand_logo_url');
+        $this->assertStringStartsWith('/storage/branding/', $logoUrl);
+
+        $this->getJson('/api/v1/marketplace/home')
+            ->assertOk()
+            ->assertJsonPath('platform.brand_logo_url', $logoUrl)
+            ->assertJsonPath('platform.design_preset', 'obsidian_gold')
+            ->assertJsonPath('platform.theme_header_style', 'dark')
+            ->assertJsonPath('platform.theme_primary_color', '#18181B');
     }
 
     public function test_help_desk_works_across_vendor_customer_web_and_admin_panels(): void
@@ -1346,10 +1442,17 @@ class RiyanshMarketplaceTest extends TestCase
         // Volumetric = (50 * 40 * 10) / 5000 * 1000 = 4000g (> 600g dead weight)
         $this->assertSame(4000.0, app(\App\Services\CourierService::class)->billableProductWeightGrams($singleProduct));
 
-        // 2. Bulk Template CSV exposes full courier headers
+        // 2. Bulk Template Excel (.xlsx) exposes full courier headers
         $tplRes = $this->actingAs($vendor->user)->get('/api/v1/vendor/products/bulk-template?category_id=' . $cat->id)
-            ->assertOk();
-        $this->assertStringContainsString('length_cm,breadth_cm,height_cm,hsn_code,estimated_dispatch_days,courier_enabled,courier_note,shipping_info', $tplRes->getContent());
+            ->assertOk()
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        $tmpTpl = tempnam(sys_get_temp_dir(), 'tpl_chk_') . '.xlsx';
+        file_put_contents($tmpTpl, $tplRes->getContent());
+        $parsedTpl = app(\App\Services\ExcelXlsxService::class)->parseWorkbookRows($tmpTpl);
+        @unlink($tmpTpl);
+        foreach (['length_cm', 'breadth_cm', 'height_cm', 'hsn_code', 'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'shipping_info'] as $expectedCol) {
+            $this->assertContains($expectedCol, $parsedTpl['headers']);
+        }
 
         // 3. Bulk Multi-Row Upload persists all courier parameters including courier_enabled yes/no
         $bulkRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products/bulk', [
@@ -1389,8 +1492,8 @@ class RiyanshMarketplaceTest extends TestCase
         ])->assertCreated()
             ->assertJsonPath('count', 2);
 
-        $p1 = Product::where('sku', 'BULK-COUR-01')->firstOrFail();
-        $p2 = Product::where('sku', 'BULK-COUR-02')->firstOrFail();
+        $p1 = Product::where('client_sku', 'BULK-COUR-01')->firstOrFail();
+        $p2 = Product::where('client_sku', 'BULK-COUR-02')->firstOrFail();
         $this->assertTrue($p1->courier_enabled);
         $this->assertSame(30, (int) $p1->dimensions['length_cm']);
         $this->assertSame('9405', $p1->hsn_code);
@@ -1545,12 +1648,18 @@ class RiyanshMarketplaceTest extends TestCase
             ],
         ])->assertStatus(422);
 
-        // CSV template contains clean product packaging notes instead of third-party courier names
+        // Excel (.xlsx) template contains clean product packaging notes instead of third-party courier names
         $tplRes = $this->actingAs($vendorUser)->get('/api/v1/vendor/products/bulk-template?category_id=' . $cat->id)
-            ->assertOk();
-        $this->assertStringNotContainsString('Shadowfax', $tplRes->getContent());
-        $this->assertStringNotContainsString('XpressBees', $tplRes->getContent());
-        $this->assertStringContainsString('Rigid box with foam & corner protection', $tplRes->getContent());
+            ->assertOk()
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        $tmpTpl2 = tempnam(sys_get_temp_dir(), 'tpl_chk2_') . '.xlsx';
+        file_put_contents($tmpTpl2, $tplRes->getContent());
+        $parsedTpl2 = app(\App\Services\ExcelXlsxService::class)->parseWorkbookRows($tmpTpl2);
+        @unlink($tmpTpl2);
+        $notesJoined = implode(' | ', array_map(fn ($r) => (string) ($r['data']['courier_note'] ?? ''), $parsedTpl2['rows']));
+        $this->assertStringNotContainsString('Shadowfax', $notesJoined);
+        $this->assertStringNotContainsString('XpressBees', $notesJoined);
+        $this->assertStringContainsString('Rigid box with foam & corner protection', $notesJoined);
     }
 
     public function test_platform_price_markup_and_custom_product_platform_price_show_on_website_sale(): void
@@ -3173,7 +3282,7 @@ class RiyanshMarketplaceTest extends TestCase
             ]],
         ])->assertCreated();
 
-        $bulkProduct = Product::where('sku', 'AUTO-BULK-SEO-1')->firstOrFail();
+        $bulkProduct = Product::where('client_sku', 'AUTO-BULK-SEO-1')->firstOrFail();
         $this->assertStringContainsString('Macrame Boho Plant Hanger', (string) $bulkProduct->meta_title);
         $this->assertSame('Hand-knotted cotton cord planter holder for indoor balconies.', (string) $bulkProduct->meta_description);
         $this->assertStringContainsString('macrame', strtolower((string) $bulkProduct->meta_keywords));

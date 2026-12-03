@@ -21,6 +21,7 @@ class Product extends Model
         'hsn_code',
         'slug',
         'sku',
+        'client_sku',
         'short_description',
         'description',
         'meta_title',

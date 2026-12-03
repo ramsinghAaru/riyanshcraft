@@ -68,8 +68,15 @@ class PlatformSeeder extends Seeder
 
         // 2. Platform Settings (Owner: RIYANSH TECH SOLUTIONS / Praveen Singh)
         $settings = [
-            ['marketplace_name', 'RIYANSH LIVING', 'string', 'branding', 'Marketplace Name'],
-            ['tagline', 'HOME DECOR • WOODEN CRAFTS • HANDMADE — DIRECT ARTISAN MARKETPLACE', 'string', 'branding', 'Brand Tagline'],
+            ['marketplace_name', 'RIYANSH LIVING', 'string', 'brand', 'Marketplace Name'],
+            ['tagline', 'HOME DECOR • ARTISAN CRAFTS • PREMIUM LIFESTYLE — MULTI-CATEGORY MARKETPLACE', 'string', 'brand', 'Brand Tagline'],
+            ['brand_logo_url', '/images/riyansh-logo.png', 'string', 'brand', 'Website Logo Path / URL'],
+            ['design_preset', 'emerald_walnut', 'string', 'brand', 'Active Storefront Design Theme Preset'],
+            ['theme_header_style', 'ivory', 'string', 'brand', 'Header Visual Mode (ivory / dark / glass)'],
+            ['theme_primary_color', '#10271D', 'string', 'brand', 'Primary Brand Theme Color (Hex)'],
+            ['theme_accent_color', '#765438', 'string', 'brand', 'Secondary Accent Color (Hex)'],
+            ['theme_canvas_color', '#FCF9F8', 'string', 'brand', 'Page Canvas Background Color (Hex)'],
+            ['theme_surface_color', '#FFFFFF', 'string', 'brand', 'Card Surface Background Color (Hex)'],
             ['owner_company', 'RIYANSH TECH SOLUTIONS', 'string', 'branding', 'Company Name'],
             ['admin_shop_name', 'Riyansh Craft Studio', 'string', 'admin_details', 'Shop Name'],
             ['admin_name', 'Praveen Singh', 'string', 'admin_details', 'Platform Admin Name'],

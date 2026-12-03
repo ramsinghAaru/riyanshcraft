@@ -187,6 +187,7 @@ class ProductItem {
     required this.name,
     required this.slug,
     required this.sku,
+    this.clientSku,
     this.brandName,
     this.countryOfOrigin = 'India',
     this.shortDescription,
@@ -215,6 +216,7 @@ class ProductItem {
   final String name;
   final String slug;
   final String sku;
+  final String? clientSku;
   final String? brandName;
   final String countryOfOrigin;
   final String? shortDescription;
@@ -270,6 +272,7 @@ class ProductItem {
       name: (json['name'] ?? '').toString(),
       slug: (json['slug'] ?? '').toString(),
       sku: (json['sku'] ?? '').toString(),
+      clientSku: json['client_sku']?.toString(),
       brandName: json['brand_name']?.toString(),
       countryOfOrigin: (json['country_of_origin'] ?? 'India').toString(),
       shortDescription: json['short_description']?.toString(),

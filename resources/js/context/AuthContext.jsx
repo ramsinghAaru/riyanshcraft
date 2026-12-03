@@ -11,7 +11,15 @@ export function AuthProvider({ children }) {
     const [wishlistIds, setWishlistIds] = useState([]);
     const [platform, setPlatform] = useState({
         marketplace_name: 'RIYANSH LIVING',
-        tagline: 'HOME DECOR • WOODEN CRAFTS • HANDMADE',
+        tagline: 'HOME DECOR • ARTISAN CRAFTS • PREMIUM LIFESTYLE — MULTI-CATEGORY MARKETPLACE',
+        header_brand_subtitle: 'Curated Premium Living & Craft Marketplace',
+        brand_logo_url: '/images/riyansh-logo.png',
+        design_preset: 'emerald_walnut',
+        theme_header_style: 'ivory',
+        theme_primary_color: '#10271D',
+        theme_accent_color: '#765438',
+        theme_canvas_color: '#FCF9F8',
+        theme_surface_color: '#FFFFFF',
         owner_company: 'RIYANSH TECH SOLUTIONS',
         admin_shop_name: 'Riyansh Craft Studio',
         admin_name: 'Praveen Singh',
@@ -27,6 +35,15 @@ export function AuthProvider({ children }) {
         fixed_courier_charge_enabled: false,
         include_shipping_in_website_price: true,
     });
+
+    useEffect(() => {
+        if (typeof document === 'undefined' || !platform) return;
+        const root = document.documentElement.style;
+        root.setProperty('--brand-primary', platform.theme_primary_color || '#10271D');
+        root.setProperty('--brand-accent', platform.theme_accent_color || '#765438');
+        root.setProperty('--brand-canvas', platform.theme_canvas_color || '#FCF9F8');
+        root.setProperty('--brand-surface', platform.theme_surface_color || '#FFFFFF');
+    }, [platform]);
     const [toast, setToast] = useState(null);
 
     const notify = useCallback((message, type = 'success') => {

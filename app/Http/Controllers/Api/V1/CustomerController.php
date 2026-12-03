@@ -367,6 +367,28 @@ class CustomerController extends Controller
         return response()->json(['order' => $order]);
     }
 
+    public function orderInvoice(Request $request, int $id): JsonResponse
+    {
+        $order = Order::with(['invoices', 'vendorOrders.items', 'vendorOrders.shop:id,name,slug'])
+            ->where('user_id', $request->user()->id)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $invoice = $order->invoices->first();
+        if (! $invoice) {
+            return response()->json([
+                'message' => 'Tax invoice will be issued once payment is confirmed for this order.',
+                'order' => $order,
+                'invoice' => null,
+            ], 404);
+        }
+
+        return response()->json([
+            'order' => $order,
+            'invoice' => $invoice,
+        ]);
+    }
+
     public function reorder(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([

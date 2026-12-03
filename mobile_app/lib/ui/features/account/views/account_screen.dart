@@ -9,6 +9,7 @@ import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/theme_png_icon.dart';
 import '../../../../domain/models/commerce_models.dart';
 import '../view_models/account_view_model.dart';
+import 'invoice_sheet.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
@@ -447,6 +448,16 @@ class _AccountScreenState extends State<AccountScreen> {
                                   icon: const Icon(Icons.local_shipping_outlined, size: 16),
                                   label: const Text('Track'),
                                 ),
+                                if (ord.invoices.isNotEmpty)
+                                  OutlinedButton.icon(
+                                    onPressed: () => showOrderInvoiceSheet(
+                                      context,
+                                      order: ord,
+                                      invoice: ord.invoices.first,
+                                    ),
+                                    icon: const Icon(Icons.receipt_long_rounded, size: 16),
+                                    label: const Text('Tax Invoice'),
+                                  ),
                                 if (canCancel)
                                   TextButton(
                                     onPressed: () => vm.cancelOrder(ord.id),

@@ -2,40 +2,76 @@
 
 namespace App\Services;
 
+use App\Models\PlatformSetting;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class CashfreeService
 {
+    protected function safeSetting(string $key, string $default = ''): string
+    {
+        try {
+            if (! Schema::hasTable('platform_settings')) {
+                return $default;
+            }
+
+            return trim((string) PlatformSetting::getValue($key, $default));
+        } catch (Throwable) {
+            return $default;
+        }
+    }
+
+    protected function safeEncryptedSetting(string $key): string
+    {
+        $enc = $this->safeSetting($key, '');
+        if ($enc === '') {
+            return '';
+        }
+
+        try {
+            return trim(Crypt::decryptString($enc));
+        } catch (Throwable) {
+            return '';
+        }
+    }
+
     public function appId(): string
     {
-        return trim((string) config('services.cashfree.app_id', ''));
+        return $this->safeSetting('cashfree_app_id', '')
+            ?: trim((string) config('services.cashfree.app_id', ''));
     }
 
     public function secretKey(): string
     {
-        return trim((string) config('services.cashfree.secret_key', ''));
+        return $this->safeEncryptedSetting('cashfree_secret_key_enc')
+            ?: trim((string) config('services.cashfree.secret_key', ''));
     }
 
     public function webhookSecret(): string
     {
-        $configured = trim((string) config('services.cashfree.webhook_secret', ''));
+        $configured = $this->safeEncryptedSetting('cashfree_webhook_secret_enc')
+            ?: trim((string) config('services.cashfree.webhook_secret', ''));
 
         return $configured !== '' ? $configured : $this->secretKey();
     }
 
     public function environment(): string
     {
-        $env = strtolower(trim((string) config('services.cashfree.env', 'sandbox')));
+        $raw = $this->safeSetting('cashfree_env', '') ?: (string) config('services.cashfree.env', 'sandbox');
+        $env = strtolower(trim($raw));
 
         return $env === 'production' ? 'production' : 'sandbox';
     }
 
     public function apiVersion(): string
     {
-        return trim((string) config('services.cashfree.api_version', '2025-01-01')) ?: '2025-01-01';
+        return $this->safeSetting('cashfree_api_version', '')
+            ?: (trim((string) config('services.cashfree.api_version', '2025-01-01')) ?: '2025-01-01');
     }
 
     public function baseUrl(): string

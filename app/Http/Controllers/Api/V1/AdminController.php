@@ -22,6 +22,7 @@ use App\Models\VendorPayout;
 use App\Models\VendorProfile;
 use App\Notifications\MarketplaceAlertNotification;
 use App\Services\CourierService;
+use App\Services\IntegrationSettingsService;
 use App\Services\MediaStorageService;
 use App\Services\OrderService;
 use App\Services\SeoService;
@@ -37,7 +38,8 @@ class AdminController extends Controller
     public function __construct(
         protected MediaStorageService $mediaStorage,
         protected CourierService $courierService,
-        protected OrderService $orderService
+        protected OrderService $orderService,
+        protected IntegrationSettingsService $integrationSettings
     ) {}
 
     public function dashboard(): JsonResponse
@@ -244,13 +246,26 @@ class AdminController extends Controller
 
     public function categories(): JsonResponse
     {
+        $categories = Category::with('parent:id,name,slug')
+            ->withCount(['products', 'children'])
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
+        $tree = Category::with([
+            'children' => fn ($q) => $q->with([
+                'children' => fn ($sq) => $sq->withCount(['products', 'children'])->orderBy('sort_order')->orderBy('name'),
+            ])->withCount(['products', 'children'])->orderBy('sort_order')->orderBy('name'),
+        ])
+            ->withCount(['products', 'children'])
+            ->whereNull('parent_id')
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
         return response()->json([
-            'categories' => Category::with('parent:id,name,slug')->withCount(['products', 'children'])->orderBy('sort_order')->get(),
-            'tree' => Category::with(['children' => fn ($q) => $q->withCount('products')->orderBy('sort_order')])
-                ->withCount(['products', 'children'])
-                ->whereNull('parent_id')
-                ->orderBy('sort_order')
-                ->get(),
+            'categories' => $categories,
+            'tree' => $tree,
         ]);
     }
 
@@ -259,43 +274,264 @@ class AdminController extends Controller
         $validated = $request->validate([
             'parent_id' => ['nullable', 'integer', 'exists:categories,id'],
             'name' => ['required', 'string', 'max:120'],
-            'description' => ['nullable', 'string'],
-            'sort_order' => ['nullable', 'integer'],
-            'is_active' => ['boolean'],
+            'slug' => ['nullable', 'string', 'max:140'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'sort_order' => ['nullable', 'integer', 'min:0'],
+            'is_active' => ['nullable', 'boolean'],
+            'image' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp,gif', 'max:10240'],
+            'image_path' => ['nullable', 'string', 'max:500'],
         ]);
+
+        $imagePath = null;
+        if ($request->hasFile('image')) {
+            $imagePath = $this->mediaStorage->storePublicMedia($request->file('image'), 'categories');
+        } elseif (! empty($validated['image_path'])) {
+            $imagePath = $this->sanitizeCategoryImagePath($validated['image_path']);
+            if ($imagePath === false) {
+                return response()->json([
+                    'message' => 'Invalid image URL. Use https://, http://, /storage/, or /images/ path.',
+                ], 422);
+            }
+        }
 
         $category = Category::create([
-            ...$validated,
-            'slug' => Str::slug($validated['name']) . '-' . Str::lower(Str::random(3)),
-            'is_active' => $validated['is_active'] ?? true,
+            'parent_id' => $validated['parent_id'] ?? null,
+            'name' => trim($validated['name']),
+            'slug' => $this->generateUniqueCategorySlug($validated['slug'] ?? $validated['name']),
+            'description' => isset($validated['description']) ? trim((string) $validated['description']) : null,
+            'image_path' => $imagePath,
+            'sort_order' => (int) ($validated['sort_order'] ?? 0),
+            'is_active' => array_key_exists('is_active', $validated) ? (bool) $validated['is_active'] : true,
         ]);
 
-        return response()->json(['message' => 'Category created.', 'category' => $category->load('parent:id,name,slug')], 201);
+        return response()->json([
+            'message' => $category->parent_id ? 'Child category created.' : 'Category created.',
+            'category' => $category->load('parent:id,name,slug')->loadCount(['products', 'children']),
+        ], 201);
     }
 
     public function updateCategory(Request $request, int $id): JsonResponse
     {
         $category = Category::findOrFail($id);
+
+        if ($request->input('parent_id') === '' || $request->input('parent_id') === 'null') {
+            $request->merge(['parent_id' => null]);
+        }
+
         $validated = $request->validate([
             'parent_id' => ['nullable', 'integer', 'exists:categories,id'],
-            'name' => ['sometimes', 'string', 'max:120'],
-            'description' => ['nullable', 'string'],
-            'sort_order' => ['nullable', 'integer'],
-            'is_active' => ['boolean'],
+            'name' => ['sometimes', 'required', 'string', 'max:120'],
+            'slug' => ['nullable', 'string', 'max:140'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'sort_order' => ['nullable', 'integer', 'min:0'],
+            'is_active' => ['nullable', 'boolean'],
+            'image' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp,gif', 'max:10240'],
+            'image_path' => ['nullable', 'string', 'max:500'],
+            'remove_image' => ['nullable', 'boolean'],
         ]);
-        if (isset($validated['parent_id']) && (int) $validated['parent_id'] === $id) {
-            return response()->json(['message' => 'Category cannot be its own parent.'], 422);
-        }
-        $category->update($validated);
 
-        return response()->json(['message' => 'Category updated.', 'category' => $category->load('parent:id,name,slug')]);
+        if (array_key_exists('parent_id', $validated) && $validated['parent_id'] !== null) {
+            $newParentId = (int) $validated['parent_id'];
+            if ($newParentId === $id || $this->isDescendantCategory($newParentId, $id)) {
+                return response()->json(['message' => 'Category cannot be placed under itself or its own child category.'], 422);
+            }
+        }
+
+        $updates = [];
+        if (array_key_exists('parent_id', $validated)) {
+            $updates['parent_id'] = $validated['parent_id'];
+        }
+        if (array_key_exists('name', $validated)) {
+            $updates['name'] = trim((string) $validated['name']);
+        }
+        if (! empty($validated['slug'])) {
+            $updates['slug'] = $this->generateUniqueCategorySlug((string) $validated['slug'], $id);
+        }
+        if (array_key_exists('description', $validated)) {
+            $desc = trim((string) ($validated['description'] ?? ''));
+            $updates['description'] = $desc !== '' ? $desc : null;
+        }
+        if (array_key_exists('sort_order', $validated) && $validated['sort_order'] !== null) {
+            $updates['sort_order'] = (int) $validated['sort_order'];
+        }
+        if (array_key_exists('is_active', $validated) && $validated['is_active'] !== null) {
+            $updates['is_active'] = (bool) $validated['is_active'];
+        }
+
+        if ($request->hasFile('image')) {
+            $updates['image_path'] = $this->mediaStorage->storePublicMedia($request->file('image'), 'categories');
+        } elseif ($request->boolean('remove_image')) {
+            $updates['image_path'] = null;
+        } elseif (array_key_exists('image_path', $validated)) {
+            $rawUrl = trim((string) ($validated['image_path'] ?? ''));
+            if ($rawUrl === '') {
+                $updates['image_path'] = null;
+            } else {
+                $sanitized = $this->sanitizeCategoryImagePath($rawUrl);
+                if ($sanitized === false) {
+                    return response()->json([
+                        'message' => 'Invalid image URL. Use https://, http://, /storage/, or /images/ path.',
+                    ], 422);
+                }
+                $updates['image_path'] = $sanitized;
+            }
+        }
+
+        $category->update($updates);
+
+        return response()->json([
+            'message' => $category->parent_id ? 'Child category updated.' : 'Category updated.',
+            'category' => $category->fresh()->load('parent:id,name,slug')->loadCount(['products', 'children']),
+        ]);
     }
 
-    public function deleteCategory(int $id): JsonResponse
+    public function uploadCategoryImage(Request $request, int $id): JsonResponse
     {
-        Category::findOrFail($id)->delete();
+        $category = Category::findOrFail($id);
+        $validated = $request->validate([
+            'image' => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp,gif', 'max:10240'],
+            'image_path' => ['nullable', 'string', 'max:500'],
+            'remove_image' => ['nullable', 'boolean'],
+        ]);
 
-        return response()->json(['message' => 'Category removed.']);
+        if ($request->hasFile('image')) {
+            $stored = $this->mediaStorage->storeOptimizedProductImage($request->file('image'), 'categories');
+            $category->update(['image_path' => $stored['public_path']]);
+
+            return response()->json([
+                'message' => 'Category image uploaded & optimized.',
+                'image_path' => $category->image_path,
+                'compression' => $stored,
+                'category' => $category->fresh()->load('parent:id,name,slug')->loadCount(['products', 'children']),
+            ]);
+        }
+
+        if ($request->boolean('remove_image')) {
+            $category->update(['image_path' => null]);
+
+            return response()->json([
+                'message' => 'Category image removed.',
+                'image_path' => null,
+                'category' => $category->fresh()->load('parent:id,name,slug')->loadCount(['products', 'children']),
+            ]);
+        }
+
+        $sanitized = $this->sanitizeCategoryImagePath((string) ($validated['image_path'] ?? ''));
+        if ($sanitized === false || $sanitized === null) {
+            return response()->json(['message' => 'Provide an image file upload or a valid image URL.'], 422);
+        }
+
+        $category->update(['image_path' => $sanitized]);
+
+        return response()->json([
+            'message' => 'Category image updated.',
+            'image_path' => $category->image_path,
+            'category' => $category->fresh()->load('parent:id,name,slug')->loadCount(['products', 'children']),
+        ]);
+    }
+
+    public function deleteCategory(Request $request, int $id): JsonResponse
+    {
+        $category = Category::withCount(['children', 'products'])->findOrFail($id);
+        $descendantIds = $this->collectDescendantCategoryIds($id);
+        $childrenCount = count($descendantIds);
+        $allIds = array_merge([$id], $descendantIds);
+        $totalProductsCount = Product::whereIn('category_id', $allIds)->count();
+
+        if ($childrenCount > 0 && ! $request->boolean('cascade')) {
+            return response()->json([
+                'message' => "Parent category \"{$category->name}\" has {$childrenCount} child category(ies). Confirm cascade delete to remove it along with its child categories.",
+                'requires_cascade' => true,
+                'children_count' => $childrenCount,
+                'products_count' => $totalProductsCount,
+            ], 422);
+        }
+
+        if ($totalProductsCount > 0 && ! $request->boolean('force')) {
+            return response()->json([
+                'message' => "Cannot delete category \"{$category->name}\" because {$totalProductsCount} product(s) are still assigned. Move products first or confirm force delete.",
+                'requires_force' => true,
+                'children_count' => $childrenCount,
+                'products_count' => $totalProductsCount,
+            ], 422);
+        }
+
+        DB::transaction(function () use ($descendantIds, $category): void {
+            if (! empty($descendantIds)) {
+                Category::whereIn('id', $descendantIds)->delete();
+            }
+            $category->delete();
+        });
+
+        return response()->json([
+            'message' => $childrenCount > 0
+                ? "Category and {$childrenCount} child category(ies) removed."
+                : 'Category removed.',
+            'deleted_children' => $childrenCount,
+        ]);
+    }
+
+    protected function sanitizeCategoryImagePath(string $raw): string|false|null
+    {
+        $clean = trim($raw);
+        if ($clean === '') {
+            return null;
+        }
+        if (str_contains($clean, '..')) {
+            return false;
+        }
+        if (str_starts_with($clean, '/storage/') || str_starts_with($clean, '/images/')) {
+            return $clean;
+        }
+        if ((str_starts_with($clean, 'http://') || str_starts_with($clean, 'https://')) && filter_var($clean, FILTER_VALIDATE_URL)) {
+            return $clean;
+        }
+
+        return false;
+    }
+
+    protected function generateUniqueCategorySlug(string $source, ?int $ignoreId = null): string
+    {
+        $base = Str::slug($source) ?: 'category';
+        $candidate = substr($base, 0, 128);
+
+        $exists = Category::withTrashed()
+            ->where('slug', $candidate)
+            ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
+            ->exists();
+
+        if (! $exists) {
+            return $candidate;
+        }
+
+        return substr($base, 0, 120) . '-' . Str::lower(Str::random(4));
+    }
+
+    protected function collectDescendantCategoryIds(int $parentId): array
+    {
+        $all = [];
+        $queue = [$parentId];
+        $visited = [$parentId => true];
+
+        while (! empty($queue)) {
+            $childIds = Category::whereIn('parent_id', $queue)->pluck('id')->all();
+            $queue = [];
+            foreach ($childIds as $cid) {
+                $cid = (int) $cid;
+                if (! isset($visited[$cid])) {
+                    $visited[$cid] = true;
+                    $all[] = $cid;
+                    $queue[] = $cid;
+                }
+            }
+        }
+
+        return $all;
+    }
+
+    protected function isDescendantCategory(int $candidateParentId, int $categoryId): bool
+    {
+        return in_array($candidateParentId, $this->collectDescendantCategoryIds($categoryId), true);
     }
 
     public function products(Request $request): JsonResponse
@@ -312,8 +548,8 @@ class AdminController extends Controller
         return response()->json(ServerTableQuery::apply(
             $query,
             $request,
-            ['name', 'sku', 'brand_name', 'shop.name', 'category.name'],
-            ['id', 'name', 'sku', 'regular_price', 'sale_price', 'stock_quantity', 'status', 'created_at']
+            ['name', 'sku', 'client_sku', 'brand_name', 'shop.name', 'category.name'],
+            ['id', 'name', 'sku', 'client_sku', 'regular_price', 'sale_price', 'stock_quantity', 'status', 'created_at']
         ));
     }
 
@@ -728,6 +964,15 @@ class AdminController extends Controller
                 $value = filter_var($value, FILTER_VALIDATE_BOOL) ? '1' : '0';
             } elseif (in_array($key, ['online_payment_discount_max', 'standard_shipping_fee', 'express_shipping_fee', 'platform_price_flat', 'return_fixed_payout_deduction'], true)) {
                 $value = (string) max(0, (float) $value);
+            } elseif (in_array($key, ['theme_primary_color', 'theme_accent_color', 'theme_canvas_color', 'theme_surface_color'], true)) {
+                $hex = strtoupper(trim((string) $value));
+                if (! preg_match('/^#[0-9A-F]{6}$/', $hex)) {
+                    continue;
+                }
+                $value = $hex;
+            } elseif ($key === 'theme_header_style') {
+                $style = strtolower(trim((string) $value));
+                $value = in_array($style, ['ivory', 'dark', 'glass'], true) ? $style : 'ivory';
             }
 
             $existing = PlatformSetting::where('key', $key)->first();
@@ -743,7 +988,83 @@ class AdminController extends Controller
 
         ActivityLog::record($request->user()->id, 'settings.updated', null, 'Website content & platform settings updated by Super Admin');
 
-        return response()->json(['message' => 'Website content & settings saved.', 'settings' => PlatformSetting::resolvedAll()]);
+        return response()->json([
+            'message' => 'Website content & settings saved.',
+            'settings' => PlatformSetting::resolvedAll(),
+            'platform' => PlatformSetting::publicResolvedMap(),
+        ]);
+    }
+
+    public function uploadBrandLogo(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'image' => ['nullable', 'file', 'mimes:jpeg,jpg,png,webp,gif,svg', 'max:5120'],
+            'brand_logo_url' => ['nullable', 'string', 'max:500'],
+            'design_preset' => ['nullable', 'string', 'max:60'],
+            'theme_header_style' => ['nullable', 'in:ivory,dark,glass'],
+            'theme_primary_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'theme_accent_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'theme_canvas_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+            'theme_surface_color' => ['nullable', 'regex:/^#[0-9A-Fa-f]{6}$/'],
+        ]);
+
+        $schema = PlatformSetting::siteContentSchema();
+        $logoUrl = null;
+
+        if ($request->hasFile('image')) {
+            $file = $request->file('image');
+            $ext = strtolower((string) $file->getClientOriginalExtension());
+            if ($ext === 'svg') {
+                $logoUrl = $this->mediaStorage->storePublicMedia($file, 'branding');
+            } else {
+                $stored = $this->mediaStorage->storeOptimizedProductImage($file, 'branding', [
+                    'max_dimension' => 800,
+                    'target_bytes' => 300 * 1024,
+                ]);
+                $logoUrl = $stored['public_path'];
+            }
+        } elseif (! empty($validated['brand_logo_url'])) {
+            $sanitized = $this->sanitizeCategoryImagePath((string) $validated['brand_logo_url']);
+            if ($sanitized === false || $sanitized === null) {
+                return response()->json(['message' => 'Invalid logo URL. Use /images/..., /storage/..., http://, or https://.'], 422);
+            }
+            $logoUrl = $sanitized;
+        }
+
+        if ($logoUrl !== null) {
+            PlatformSetting::setValue('brand_logo_url', $logoUrl, 'string', 'brand', $schema['brand_logo_url']['label'] ?? 'Website Logo Path / URL');
+        }
+
+        $presets = PlatformSetting::designPresets();
+        $presetKey = $validated['design_preset'] ?? null;
+        if ($presetKey && isset($presets[$presetKey])) {
+            PlatformSetting::setValue('design_preset', $presetKey, 'string', 'brand', $schema['design_preset']['label'] ?? 'Design Theme Preset');
+            foreach (['theme_primary_color', 'theme_accent_color', 'theme_canvas_color', 'theme_surface_color', 'theme_header_style'] as $themeKey) {
+                if (isset($presets[$presetKey][$themeKey])) {
+                    PlatformSetting::setValue($themeKey, $presets[$presetKey][$themeKey], 'string', 'brand', $schema[$themeKey]['label'] ?? $themeKey);
+                }
+            }
+        }
+
+        foreach (['theme_header_style', 'theme_primary_color', 'theme_accent_color', 'theme_canvas_color', 'theme_surface_color'] as $overrideKey) {
+            if (! empty($validated[$overrideKey])) {
+                $val = str_starts_with($overrideKey, 'theme_header_style')
+                    ? strtolower((string) $validated[$overrideKey])
+                    : strtoupper((string) $validated[$overrideKey]);
+                PlatformSetting::setValue($overrideKey, $val, 'string', 'brand', $schema[$overrideKey]['label'] ?? $overrideKey);
+            }
+        }
+
+        ActivityLog::record($request->user()->id, 'branding.updated', null, 'Updated brand logo & storefront design theme');
+
+        return response()->json([
+            'message' => 'Website logo & design theme updated cleanly.',
+            'brand_logo_url' => PlatformSetting::getValue('brand_logo_url', '/images/riyansh-logo.png'),
+            'settings' => PlatformSetting::resolvedAll(),
+            'platform' => array_merge(PlatformSetting::publicResolvedMap(), [
+                'design_presets' => $presets,
+            ]),
+        ]);
     }
 
     public function storageSettings(): JsonResponse
@@ -798,6 +1119,77 @@ class AdminController extends Controller
         ]);
 
         $result = $this->mediaStorage->testS3Connection($overrides);
+
+        return response()->json($result, $result['ok'] ? 200 : 422);
+    }
+
+    public function integrationSettings(): JsonResponse
+    {
+        return response()->json([
+            'integrations' => $this->integrationSettings->getPublicConfig(),
+        ]);
+    }
+
+    public function updateIntegrationSettings(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'cashfree' => ['nullable', 'array'],
+            'cashfree.env' => ['nullable', 'in:sandbox,production'],
+            'cashfree.app_id' => ['nullable', 'string', 'max:200'],
+            'cashfree.secret_key' => ['nullable', 'string', 'max:500'],
+            'cashfree.webhook_secret' => ['nullable', 'string', 'max:500'],
+            'cashfree.api_version' => ['nullable', 'string', 'max:30'],
+            'smtp' => ['nullable', 'array'],
+            'smtp.mailer' => ['nullable', 'in:smtp,log'],
+            'smtp.host' => ['nullable', 'string', 'max:200'],
+            'smtp.port' => ['nullable', 'integer', 'min:1', 'max:65535'],
+            'smtp.username' => ['nullable', 'string', 'max:200'],
+            'smtp.password' => ['nullable', 'string', 'max:500'],
+            'smtp.encryption' => ['nullable', 'in:tls,ssl,none'],
+            'smtp.from_address' => ['nullable', 'email', 'max:160'],
+            'smtp.from_name' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $saved = $this->integrationSettings->saveSettings($validated);
+        ActivityLog::record($request->user()->id, 'integrations.settings_updated', null, 'Updated Cashfree PG & SMTP email settings');
+
+        return response()->json([
+            'message' => 'Cashfree & SMTP credentials saved cleanly.',
+            'integrations' => $saved,
+        ]);
+    }
+
+    public function testCashfreeSettings(Request $request): JsonResponse
+    {
+        $overrides = $request->validate([
+            'env' => ['nullable', 'in:sandbox,production'],
+            'app_id' => ['nullable', 'string', 'max:200'],
+            'secret_key' => ['nullable', 'string', 'max:500'],
+            'api_version' => ['nullable', 'string', 'max:30'],
+        ]);
+
+        $result = $this->integrationSettings->testCashfreeConnection($overrides);
+
+        return response()->json($result, $result['ok'] ? 200 : 422);
+    }
+
+    public function testSmtpSettings(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'to_email' => ['required', 'email', 'max:160'],
+            'mailer' => ['nullable', 'in:smtp,log'],
+            'host' => ['nullable', 'string', 'max:200'],
+            'port' => ['nullable', 'integer', 'min:1', 'max:65535'],
+            'username' => ['nullable', 'string', 'max:200'],
+            'password' => ['nullable', 'string', 'max:500'],
+            'encryption' => ['nullable', 'in:tls,ssl,none'],
+            'from_address' => ['nullable', 'email', 'max:160'],
+            'from_name' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $toEmail = $validated['to_email'];
+        unset($validated['to_email']);
+        $result = $this->integrationSettings->testSmtpConnection($toEmail, $validated);
 
         return response()->json($result, $result['ok'] ? 200 : 422);
     }

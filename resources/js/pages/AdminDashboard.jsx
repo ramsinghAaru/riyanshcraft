@@ -12,6 +12,7 @@ import RichTextEditor from '../components/RichTextEditor';
 import SocialMarketingHub from '../components/social/SocialMarketingHub';
 import PromoteProductModal from '../components/social/PromoteProductModal';
 import AdminReturnsRtoPanel from '../components/operations/AdminReturnsRtoPanel';
+import AdminCategoriesPanel from '../components/AdminCategoriesPanel';
 
 const NAV_GROUPS = [
     {
@@ -42,6 +43,7 @@ const NAV_GROUPS = [
         group: 'Platform & System',
         items: [
             ['payments', 'Revenue & Payments', '/images/icons/payments.png'],
+            ['integrations', 'Cashfree & SMTP Settings', '/images/icons/settings.png'],
             ['settings', 'Site Content & Settings', '/images/icons/settings.png'],
             ['courier', 'Courier APIs (Shiprocket & XpressBees)', '/images/icons/orders.png'],
             ['storage', 'Cloud Storage (S3)', '/images/icons/settings.png'],
@@ -153,6 +155,40 @@ export default function AdminDashboard() {
     });
     const [storageTestResult, setStorageTestResult] = useState(null);
     const [storageTesting, setStorageTesting] = useState(false);
+    const [integrationConfig, setIntegrationConfig] = useState({
+        cashfree: {
+            env: 'sandbox',
+            app_id: '',
+            secret_key: '',
+            webhook_secret: '',
+            has_secret_key: false,
+            secret_key_preview: '',
+            has_webhook_secret: false,
+            webhook_secret_preview: '',
+            api_version: '2025-01-01',
+            webhook_url: '',
+            configured: false,
+        },
+        smtp: {
+            mailer: 'smtp',
+            host: '',
+            port: 587,
+            username: '',
+            password: '',
+            has_password: false,
+            password_preview: '',
+            encryption: 'tls',
+            from_address: 'no-reply@riyanshliving.in',
+            from_name: 'RIYANSH LIVING',
+            configured: false,
+        },
+    });
+    const [integrationSaving, setIntegrationSaving] = useState(false);
+    const [cashfreeTesting, setCashfreeTesting] = useState(false);
+    const [cashfreeTestResult, setCashfreeTestResult] = useState(null);
+    const [smtpTesting, setSmtpTesting] = useState(false);
+    const [smtpTestEmail, setSmtpTestEmail] = useState('');
+    const [smtpTestResult, setSmtpTestResult] = useState(null);
     const [courierConfig, setCourierConfig] = useState({
         shiprocket: {
             enabled: true, mode: 'testing', email: '', password: '', api_token: '',
@@ -240,12 +276,36 @@ export default function AdminDashboard() {
     const [ticketReplyDrafts, setTicketReplyDrafts] = useState({});
     const [tableRefresh, setTableRefresh] = useState(0);
 
-    const [newCat, setNewCat] = useState({ parent_id: '', name: '', description: '' });
     const [newCoupon, setNewCoupon] = useState({ code: '', title: '', discount_type: 'percentage', discount_value: '10', min_order_amount: '500' });
     const [broadcast, setBroadcast] = useState({ target_role: 'all', title: '', message: '' });
     const [promoteTarget, setPromoteTarget] = useState(null);
     const [socialSubTab, setSocialSubTab] = useState('promote');
     const [socialFocusProduct, setSocialFocusProduct] = useState(null);
+    const [brandSaving, setBrandSaving] = useState(false);
+
+    const applyBrandThemeAction = async ({ file = null, brandLogoUrl = null, presetKey = null, headerStyle = null }) => {
+        setBrandSaving(true);
+        try {
+            const fd = new FormData();
+            if (file) fd.append('image', file);
+            if (brandLogoUrl) fd.append('brand_logo_url', brandLogoUrl);
+            if (presetKey) fd.append('design_preset', presetKey);
+            if (headerStyle) fd.append('theme_header_style', headerStyle);
+
+            const { data } = await api.post('/admin/brand-logo', fd, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            if (Array.isArray(data?.settings)) {
+                setSettings(data.settings);
+            }
+            await refreshPlatform();
+            notify(data?.message || 'Website logo & design updated!');
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to update logo & theme.', 'error');
+        } finally {
+            setBrandSaving(false);
+        }
+    };
 
     const loadOverview = async () => {
         try {
@@ -288,6 +348,14 @@ export default function AdminDashboard() {
                         ...sgRes.data.storage,
                         aws_secret_access_key: '',
                     }));
+                }
+            } else if (activeTab === 'integrations') {
+                const igRes = await api.get('/admin/integration-settings');
+                if (igRes.data.integrations) {
+                    setIntegrationConfig({
+                        cashfree: { ...igRes.data.integrations.cashfree, secret_key: '', webhook_secret: '' },
+                        smtp: { ...igRes.data.integrations.smtp, password: '' },
+                    });
                 }
             } else if (activeTab === 'courier') {
                 const crRes = await api.get('/admin/courier-settings');
@@ -355,7 +423,7 @@ export default function AdminDashboard() {
         return (
             <div className="min-h-screen bg-[#F8F5EF] flex items-center justify-center p-4">
                 <div className="artisanal-card rounded-lg max-w-md w-full p-8 text-center space-y-4">
-                    <img src="/images/riyansh-logo.png" alt="RIYANSH LIVING" className="h-14 mx-auto object-contain" />
+                    <img src={platform?.brand_logo_url || '/images/riyansh-logo.png'} alt={platform?.marketplace_name || 'RIYANSH LIVING'} className="h-14 mx-auto object-contain" />
                     <div className="text-[10px] uppercase tracking-[0.14em] text-[#765438] font-semibold">Central Governance</div>
                     <h1 className="font-serif text-2xl font-semibold text-[#1B1C1C]">Super Admin Console</h1>
                     <p className="text-sm text-[#424844]">
@@ -525,8 +593,8 @@ export default function AdminDashboard() {
                             <div className="artisanal-card rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                                 <div className="flex items-center gap-4 min-w-0">
                                     <img
-                                        src="/images/riyansh-logo.png"
-                                        alt="RIYANSH LIVING"
+                                        src={platform?.brand_logo_url || '/images/riyansh-logo.png'}
+                                        alt={platform?.marketplace_name || 'RIYANSH LIVING'}
                                         className="h-12 w-auto object-contain shrink-0"
                                     />
                                     <div className="border-l border-[#E9DFD0] pl-4 min-w-0">
@@ -1311,119 +1379,12 @@ export default function AdminDashboard() {
                     )}
 
                     {tab === 'categories' && (
-                        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-5 shadow-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                    <h2 className="font-bold text-base text-slate-900">Marketplace Categories & Child Subcategories</h2>
-                                    <p className="text-xs text-slate-500">Structured multi-level catalog taxonomy (Meesho / Flipkart / Amazon Home Decor & Crafts standard).</p>
-                                </div>
-                                <span className="text-xs font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-700">
-                                    {categoryTree.length} Parents • {categories.length - categoryTree.length} Child Categories
-                                </span>
-                            </div>
-
-                            <form
-                                onSubmit={async (e) => {
-                                    e.preventDefault();
-                                    await api.post('/admin/categories', {
-                                        name: newCat.name,
-                                        description: newCat.description || null,
-                                        parent_id: newCat.parent_id ? Number(newCat.parent_id) : null,
-                                    });
-                                    setNewCat({ parent_id: '', name: '', description: '' });
-                                    notify('Category added!');
-                                    bumpRefresh();
-                                }}
-                                className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200"
-                            >
-                                <select
-                                    value={newCat.parent_id}
-                                    onChange={(e) => setNewCat({ ...newCat, parent_id: e.target.value })}
-                                    className="sm:col-span-4 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                                >
-                                    <option value="">Top-Level Parent Category</option>
-                                    {categoryTree.map((p) => (
-                                        <option key={p.id} value={p.id}>Child under: {p.name}</option>
-                                    ))}
-                                </select>
-                                <input
-                                    required
-                                    placeholder={newCat.parent_id ? 'Child Subcategory Name' : 'Parent Category Name'}
-                                    value={newCat.name}
-                                    onChange={(e) => setNewCat({ ...newCat, name: e.target.value })}
-                                    className="sm:col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                                />
-                                <input
-                                    placeholder="Short description (optional)"
-                                    value={newCat.description}
-                                    onChange={(e) => setNewCat({ ...newCat, description: e.target.value })}
-                                    className="sm:col-span-3 rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                                />
-                                <button type="submit" className="sm:col-span-2 rounded-lg bg-slate-900 text-white px-4 py-2 text-sm font-semibold hover:bg-slate-800">
-                                    {newCat.parent_id ? 'Add Child' : 'Add Parent'}
-                                </button>
-                            </form>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                                {categoryTree.map((parent) => (
-                                    <div key={parent.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3 flex flex-col justify-between">
-                                        <div>
-                                            <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
-                                                <div className="flex items-center gap-2.5 min-w-0">
-                                                    <img
-                                                        src={parent.image_path || '/images/craft-placeholder.svg'}
-                                                        alt={parent.name}
-                                                        className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0 bg-white"
-                                                    />
-                                                    <div className="min-w-0">
-                                                        <div className="font-bold text-sm text-slate-900 truncate">{parent.name}</div>
-                                                        <div className="text-[11px] font-mono text-slate-500">/{parent.slug} • {(parent.children || []).length} sub</div>
-                                                    </div>
-                                                </div>
-                                                <div className="flex items-center gap-1.5 shrink-0">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setNewCat({ ...newCat, parent_id: String(parent.id) })}
-                                                        className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold hover:bg-emerald-100"
-                                                    >
-                                                        + Child
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => api.delete(`/admin/categories/${parent.id}`).then(bumpRefresh)}
-                                                        className="text-xs text-rose-600 font-bold px-1.5"
-                                                        title="Delete Parent"
-                                                    >
-                                                        ×
-                                                    </button>
-                                                </div>
-                                            </div>
-                                            <div className="mt-2.5 space-y-1.5">
-                                                {(parent.children || []).length === 0 ? (
-                                                    <div className="text-xs text-slate-400 italic">No child categories yet.</div>
-                                                ) : (parent.children || []).map((child) => (
-                                                    <div key={child.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
-                                                        <div className="truncate">
-                                                            <span className="text-slate-400 mr-1">↳</span>
-                                                            <span className="font-medium text-slate-800">{child.name}</span>
-                                                            <span className="ml-1.5 text-[10px] text-slate-400">({child.products_count ?? 0})</span>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => api.delete(`/admin/categories/${child.id}`).then(bumpRefresh)}
-                                                            className="text-rose-600 font-bold hover:text-rose-800 shrink-0"
-                                                            title="Remove child category"
-                                                        >
-                                                            ×
-                                                        </button>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
+                        <AdminCategoriesPanel
+                            categories={categories}
+                            categoryTree={categoryTree}
+                            notify={notify}
+                            onRefresh={bumpRefresh}
+                        />
                     )}
 
                     {tab === 'orders' && (
@@ -2017,6 +1978,107 @@ export default function AdminDashboard() {
                                     </div>
                                 </div>
 
+                                {/* Dynamic Brand Logo & Website Design Theme Customizer */}
+                                {(() => {
+                                    const presetList = Object.entries(platform?.design_presets || {
+                                        emerald_walnut: { label: 'Emerald & Heritage Walnut', theme_primary_color: '#10271D', theme_accent_color: '#765438', theme_header_style: 'ivory' },
+                                        obsidian_gold: { label: 'Obsidian Noir & Antique Gold', theme_primary_color: '#18181B', theme_accent_color: '#B45309', theme_header_style: 'dark' },
+                                        royal_indigo: { label: 'Royal Indigo & Burnished Brass', theme_primary_color: '#1E1B4B', theme_accent_color: '#9A6B2F', theme_header_style: 'ivory' },
+                                        rosewood_linen: { label: 'Rosewood Burgundy & Terracotta', theme_primary_color: '#4A1D24', theme_accent_color: '#8C5338', theme_header_style: 'ivory' },
+                                        midnight_emerald: { label: 'Midnight Slate & Jade', theme_primary_color: '#0F172A', theme_accent_color: '#047857', theme_header_style: 'dark' },
+                                    });
+                                    const activePreset = settings.find((s) => s.key === 'design_preset')?.value || platform?.design_preset || 'emerald_walnut';
+                                    const currentLogo = settings.find((s) => s.key === 'brand_logo_url')?.value || platform?.brand_logo_url || '/images/riyansh-logo.png';
+
+                                    return (
+                                        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-5 shadow-xs">
+                                            <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-2">
+                                                <div>
+                                                    <h3 className="font-bold text-sm text-slate-900">Logo &amp; Dynamic Storefront Design Studio</h3>
+                                                    <p className="text-xs text-slate-500">
+                                                        Upload a custom website logo and switch theme colors or header contrast immediately — when you change the logo, pick or customize any matching site design below.
+                                                    </p>
+                                                </div>
+                                                {brandSaving && (
+                                                    <span className="text-xs font-semibold text-emerald-700">Applying branding &amp; theme...</span>
+                                                )}
+                                            </div>
+
+                                            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+                                                <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-slate-50 p-4 flex items-center gap-4">
+                                                    <img
+                                                        src={currentLogo}
+                                                        alt="Live Brand Logo"
+                                                        className="h-14 w-auto max-w-[140px] object-contain rounded border border-slate-200 bg-white p-1.5"
+                                                    />
+                                                    <div className="space-y-2 flex-1">
+                                                        <label className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 text-white px-3.5 py-1.5 text-xs font-semibold hover:bg-slate-800 cursor-pointer">
+                                                            <span>Upload Website Logo</span>
+                                                            <input
+                                                                type="file"
+                                                                accept="image/*"
+                                                                className="hidden"
+                                                                disabled={brandSaving}
+                                                                onChange={(e) => {
+                                                                    const f = e.target.files?.[0];
+                                                                    if (f) applyBrandThemeAction({ file: f });
+                                                                    e.target.value = '';
+                                                                }}
+                                                            />
+                                                        </label>
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                disabled={brandSaving}
+                                                                onClick={() => applyBrandThemeAction({ brandLogoUrl: '/images/riyansh-logo.png', presetKey: 'emerald_walnut' })}
+                                                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                                                            >
+                                                                Default Crest
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={brandSaving}
+                                                                onClick={() => applyBrandThemeAction({ brandLogoUrl: '/images/riyansh-logo-gold.png', presetKey: 'obsidian_gold' })}
+                                                                className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                                                            >
+                                                                Luxury Gold Logo + Noir Theme
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                                                    {presetList.map(([pKey, preset]) => {
+                                                        const isSelected = activePreset === pKey;
+                                                        return (
+                                                            <button
+                                                                key={pKey}
+                                                                type="button"
+                                                                disabled={brandSaving}
+                                                                onClick={() => applyBrandThemeAction({ presetKey: pKey })}
+                                                                className={`text-left rounded-xl border p-3 transition ${
+                                                                    isSelected
+                                                                        ? 'border-slate-900 bg-slate-50 ring-2 ring-slate-900/15'
+                                                                        : 'border-slate-200 bg-white hover:border-slate-400'
+                                                                }`}
+                                                            >
+                                                                <div className="flex items-center gap-1.5 mb-1.5">
+                                                                    <span className="w-4 h-4 rounded-full border border-black/15" style={{ backgroundColor: preset.theme_primary_color }} />
+                                                                    <span className="w-4 h-4 rounded-full border border-black/15" style={{ backgroundColor: preset.theme_accent_color }} />
+                                                                    <span className="ml-auto text-[10px] uppercase font-bold text-slate-500">
+                                                                        {preset.theme_header_style} header
+                                                                    </span>
+                                                                </div>
+                                                                <div className="text-xs font-bold text-slate-900">{preset.label}</div>
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
+
                                 {groupMeta.map(([groupKey, title, desc]) => {
                                     const groupItems = settings.filter((s) => (s.group || 'general') === groupKey);
                                     if (groupItems.length === 0) return null;
@@ -2030,6 +2092,7 @@ export default function AdminDashboard() {
                                                 {groupItems.map((s) => {
                                                     const idx = settings.findIndex((row) => row.key === s.key);
                                                     const isLong = s.type === 'textarea';
+                                                    const isColorKey = s.key === 'theme_primary_color' || s.key === 'theme_accent_color' || s.key === 'theme_canvas_color' || s.key === 'theme_surface_color';
                                                     return (
                                                         <div key={s.key} className={isLong ? 'sm:col-span-2' : ''}>
                                                             <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -2046,6 +2109,43 @@ export default function AdminDashboard() {
                                                                     }}
                                                                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                                                                 />
+                                                            ) : s.key === 'theme_header_style' ? (
+                                                                <select
+                                                                    value={s.value ?? 'ivory'}
+                                                                    onChange={(e) => {
+                                                                        const next = [...settings];
+                                                                        next[idx] = { ...s, value: e.target.value };
+                                                                        setSettings(next);
+                                                                    }}
+                                                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                                                                >
+                                                                    <option value="ivory">Ivory / Canvas Header (Best for dark logo)</option>
+                                                                    <option value="dark">Dark Luxury Header (Best for gold / white logo)</option>
+                                                                    <option value="glass">Frosted White Glass Header</option>
+                                                                </select>
+                                                            ) : isColorKey ? (
+                                                                <div className="flex items-center gap-2">
+                                                                    <input
+                                                                        type="color"
+                                                                        value={/^#[0-9A-Fa-f]{6}$/.test(String(s.value || '')) ? s.value : '#10271D'}
+                                                                        onChange={(e) => {
+                                                                            const next = [...settings];
+                                                                            next[idx] = { ...s, value: e.target.value.toUpperCase() };
+                                                                            setSettings(next);
+                                                                        }}
+                                                                        className="h-9 w-12 rounded border border-slate-300 p-0.5 bg-white"
+                                                                    />
+                                                                    <input
+                                                                        type="text"
+                                                                        value={s.value ?? ''}
+                                                                        onChange={(e) => {
+                                                                            const next = [...settings];
+                                                                            next[idx] = { ...s, value: e.target.value };
+                                                                            setSettings(next);
+                                                                        }}
+                                                                        className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono uppercase"
+                                                                    />
+                                                                </div>
                                                             ) : s.type === 'boolean' ? (
                                                                 <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 cursor-pointer">
                                                                     <input
@@ -2288,6 +2388,351 @@ export default function AdminDashboard() {
                                         className="rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 text-xs font-semibold"
                                     >
                                         Save Storage Settings
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    )}
+
+                    {tab === 'integrations' && (
+                        <form
+                            onSubmit={async (e) => {
+                                e.preventDefault();
+                                setIntegrationSaving(true);
+                                try {
+                                    const { data } = await api.put('/admin/integration-settings', integrationConfig);
+                                    if (data.integrations) {
+                                        setIntegrationConfig({
+                                            cashfree: { ...data.integrations.cashfree, secret_key: '', webhook_secret: '' },
+                                            smtp: { ...data.integrations.smtp, password: '' },
+                                        });
+                                    }
+                                    notify(data.message || 'Cashfree & SMTP settings saved cleanly!');
+                                } catch (err) {
+                                    notify(err.response?.data?.message || 'Unable to save Cashfree & SMTP settings', 'error');
+                                } finally {
+                                    setIntegrationSaving(false);
+                                }
+                            }}
+                            className="space-y-6"
+                        >
+                            {/* Cashfree PG Card */}
+                            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-5">
+                                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                                    <div>
+                                        <h2 className="font-bold text-base text-slate-900">Cashfree Payment Gateway Credentials</h2>
+                                        <p className="text-xs text-slate-500">
+                                            Configure Cashfree Sandbox/Production App ID, Secret Key, Webhook verification, and API version (`2025-01-01`).
+                                        </p>
+                                    </div>
+                                    <span className={`rounded-full px-3 py-1 text-[11px] font-bold uppercase ${
+                                        integrationConfig.cashfree.configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                                    }`}>
+                                        {integrationConfig.cashfree.configured ? `${integrationConfig.cashfree.env} Active` : 'Keys Pending'}
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">Environment</label>
+                                        <select
+                                            value={integrationConfig.cashfree.env}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                cashfree: { ...integrationConfig.cashfree, env: e.target.value },
+                                            })}
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                                        >
+                                            <option value="sandbox">Sandbox (Testing / UAT)</option>
+                                            <option value="production">Production (Live Payments)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">Cashfree API Version</label>
+                                        <input
+                                            type="text"
+                                            value={integrationConfig.cashfree.api_version}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                cashfree: { ...integrationConfig.cashfree, api_version: e.target.value },
+                                            })}
+                                            placeholder="2025-01-01"
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">App ID (`x-client-id`)</label>
+                                        <input
+                                            type="text"
+                                            value={integrationConfig.cashfree.app_id}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                cashfree: { ...integrationConfig.cashfree, app_id: e.target.value },
+                                            })}
+                                            placeholder="TEST... / CF_LIVE_..."
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">
+                                            Secret Key (`x-client-secret`) {integrationConfig.cashfree.has_secret_key && (
+                                                <span className="text-emerald-700 font-normal">({integrationConfig.cashfree.secret_key_preview} saved)</span>
+                                            )}
+                                        </label>
+                                        <input
+                                            type="password"
+                                            value={integrationConfig.cashfree.secret_key}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                cashfree: { ...integrationConfig.cashfree, secret_key: e.target.value },
+                                            })}
+                                            placeholder={integrationConfig.cashfree.has_secret_key ? 'Leave blank to keep stored secret key' : 'cfsk_ma_...'}
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">
+                                            Webhook Secret (Optional) {integrationConfig.cashfree.has_webhook_secret && (
+                                                <span className="text-emerald-700 font-normal">({integrationConfig.cashfree.webhook_secret_preview} saved)</span>
+                                            )}
+                                        </label>
+                                        <input
+                                            type="password"
+                                            value={integrationConfig.cashfree.webhook_secret}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                cashfree: { ...integrationConfig.cashfree, webhook_secret: e.target.value },
+                                            })}
+                                            placeholder="Defaults to Cashfree Secret Key if blank"
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">Cashfree Webhook URL</label>
+                                        <input
+                                            type="text"
+                                            readOnly
+                                            value={integrationConfig.cashfree.webhook_url || 'https://riyanshliving.in/api/v1/webhooks/cashfree'}
+                                            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-slate-600"
+                                        />
+                                    </div>
+                                </div>
+
+                                {cashfreeTestResult && (
+                                    <div className={`rounded-lg p-3 text-xs font-semibold border ${
+                                        cashfreeTestResult.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
+                                    }`}>
+                                        {cashfreeTestResult.message}
+                                    </div>
+                                )}
+
+                                <div className="flex justify-end">
+                                    <button
+                                        type="button"
+                                        disabled={cashfreeTesting}
+                                        onClick={async () => {
+                                            setCashfreeTesting(true);
+                                            setCashfreeTestResult(null);
+                                            try {
+                                                const { data } = await api.post('/admin/integration-settings/test-cashfree', integrationConfig.cashfree);
+                                                setCashfreeTestResult(data);
+                                            } catch (err) {
+                                                setCashfreeTestResult({
+                                                    ok: false,
+                                                    message: err.response?.data?.message || 'Cashfree API check failed',
+                                                });
+                                            } finally {
+                                                setCashfreeTesting(false);
+                                            }
+                                        }}
+                                        className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 px-4 py-2 text-xs font-semibold disabled:opacity-60"
+                                    >
+                                        {cashfreeTesting ? 'Testing Cashfree...' : 'Test Cashfree API Credentials'}
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* SMTP Email Card */}
+                            <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-5">
+                                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                                    <div>
+                                        <h2 className="font-bold text-base text-slate-900">SMTP Email Delivery Credentials</h2>
+                                        <p className="text-xs text-slate-500">
+                                            Used for order confirmations, GST invoice alerts, vendor new-order notices, and shipping tracking emails.
+                                        </p>
+                                    </div>
+                                    <span className={`rounded-full px-3 py-1 text-[11px] font-bold uppercase ${
+                                        integrationConfig.smtp.configured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                                    }`}>
+                                        {integrationConfig.smtp.configured ? `${integrationConfig.smtp.mailer} Ready` : 'Unconfigured'}
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">Mail Driver</label>
+                                        <select
+                                            value={integrationConfig.smtp.mailer}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                smtp: { ...integrationConfig.smtp, mailer: e.target.value },
+                                            })}
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                                        >
+                                            <option value="smtp">SMTP Server</option>
+                                            <option value="log">Local Log (Testing)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">SMTP Host</label>
+                                        <input
+                                            type="text"
+                                            value={integrationConfig.smtp.host}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                smtp: { ...integrationConfig.smtp, host: e.target.value },
+                                            })}
+                                            placeholder="mail.riyanshliving.in / smtp.gmail.com"
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                                        />
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div>
+                                            <label className="block font-semibold text-slate-700 mb-1">Port</label>
+                                            <input
+                                                type="number"
+                                                value={integrationConfig.smtp.port}
+                                                onChange={(e) => setIntegrationConfig({
+                                                    ...integrationConfig,
+                                                    smtp: { ...integrationConfig.smtp, port: Number(e.target.value) || 587 },
+                                                })}
+                                                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block font-semibold text-slate-700 mb-1">Encryption</label>
+                                            <select
+                                                value={integrationConfig.smtp.encryption}
+                                                onChange={(e) => setIntegrationConfig({
+                                                    ...integrationConfig,
+                                                    smtp: { ...integrationConfig.smtp, encryption: e.target.value },
+                                                })}
+                                                className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                                            >
+                                                <option value="tls">TLS (587)</option>
+                                                <option value="ssl">SSL (465)</option>
+                                                <option value="none">None (25/2525)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">SMTP Username</label>
+                                        <input
+                                            type="text"
+                                            value={integrationConfig.smtp.username}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                smtp: { ...integrationConfig.smtp, username: e.target.value },
+                                            })}
+                                            placeholder="no-reply@riyanshliving.in"
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">
+                                            SMTP Password {integrationConfig.smtp.has_password && (
+                                                <span className="text-emerald-700 font-normal">({integrationConfig.smtp.password_preview} saved)</span>
+                                            )}
+                                        </label>
+                                        <input
+                                            type="password"
+                                            value={integrationConfig.smtp.password}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                smtp: { ...integrationConfig.smtp, password: e.target.value },
+                                            })}
+                                            placeholder={integrationConfig.smtp.has_password ? 'Leave blank to keep stored password' : 'SMTP Password / App Password'}
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-semibold text-slate-700 mb-1">From Email Address</label>
+                                        <input
+                                            type="email"
+                                            value={integrationConfig.smtp.from_address}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                smtp: { ...integrationConfig.smtp, from_address: e.target.value },
+                                            })}
+                                            placeholder="no-reply@riyanshliving.in"
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                                        />
+                                    </div>
+                                    <div className="md:col-span-3">
+                                        <label className="block font-semibold text-slate-700 mb-1">From Display Name</label>
+                                        <input
+                                            type="text"
+                                            value={integrationConfig.smtp.from_name}
+                                            onChange={(e) => setIntegrationConfig({
+                                                ...integrationConfig,
+                                                smtp: { ...integrationConfig.smtp, from_name: e.target.value },
+                                            })}
+                                            placeholder="RIYANSH LIVING"
+                                            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                                        />
+                                    </div>
+                                </div>
+
+                                {smtpTestResult && (
+                                    <div className={`rounded-lg p-3 text-xs font-semibold border ${
+                                        smtpTestResult.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'
+                                    }`}>
+                                        {smtpTestResult.message}
+                                    </div>
+                                )}
+
+                                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <input
+                                            type="email"
+                                            value={smtpTestEmail}
+                                            onChange={(e) => setSmtpTestEmail(e.target.value)}
+                                            placeholder="Test recipient email..."
+                                            className="rounded-lg border border-slate-300 px-3 py-2 text-xs w-56"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={smtpTesting || !smtpTestEmail.trim()}
+                                            onClick={async () => {
+                                                setSmtpTesting(true);
+                                                setSmtpTestResult(null);
+                                                try {
+                                                    const { data } = await api.post('/admin/integration-settings/test-smtp', {
+                                                        ...integrationConfig.smtp,
+                                                        to_email: smtpTestEmail.trim(),
+                                                    });
+                                                    setSmtpTestResult(data);
+                                                } catch (err) {
+                                                    setSmtpTestResult({
+                                                        ok: false,
+                                                        message: err.response?.data?.message || 'SMTP test dispatch failed',
+                                                    });
+                                                } finally {
+                                                    setSmtpTesting(false);
+                                                }
+                                            }}
+                                            className="rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 px-4 py-2 text-xs font-semibold disabled:opacity-60"
+                                        >
+                                            {smtpTesting ? 'Sending Test Email...' : 'Send Test SMTP Email'}
+                                        </button>
+                                    </div>
+
+                                    <button
+                                        type="submit"
+                                        disabled={integrationSaving}
+                                        className="rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 text-xs font-semibold disabled:opacity-60"
+                                    >
+                                        {integrationSaving ? 'Saving...' : 'Save Cashfree & SMTP Settings'}
                                     </button>
                                 </div>
                             </div>

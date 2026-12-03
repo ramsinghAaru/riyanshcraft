@@ -183,6 +183,104 @@ class VendorOrderSummary {
   }
 }
 
+class InvoiceLineItem {
+  const InvoiceLineItem({
+    required this.description,
+    this.sku = '',
+    this.hsnCode = '4420',
+    this.vendorGstin = '',
+    this.quantity = 1,
+    this.unitPrice = 0.0,
+    this.gstPercent = 5.0,
+    this.taxableValue = 0.0,
+    this.gstAmount = 0.0,
+    this.total = 0.0,
+  });
+
+  final String description;
+  final String sku;
+  final String hsnCode;
+  final String vendorGstin;
+  final int quantity;
+  final double unitPrice;
+  final double gstPercent;
+  final double taxableValue;
+  final double gstAmount;
+  final double total;
+
+  factory InvoiceLineItem.fromJson(Map<String, dynamic> json) {
+    return InvoiceLineItem(
+      description: (json['description'] ?? 'Handcrafted Artifact').toString(),
+      sku: (json['sku'] ?? '').toString(),
+      hsnCode: (json['hsn_code'] ?? '4420').toString(),
+      vendorGstin: (json['vendor_gstin'] ?? '').toString(),
+      quantity: parseInt(json['quantity'], 1),
+      unitPrice: parseDouble(json['unit_price']),
+      gstPercent: parseDouble(json['gst_percent'], 5.0),
+      taxableValue: parseDouble(json['taxable_value']),
+      gstAmount: parseDouble(json['gst_amount']),
+      total: parseDouble(json['total']),
+    );
+  }
+}
+
+class OrderInvoice {
+  const OrderInvoice({
+    required this.id,
+    required this.invoiceNumber,
+    this.issuerName = 'RIYANSH LIVING',
+    this.issuerAddress = '',
+    this.issuerPhone = '',
+    this.billingName = '',
+    this.billingAddress = '',
+    this.subtotal = 0.0,
+    this.discountAmount = 0.0,
+    this.taxAmount = 0.0,
+    this.totalAmount = 0.0,
+    this.currency = 'INR',
+    this.issuedAt,
+    this.lineItems = const [],
+  });
+
+  final int id;
+  final String invoiceNumber;
+  final String issuerName;
+  final String issuerAddress;
+  final String issuerPhone;
+  final String billingName;
+  final String billingAddress;
+  final double subtotal;
+  final double discountAmount;
+  final double taxAmount;
+  final double totalAmount;
+  final String currency;
+  final String? issuedAt;
+  final List<InvoiceLineItem> lineItems;
+
+  factory OrderInvoice.fromJson(Map<String, dynamic> json) {
+    final rawItems = (json['line_items'] as List<dynamic>?) ?? const [];
+    return OrderInvoice(
+      id: parseInt(json['id']),
+      invoiceNumber: (json['invoice_number'] ?? '').toString(),
+      issuerName: (json['issuer_name'] ?? 'RIYANSH LIVING').toString(),
+      issuerAddress: (json['issuer_address'] ?? '').toString(),
+      issuerPhone: (json['issuer_phone'] ?? '').toString(),
+      billingName: (json['billing_name'] ?? '').toString(),
+      billingAddress: (json['billing_address'] ?? '').toString(),
+      subtotal: parseDouble(json['subtotal']),
+      discountAmount: parseDouble(json['discount_amount']),
+      taxAmount: parseDouble(json['tax_amount']),
+      totalAmount: parseDouble(json['total_amount']),
+      currency: (json['currency'] ?? 'INR').toString(),
+      issuedAt: json['issued_at']?.toString(),
+      lineItems: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(InvoiceLineItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
 class CustomerOrder {
   const CustomerOrder({
     required this.id,
@@ -196,6 +294,7 @@ class CustomerOrder {
     this.walletAmountUsed = 0.0,
     this.createdAt,
     this.vendorOrders = const [],
+    this.invoices = const [],
   });
 
   final int id;
@@ -209,9 +308,11 @@ class CustomerOrder {
   final double walletAmountUsed;
   final String? createdAt;
   final List<VendorOrderSummary> vendorOrders;
+  final List<OrderInvoice> invoices;
 
   factory CustomerOrder.fromJson(Map<String, dynamic> json) {
     final rawVos = (json['vendor_orders'] as List<dynamic>?) ?? const [];
+    final rawInv = (json['invoices'] as List<dynamic>?) ?? const [];
     return CustomerOrder(
       id: parseInt(json['id']),
       orderNumber: (json['order_number'] ?? '').toString(),
@@ -226,6 +327,10 @@ class CustomerOrder {
       vendorOrders: rawVos
           .whereType<Map<String, dynamic>>()
           .map(VendorOrderSummary.fromJson)
+          .toList(),
+      invoices: rawInv
+          .whereType<Map<String, dynamic>>()
+          .map(OrderInvoice.fromJson)
           .toList(),
     );
   }

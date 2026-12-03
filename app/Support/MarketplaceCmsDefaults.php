@@ -16,9 +16,9 @@ class MarketplaceCmsDefaults
             [
                 'slug' => 'home-hero-primary',
                 'block_type' => 'banner',
-                'title' => 'Handcrafted Warmth for Mindful Homes',
-                'subtitle' => 'HOME DECOR • WOODEN CRAFTS • HANDMADE',
-                'content' => 'Discover independent Indian artisans crafting solid Sheesham desk organizers, ergonomic laptop stands, and hand-knotted 4mm cotton macrame wall decor.',
+                'title' => 'Curated Luxury for Mindful Modern Living',
+                'subtitle' => 'HOME DECOR • ARTISAN CRAFTS • MULTI-CATEGORY MARKETPLACE',
+                'content' => 'Discover independent Indian sellers & craft ateliers creating heirloom woodcraft, hammered brassware, ceramic vessels, cotton macrame, handloom textiles, and premium home gifting.',
                 'cta_label' => 'Explore Collection',
                 'cta_url' => '/marketplace',
                 'placement' => 'home_hero',
@@ -28,8 +28,8 @@ class MarketplaceCmsDefaults
             [
                 'slug' => 'top-announcement-bar',
                 'block_type' => 'announcement',
-                'title' => 'HOME DECOR • WOODEN CRAFTS • HANDMADE — DIRECT ARTISAN MARKETPLACE',
-                'content' => 'Direct from Riyansh Craft Studio & verified Indian makers at riyanshliving.in.',
+                'title' => 'HOME DECOR • ARTISAN CRAFTS • PREMIUM LIFESTYLE — MULTI-CATEGORY MARKETPLACE',
+                'content' => 'Shop curated multi-category creations directly from Riyansh Craft Studio & verified Indian sellers at riyanshliving.in.',
                 'placement' => 'top_bar',
                 'sort_order' => 1,
                 'is_active' => true,
@@ -44,7 +44,7 @@ RIYANSH LIVING (https://riyanshliving.in) is a curated Indian multi-vendor craft
 
 Operated by RIYANSH TECH SOLUTIONS (Riyansh Craft Studio) from 14 Ahirkhedi, Hawabangla, Indore, Madhya Pradesh (Support Desk: /help-desk), our marketplace is built on complete transparency for both patrons and craft studios:
 
-• Authentic Craftsmanship: Solid seasoned Sheesham, mango wood, teak accents, and pure 4mm cotton macrame crafted in India (Country of Origin displayed on every listing).
+• Multi-Category Premium Curation: Solid seasoned timber, 4mm cotton macrame, hammered brassware, ceramics, woven textiles, festive gifting, and expanding boutique lifestyle categories crafted across India (Country of Origin displayed on every listing).
 • Transparent All-Inclusive Customer Pricing: Shipping allocation and marketplace platform commission are cleanly built into the website sale price (strictly within Regular MRP), so checkout always shows Free Shipping (₹0.00).
 • Zero-Subscription Vendor Empowerment: Verified makers join with ₹0 monthly subscription fees, manage individual or category bulk listings (up to 6 kg per parcel), print 4×6 courier labels, and receive direct Bank Transfer settlements on delivery.
 • Multi-Layer Security & Legal Compliance: Protected under India's DPDP Act 2023, Consumer Protection (E-Commerce) Rules 2020, tiered request rate limiting, and encrypted PCI-DSS online payment processing.

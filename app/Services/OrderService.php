@@ -23,8 +23,10 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class OrderService
 {
@@ -559,12 +561,17 @@ class OrderService
 
                 // Notify each vendor only about their own sub-order
                 if ($calc['shop']->vendorProfile?->user) {
-                    $calc['shop']->vendorProfile->user->notify(new MarketplaceAlertNotification(
-                        "New Order Received ({$vendorOrder->sub_order_number})",
-                        "You received a new order worth ₹{$vGrand} on RIYANSH LIVING.",
-                        'new_order',
-                        ['vendor_order_id' => $vendorOrder->id]
-                    ));
+                    try {
+                        app(IntegrationSettingsService::class)->applyStoredMailConfigIfAvailable();
+                        $calc['shop']->vendorProfile->user->notify(new MarketplaceAlertNotification(
+                            "New Order Received ({$vendorOrder->sub_order_number})",
+                            "You received a new order worth ₹{$vGrand} on RIYANSH LIVING.",
+                            'new_order',
+                            ['vendor_order_id' => $vendorOrder->id]
+                        ));
+                    } catch (Throwable $e) {
+                        Log::warning('Vendor new order email alert failed: ' . $e->getMessage());
+                    }
                 }
             }
 
@@ -584,7 +591,7 @@ class OrderService
             ActivityLog::record($customer->id, 'order.created', $order, "Order {$orderNumber} created via {$paymentMethod}");
 
             return [
-                'order' => $order->load('vendorOrders.items', 'vendorOrders.shop'),
+                'order' => $order->load('vendorOrders.items', 'vendorOrders.shop', 'invoices'),
                 'cashfree_order' => $cfOrder,
                 'cashfree_env' => $this->cashfree->environment(),
             ];
@@ -714,6 +721,11 @@ class OrderService
 
     protected function createOrderInvoice(Order $order, Carbon $now): Invoice
     {
+        $existing = Invoice::where('order_id', $order->id)->first();
+        if ($existing) {
+            return $existing;
+        }
+
         $order->loadMissing('items.product.shop.vendorProfile', 'user');
         $issuerName = (string) PlatformSetting::getValue('marketplace_name', 'RIYANSH LIVING')
             . ' — ' . PlatformSetting::getValue('admin_shop_name', 'Riyansh Tech Solution Shop');
@@ -739,7 +751,7 @@ class OrderService
 
         $totalInclusiveGst = round(collect($lineItems)->sum('gst_amount'), 2);
 
-        return Invoice::create([
+        $invoice = Invoice::create([
             'invoice_number' => 'INV-ORD-' . $now->format('Ym') . '-' . str_pad((string) $order->id, 5, '0', STR_PAD_LEFT),
             'invoice_type' => 'product_order',
             'user_id' => $order->user_id,
@@ -762,6 +774,27 @@ class OrderService
             'line_items' => $lineItems,
             'issued_at' => $now,
         ]);
+
+        if ($order->user) {
+            try {
+                app(IntegrationSettingsService::class)->applyStoredMailConfigIfAvailable();
+                $order->user->notify(new MarketplaceAlertNotification(
+                    "Order Confirmed & Tax Invoice {$invoice->invoice_number}",
+                    "Order {$order->order_number} worth ₹{$order->grand_total} is confirmed. Tax Invoice {$invoice->invoice_number} (GST inclusive ₹{$totalInclusiveGst}) is ready in My Account.",
+                    'order_confirmed',
+                    [
+                        'order_id' => $order->id,
+                        'order_number' => $order->order_number,
+                        'invoice_id' => $invoice->id,
+                        'invoice_number' => $invoice->invoice_number,
+                    ]
+                ));
+            } catch (Throwable $e) {
+                Log::warning('Customer order/invoice email failed: ' . $e->getMessage());
+            }
+        }
+
+        return $invoice;
     }
 
     /**

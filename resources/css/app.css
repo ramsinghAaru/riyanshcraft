@@ -20,8 +20,15 @@
     --color-muted-ink: #424844;
 }
 
+:root {
+    --brand-primary: #10271D;
+    --brand-accent: #765438;
+    --brand-canvas: #FCF9F8;
+    --brand-surface: #FFFFFF;
+}
+
 html, body {
-    background-color: #FCF9F8;
+    background-color: var(--brand-canvas, #FCF9F8);
     color: #1B1C1C;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -33,10 +40,30 @@ h1, h2, h3, .font-display {
 }
 
 .artisanal-card {
-    background-color: #FFFFFF;
+    background-color: var(--brand-surface, #FFFFFF);
     border: 1px solid rgba(118, 84, 56, 0.16);
     box-shadow: 0 1px 3px rgba(36, 36, 36, 0.04), 0 4px 12px rgba(118, 84, 56, 0.03);
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease, border-color 180ms ease;
+}
+
+.theme-bg-primary {
+    background-color: var(--brand-primary, #10271D);
+}
+
+.theme-text-primary {
+    color: var(--brand-primary, #10271D);
+}
+
+.theme-bg-accent {
+    background-color: var(--brand-accent, #765438);
+}
+
+.theme-text-accent {
+    color: var(--brand-accent, #765438);
+}
+
+.theme-border-accent {
+    border-color: var(--brand-accent, #765438);
 }
 
 /* Global Interactive Hover & Click / Press Micro-Interactions */

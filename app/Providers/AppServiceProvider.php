@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Services\IntegrationSettingsService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -25,6 +26,10 @@ class AppServiceProvider extends ServiceProvider
     {
         if (str_starts_with((string) config('app.url'), 'https://')) {
             URL::forceScheme('https');
+        }
+
+        if (! app()->runningInConsole() || ! app()->runningUnitTests()) {
+            app(IntegrationSettingsService::class)->applyStoredMailConfigIfAvailable();
         }
 
         $limitResponse = function (string $label) {

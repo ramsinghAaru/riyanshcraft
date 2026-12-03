@@ -106,6 +106,7 @@ Route::prefix('v1')->group(function () {
             Route::post('/shipping-quotes', [CustomerController::class, 'shippingQuotes']);
             Route::get('/orders', [CustomerController::class, 'orders']);
             Route::get('/orders/{id}', [CustomerController::class, 'orderDetail']);
+            Route::get('/orders/{id}/invoice', [CustomerController::class, 'orderInvoice']);
 
             Route::middleware('throttle:api-customer-sensitive')->group(function () {
                 Route::post('/checkout', [CustomerController::class, 'checkout']);
@@ -149,6 +150,11 @@ Route::prefix('v1')->group(function () {
                 Route::post('/events/{id}/join', [VendorDashboardController::class, 'joinEventProducts']);
                 Route::delete('/events/{id}/products/{productId}', [VendorDashboardController::class, 'leaveEventProduct']);
                 Route::get('/products/bulk-template', [VendorDashboardController::class, 'bulkTemplate']);
+                Route::post('/products/prefilled-template', [VendorDashboardController::class, 'generatePrefilledBulkTemplate']);
+                Route::get('/products/staged-images', [VendorDashboardController::class, 'listStagedProductImages']);
+                Route::post('/products/stage-image', [VendorDashboardController::class, 'stageProductImages']);
+                Route::post('/products/stage-images', [VendorDashboardController::class, 'stageProductImages']);
+                Route::delete('/products/staged-images/{id}', [VendorDashboardController::class, 'deleteStagedProductImage']);
                 Route::middleware('throttle:api-vendor-heavy')->group(function () {
                     Route::post('/products/bulk', [VendorDashboardController::class, 'bulkUploadProducts']);
                     Route::post('/products/bulk-action', [VendorDashboardController::class, 'bulkProductAction']);
@@ -216,6 +222,8 @@ Route::prefix('v1')->group(function () {
             Route::get('/categories', [AdminController::class, 'categories']);
             Route::post('/categories', [AdminController::class, 'storeCategory']);
             Route::put('/categories/{id}', [AdminController::class, 'updateCategory']);
+            Route::post('/categories/{id}', [AdminController::class, 'updateCategory']);
+            Route::post('/categories/{id}/image', [AdminController::class, 'uploadCategoryImage']);
             Route::delete('/categories/{id}', [AdminController::class, 'deleteCategory']);
 
             Route::get('/products', [AdminController::class, 'products']);
@@ -251,6 +259,8 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/settings', [AdminController::class, 'settings']);
             Route::put('/settings', [AdminController::class, 'updateSettings']);
+            Route::post('/brand-logo', [AdminController::class, 'uploadBrandLogo']);
+            Route::get('/integration-settings', [AdminController::class, 'integrationSettings']);
             Route::get('/storage-settings', [AdminController::class, 'storageSettings']);
             Route::get('/courier-settings', [AdminController::class, 'courierSettings']);
             Route::post('/courier-settings/quote', [AdminController::class, 'simulateCourierRate']);
@@ -270,6 +280,9 @@ Route::prefix('v1')->group(function () {
                 Route::post('/orders/{vendorOrderId}/reject-return', [AdminController::class, 'rejectOrderReturn']);
                 Route::put('/storage-settings', [AdminController::class, 'updateStorageSettings']);
                 Route::post('/storage-settings/test', [AdminController::class, 'testStorageSettings']);
+                Route::put('/integration-settings', [AdminController::class, 'updateIntegrationSettings']);
+                Route::post('/integration-settings/test-cashfree', [AdminController::class, 'testCashfreeSettings']);
+                Route::post('/integration-settings/test-smtp', [AdminController::class, 'testSmtpSettings']);
                 Route::put('/courier-settings', [AdminController::class, 'updateCourierSettings']);
                 Route::post('/courier-settings/test', [AdminController::class, 'testCourierSettings']);
                 Route::post('/payouts/{id}/process', [AdminController::class, 'processPayout']);

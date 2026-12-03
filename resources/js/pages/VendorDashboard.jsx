@@ -1,27 +1,34 @@
-﻿import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
     AlertTriangle,
     ArrowLeft,
     ArrowRight,
+    Ban,
     Bell,
     CheckCircle2,
+    ChevronRight,
     Clock,
+    Copy,
     CreditCard,
     Download,
     Edit3,
     ExternalLink,
     FileText,
     HelpCircle,
+    Image as ImageIcon,
     Layers,
     LayoutDashboard,
+    Link2,
     LogOut,
     MapPin,
     Menu,
     Package,
+    Plus,
     PlusCircle,
     RefreshCw,
     RotateCcw,
+    Search,
     ShieldCheck,
     ShoppingCart,
     Sparkles,
@@ -402,6 +409,8 @@ export default function VendorDashboard() {
         regular_price: '', sale_price: '', prepaid_discount_percent: '', stock_quantity: '10', weight_grams: '500', length_cm: '25', breadth_cm: '20', height_cm: '12', shipping_info: 'Ships across India', courier_enabled: true, courier_note: '', estimated_dispatch_days: '3', return_days: '7', is_customizable: false, variants: [],
     });
     const [prodImages, setProdImages] = useState([]);
+    const [prodImageUrls, setProdImageUrls] = useState([]);
+    const [prodImageUrlDraft, setProdImageUrlDraft] = useState('');
     const [prodVideo, setProdVideo] = useState(null);
     const [editingProduct, setEditingProduct] = useState(null);
     const [addSeoTouched, setAddSeoTouched] = useState({ meta_title: false, meta_description: false, meta_keywords: false });
@@ -410,14 +419,20 @@ export default function VendorDashboard() {
     const [editVideo, setEditVideo] = useState(null);
     const [bulkCatId, setBulkCatId] = useState('');
     const [bulkCsvFile, setBulkCsvFile] = useState(null);
-    const [bulkRows, setBulkRows] = useState([
-        {
-            sku: '', name: '', regular_price: '', sale_price: '', prepaid_discount_percent: '', stock_quantity: '10',
-            weight_grams: '500', length_cm: '25', breadth_cm: '20', height_cm: '12', hsn_code: '',
-            estimated_dispatch_days: '3', courier_enabled: 'yes', courier_note: '', shipping_info: 'Ships across India',
-            short_description: '', highlights: '',
-        },
-    ]);
+    const [bulkQcResult, setBulkQcResult] = useState(null);
+    const [bulkUploading, setBulkUploading] = useState(false);
+    const [catSearch, setCatSearch] = useState('');
+    const [selectedParentCatId, setSelectedParentCatId] = useState('');
+    const [selectedSubCatId, setSelectedSubCatId] = useState('');
+    const [frontImageModalMode, setFrontImageModalMode] = useState(null);
+    const [frontModalTab, setFrontModalTab] = useState('files');
+    const [stagedFrontFiles, setStagedFrontFiles] = useState([]);
+    const [stagedImageLinksText, setStagedImageLinksText] = useState('');
+    const [stagingBusy, setStagingBusy] = useState(false);
+    const [stagedMediaLibrary, setStagedMediaLibrary] = useState([]);
+    const [copiedUrl, setCopiedUrl] = useState('');
+    const [singleStep, setSingleStep] = useState('pick');
+    const catSearchInputRef = useRef(null);
     const [kycFile, setKycFile] = useState(null);
     const [kycType, setKycType] = useState('PAN Card');
     const [ticketForm, setTicketForm] = useState({ subject: '', message: '' });
@@ -672,12 +687,24 @@ export default function VendorDashboard() {
                 if (categories.length === 0) {
                     const catRes = await api.get('/vendor/categories');
                     const cats = catRes.data.categories || [];
+                    const tree = catRes.data.tree || [];
                     setCategories(cats);
-                    setCategoryTree(catRes.data.tree || []);
-                    if (!prodForm.category_id && cats[0]) {
-                        setProdForm((p) => ({ ...p, category_id: String(cats[0].id) }));
-                        setBulkCatId(String(cats[0].id));
+                    setCategoryTree(tree);
+                    if (tree[0] && !selectedParentCatId) {
+                        setSelectedParentCatId(String(tree[0].id));
+                        if (tree[0].children?.[0]) {
+                            setSelectedSubCatId(String(tree[0].children[0].id));
+                        }
                     }
+                    if (!prodForm.category_id && cats[0]) {
+                        const firstLeaf = tree[0]?.children?.[0]?.children?.[0] || tree[0]?.children?.[0] || cats[0];
+                        setProdForm((p) => ({ ...p, category_id: String(firstLeaf.id) }));
+                        setBulkCatId(String(firstLeaf.id));
+                    }
+                }
+                if (['add_product', 'bulk_upload'].includes(activeTab)) {
+                    const stagedRes = await api.get('/vendor/products/staged-images');
+                    setStagedMediaLibrary(stagedRes.data?.images || []);
                 }
             } else if (activeTab === 'customers') {
                 const res = await api.get('/vendor/customers');
@@ -821,7 +848,6 @@ export default function VendorDashboard() {
 
     const validateProductFields = (form) => {
         if (!form.category_id) return 'Please select a product category.';
-        if (!String(form.sku || '').trim()) return 'SKU is required.';
         if (String(form.name || '').trim().length < 3) return 'Product title must be at least 3 characters.';
         const mrp = Number(form.regular_price);
         if (!Number.isFinite(mrp) || mrp < 1) return 'Regular MRP must be at least ₹1.';
@@ -887,14 +913,18 @@ export default function VendorDashboard() {
             });
         }
         Array.from(prodImages).forEach((f) => fd.append('images[]', f));
+        prodImageUrls.filter((u) => String(u || '').trim()).forEach((u) => fd.append('image_urls[]', String(u).trim()));
         if (prodVideo) fd.append('video', prodVideo);
         try {
             const { data } = await api.post('/vendor/products', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-            notify(data.message || 'Product submitted for Admin approval!');
+            notify(data.message || 'QC passed! Product is now live in the marketplace.');
             setProdForm({ ...prodForm, name: '', sku: '', short_description: '', description: '', meta_title: '', meta_description: '', meta_keywords: '', highlights_text: '', specs_text: '', video_title: '', regular_price: '', sale_price: '', prepaid_discount_percent: '', variants: [] });
             setAddSeoTouched({ meta_title: false, meta_description: false, meta_keywords: false });
             setProdImages([]);
+            setProdImageUrls([]);
+            setProdImageUrlDraft('');
             setProdVideo(null);
+            setSingleStep('pick');
             setTab('products');
             loadAll();
         } catch (err) {
@@ -925,6 +955,7 @@ export default function VendorDashboard() {
             country_of_origin: p.country_of_origin || 'India',
             hsn_code: p.hsn_code || '',
             sku: p.sku || '',
+            client_sku: p.client_sku || p.sku || '',
             short_description: p.short_description || '',
             description: p.description || '',
             meta_title: p.meta_title || autoSeo.meta_title,
@@ -972,7 +1003,7 @@ export default function VendorDashboard() {
             return;
         }
         const fd = new FormData();
-        ['category_id', 'name', 'brand_name', 'country_of_origin', 'hsn_code', 'sku', 'short_description', 'description', 'meta_title', 'meta_description', 'meta_keywords', 'regular_price', 'sale_price', 'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'shipping_info', 'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'return_days', 'status'].forEach((k) => {
+        ['category_id', 'name', 'brand_name', 'country_of_origin', 'hsn_code', 'client_sku', 'sku', 'short_description', 'description', 'meta_title', 'meta_description', 'meta_keywords', 'regular_price', 'sale_price', 'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'shipping_info', 'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'return_days', 'status'].forEach((k) => {
             const val = editingProduct[k];
             if (val !== '' && val !== null && val !== undefined) {
                 fd.append(k, typeof val === 'boolean' ? (val ? '1' : '0') : val);
@@ -1014,112 +1045,118 @@ export default function VendorDashboard() {
         }
     };
 
-    const handleBulkUpload = async (e) => {
-        e.preventDefault();
+    const downloadQcErrorExcel = (filename, base64Content) => {
+        if (!base64Content) return;
+        const raw = window.atob(base64Content);
+        const bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) {
+            bytes[i] = raw.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], {
+            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', filename || 'riyansh-qc-errors.xlsx');
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.URL.revokeObjectURL(url);
+    };
+
+    const handleSelectExcelTemplate = (file) => {
+        if (!file) {
+            setBulkCsvFile(null);
+            return;
+        }
+        const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
+        if (ext !== 'xlsx') {
+            notify(`Invalid file "${file.name}". Only Excel (.xlsx) template files are allowed.`, 'error');
+            return;
+        }
+        setBulkCsvFile(file);
+        setBulkQcResult(null);
+    };
+
+    const handleBulkUpload = async (e, options = {}) => {
+        if (e?.preventDefault) e.preventDefault();
+        const qcOnly = Boolean(options?.qcOnly);
         if (!bulkCatId) {
             notify('Please select a target category.', 'error');
             return;
         }
+        if (!bulkCsvFile) {
+            notify('Please upload a filled Excel (.xlsx) template file to run QC Check and publish.', 'error');
+            return;
+        }
+        const ext = String(bulkCsvFile.name || '').split('.').pop()?.toLowerCase() || '';
+        if (ext !== 'xlsx') {
+            notify('Only Excel (.xlsx) template files are allowed.', 'error');
+            return;
+        }
+        setBulkUploading(true);
+        setBulkQcResult(null);
         try {
-            let res;
-            if (bulkCsvFile) {
-                const fd = new FormData();
-                fd.append('category_id', bulkCatId);
-                fd.append('csv_file', bulkCsvFile);
-                res = await api.post('/vendor/products/bulk', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-            } else {
-                const validRows = bulkRows.filter((r) => r.sku.trim() || r.name.trim() || r.regular_price);
-                if (validRows.length === 0) {
-                    notify('Enter at least one complete row (SKU, Title, MRP, Weight, L×B×H) or upload a CSV file.', 'error');
-                    return;
-                }
-                const seenSkus = new Set();
-                for (let i = 0; i < validRows.length; i++) {
-                    const r = validRows[i];
-                    const rowTag = r.sku.trim() ? `SKU ${r.sku.trim()}` : `Row ${i + 1}`;
-                    if (!r.sku.trim() || !r.name.trim()) {
-                        notify(`${rowTag}: SKU and Product Title are required.`, 'error');
-                        return;
-                    }
-                    const skuKey = r.sku.trim().toLowerCase();
-                    if (seenSkus.has(skuKey)) {
-                        notify(`Duplicate SKU "${r.sku.trim()}" found in bulk table.`, 'error');
-                        return;
-                    }
-                    seenSkus.add(skuKey);
-                    const mrp = Number(r.regular_price);
-                    if (!Number.isFinite(mrp) || mrp < 1) {
-                        notify(`${rowTag}: Regular MRP must be at least ₹1.`, 'error');
-                        return;
-                    }
-                    if (r.sale_price !== '' && r.sale_price !== null) {
-                        const sale = Number(r.sale_price);
-                        const addon = calcPlatformAddon(sale, platform);
-                        if (!Number.isFinite(sale) || sale <= 0 || sale >= mrp) {
-                            notify(`${rowTag}: Sale price must be > 0 and strictly less than MRP.`, 'error');
-                            return;
-                        }
-                        if (sale + addon > mrp) {
-                            notify(`${rowTag}: Selling price + Shipping & Commission (${formatINR(sale + addon)}) cannot exceed MRP (${formatINR(mrp)}).`, 'error');
-                            return;
-                        }
-                    }
-                    const weight = Number(r.weight_grams);
-                    if (!Number.isFinite(weight) || weight < 50) {
-                        notify(`${rowTag}: Product weight must be at least 50g.`, 'error');
-                        return;
-                    }
-                    if (weight > maxWeightGrams) {
-                        notify(`${rowTag}: Product weight cannot exceed ${maxWeightKg} kg (${maxWeightGrams}g).`, 'error');
-                        return;
-                    }
-                    if (Number(r.length_cm) < 1 || Number(r.breadth_cm) < 1 || Number(r.height_cm) < 1) {
-                        notify(`${rowTag}: Package L, B, H dimensions must each be at least 1 cm.`, 'error');
-                        return;
-                    }
-                }
-                res = await api.post('/vendor/products/bulk', {
-                    category_id: Number(bulkCatId),
-                    items: validRows.map((r) => ({
-                        ...r,
-                        regular_price: Number(r.regular_price),
-                        sale_price: r.sale_price ? Number(r.sale_price) : null,
-                        stock_quantity: Number(r.stock_quantity || 10),
-                        weight_grams: r.weight_grams ? Number(r.weight_grams) : null,
-                        length_cm: r.length_cm ? Number(r.length_cm) : null,
-                        breadth_cm: r.breadth_cm ? Number(r.breadth_cm) : null,
-                        height_cm: r.height_cm ? Number(r.height_cm) : null,
-                        estimated_dispatch_days: r.estimated_dispatch_days ? Number(r.estimated_dispatch_days) : 3,
-                    })),
+            const fd = new FormData();
+            fd.append('category_id', bulkCatId);
+            fd.append('template_file', bulkCsvFile);
+            if (qcOnly) fd.append('qc_only', '1');
+            const res = await api.post('/vendor/products/bulk', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
+
+            if (qcOnly) {
+                setBulkQcResult({
+                    passed: true,
+                    message: res.data?.message || 'QC Check passed! All rows are valid and ready to publish live.',
+                    report: res.data?.qc_report || null,
                 });
+                notify(res.data?.message || 'QC Check passed! Click "Publish Live Now" to go live.');
+                return;
             }
-            notify(res.data.message);
+
+            notify(res.data?.message || 'QC Check passed! Products are now LIVE.');
             setBulkCsvFile(null);
-            setBulkRows([{
-                sku: '', name: '', regular_price: '', sale_price: '', stock_quantity: '10',
-                weight_grams: '500', length_cm: '25', breadth_cm: '20', height_cm: '12', hsn_code: '',
-                estimated_dispatch_days: '3', courier_enabled: 'yes', courier_note: '', shipping_info: 'Ships across India',
-                short_description: '', highlights: '',
-            }]);
+            setBulkQcResult(null);
             setTab('products');
             loadAll();
         } catch (err) {
-            notify(err.response?.data?.message || 'Bulk upload failed', 'error');
+            const errData = err.response?.data;
+            if (errData?.qc_report) {
+                setBulkQcResult({
+                    passed: false,
+                    message: errData.message || 'QC Check found errors in your uploaded Excel template.',
+                    report: errData.qc_report,
+                    errorFileFilename: errData.error_file_filename || 'riyansh-qc-errors.xlsx',
+                    errorXlsxBase64: errData.error_xlsx_base64 || '',
+                });
+                if (errData.error_xlsx_base64) {
+                    downloadQcErrorExcel(errData.error_file_filename, errData.error_xlsx_base64);
+                }
+            }
+            notify(errData?.message || 'QC Check failed — please review errors.', 'error');
+        } finally {
+            setBulkUploading(false);
         }
     };
 
-    const downloadBulkTemplate = async () => {
+    const downloadBulkTemplate = async (targetCatId = bulkCatId) => {
         try {
-            const res = await api.get(`/vendor/products/bulk-template?category_id=${bulkCatId}`, { responseType: 'blob' });
-            const url = window.URL.createObjectURL(new Blob([res.data]));
+            const catQuery = targetCatId ? `?category_id=${targetCatId}` : '';
+            const res = await api.get(`/vendor/products/bulk-template${catQuery}`, { responseType: 'blob' });
+            const catObj = categories.find((c) => String(c.id) === String(targetCatId || ''));
+            const slugPart = catObj?.slug || 'category';
+            const url = window.URL.createObjectURL(
+                new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+            );
             const link = document.createElement('a');
             link.href = url;
-            link.setAttribute('download', 'riyansh-category-bulk-template.csv');
+            link.setAttribute('download', `riyansh-${slugPart}-empty-template.xlsx`);
             document.body.appendChild(link);
             link.click();
             link.remove();
+            window.URL.revokeObjectURL(url);
         } catch {
-            notify('Could not download template', 'error');
+            notify('Could not download Excel template', 'error');
         }
     };
 
@@ -1163,11 +1200,892 @@ export default function VendorDashboard() {
                   <optgroup key={parent.id} label={parent.name}>
                       <option value={parent.id}>{parent.name} (Parent)</option>
                       {(parent.children || []).map((child) => (
-                          <option key={child.id} value={child.id}>↳ {child.name}</option>
+                          <React.Fragment key={child.id}>
+                              <option value={child.id}>↳ {child.name}</option>
+                              {(child.children || []).map((grand) => (
+                                  <option key={grand.id} value={grand.id}>↳↳ {grand.name}</option>
+                              ))}
+                          </React.Fragment>
                       ))}
                   </optgroup>
               ))
             : categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>);
+
+    const DISALLOWED_IMAGE_RULES = [
+        { title: 'Watermarked photo', desc: 'Keep shots logo-free', badge: 'NO MARK' },
+        { title: '1st copy / replica', desc: 'Original craft only', badge: 'ORIGINAL' },
+        { title: 'Price tag in frame', desc: 'Exclude ₹ labels', badge: 'NO PRICE' },
+        { title: 'Pixelated / low-res', desc: 'Use clear HD photo', badge: 'HD ONLY' },
+        { title: 'Upside-down angle', desc: 'Frame upright front', badge: 'UPRIGHT' },
+        { title: 'Blurry / dark shot', desc: 'Natural daylight best', badge: 'SHARP' },
+    ];
+
+    const findCategoryTrail = (catId) => {
+        const target = String(catId || '');
+        if (!target) return [];
+        for (const parent of categoryTree) {
+            if (String(parent.id) === target) return [parent];
+            for (const sub of parent.children || []) {
+                if (String(sub.id) === target) return [parent, sub];
+                for (const leaf of sub.children || []) {
+                    if (String(leaf.id) === target) return [parent, sub, leaf];
+                }
+            }
+        }
+        const fallback = categories.find((c) => String(c.id) === target);
+        return fallback ? [fallback] : [];
+    };
+
+    const selectCategoryForUpload = (catObj, mode) => {
+        if (!catObj) return;
+        const idStr = String(catObj.id);
+        const trail = findCategoryTrail(idStr);
+        if (trail[0]) setSelectedParentCatId(String(trail[0].id));
+        if (trail[1]) setSelectedSubCatId(String(trail[1].id));
+        else if (trail[0]?.children?.[0]) setSelectedSubCatId(String(trail[0].children[0].id));
+        else setSelectedSubCatId('');
+
+        if (mode === 'bulk') {
+            setBulkCatId(idStr);
+        } else {
+            setProdForm((prev) => mergeAutoSeoFields({ ...prev, category_id: idStr }, addSeoTouched, categories));
+        }
+    };
+
+    const parseStagedImageLinks = (rawText) =>
+        String(rawText || '')
+            .split(/[\n,|]+/)
+            .map((line) => line.trim())
+            .filter((u) => /^(https?:\/\/|\/storage\/)/i.test(u));
+
+    const openFrontImageModal = (mode) => {
+        const activeCatId = mode === 'bulk' ? bulkCatId : prodForm.category_id;
+        if (!activeCatId) {
+            notify('Please select a category first.', 'error');
+            return;
+        }
+        setFrontModalTab('files');
+        setFrontImageModalMode(mode);
+    };
+
+    const closeFrontImageModal = () => {
+        stagedFrontFiles.forEach((item) => {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        });
+        setStagedFrontFiles([]);
+        setStagedImageLinksText('');
+        setFrontImageModalMode(null);
+    };
+
+    const formatByteSize = (bytes) => {
+        const b = Number(bytes || 0);
+        if (!Number.isFinite(b) || b <= 0) return '0 KB';
+        if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+        return `${Math.max(1, Math.round(b / 1024))} KB`;
+    };
+
+    const copyStagedUrl = async (url) => {
+        if (!url) return;
+        try {
+            await navigator.clipboard.writeText(url);
+            setCopiedUrl(url);
+            notify('Temporary image URL copied to clipboard!');
+            setTimeout(() => setCopiedUrl((cur) => (cur === url ? '' : cur)), 2000);
+        } catch {
+            notify('Copied link: ' + url);
+        }
+    };
+
+    const handleDeleteStagedLibraryItem = async (id) => {
+        if (!id) return;
+        try {
+            await api.delete(`/vendor/products/staged-images/${id}`);
+            setStagedMediaLibrary((prev) => prev.filter((item) => item.id !== id));
+            setStagedFrontFiles((prev) => prev.filter((item) => item.id !== id));
+            notify('Unused temporary image deleted from storage.');
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to delete temporary image.', 'error');
+        }
+    };
+
+    const handleAddFrontFiles = async (fileList) => {
+        const picked = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'));
+        if (picked.length === 0) return;
+
+        setStagingBusy(true);
+        for (const file of picked) {
+            const clientKey = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            const previewUrl = URL.createObjectURL(file);
+            setStagedFrontFiles((prev) => [
+                ...prev,
+                {
+                    clientKey,
+                    file,
+                    name: file.name,
+                    previewUrl,
+                    status: 'uploading',
+                    url: '',
+                    id: null,
+                    original_size_bytes: file.size || 0,
+                    compressed_size_bytes: null,
+                    storage_driver: 'public',
+                    error: '',
+                },
+            ].slice(0, 50));
+
+            const fd = new FormData();
+            fd.append('image', file);
+            try {
+                const res = await api.post('/vendor/products/stage-image', fd, {
+                    headers: { 'Content-Type': 'multipart/form-data' },
+                });
+                const staged = res.data?.image || res.data?.images?.[0];
+                if (staged) {
+                    setStagedFrontFiles((prev) =>
+                        prev.map((row) =>
+                            row.clientKey === clientKey
+                                ? {
+                                      ...row,
+                                      status: 'ready',
+                                      id: staged.id,
+                                      url: staged.url,
+                                      compressed_size_bytes: staged.compressed_size_bytes,
+                                      original_size_bytes: staged.original_size_bytes || row.original_size_bytes,
+                                      storage_driver: staged.storage_driver || 'public',
+                                  }
+                                : row
+                        )
+                    );
+                    setStagedMediaLibrary((prev) => [staged, ...prev.filter((m) => m.id !== staged.id)].slice(0, 60));
+                }
+            } catch (err) {
+                const msg = err.response?.data?.message || 'Upload failed';
+                setStagedFrontFiles((prev) =>
+                    prev.map((row) =>
+                        row.clientKey === clientKey ? { ...row, status: 'error', error: msg } : row
+                    )
+                );
+            }
+        }
+        setStagingBusy(false);
+    };
+
+    const handleRemoveStagedFile = async (idx) => {
+        const target = stagedFrontFiles[idx];
+        if (target?.id) {
+            await handleDeleteStagedLibraryItem(target.id);
+        }
+        setStagedFrontFiles((prev) => {
+            const item = prev[idx];
+            if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+            return prev.filter((_, i) => i !== idx);
+        });
+    };
+
+    const handleFrontImagesConfirm = async () => {
+        const mode = frontImageModalMode;
+        const activeCatId = mode === 'bulk' ? bulkCatId : prodForm.category_id;
+        const parsedUrls = parseStagedImageLinks(stagedImageLinksText);
+        const alreadyStagedUrls = stagedFrontFiles
+            .filter((item) => item.status === 'ready' && item.url)
+            .map((item) => item.url);
+        const pendingFiles = stagedFrontFiles.filter((item) => !item.url && item.file && item.status !== 'error');
+
+        if (!activeCatId) {
+            notify('Please select a category first.', 'error');
+            return;
+        }
+        if (alreadyStagedUrls.length === 0 && pendingFiles.length === 0 && parsedUrls.length === 0) {
+            notify('Add at least one front product image or image link.', 'error');
+            return;
+        }
+
+        setStagingBusy(true);
+        try {
+            let extraUploadedUrls = [];
+            for (const item of pendingFiles) {
+                const fd = new FormData();
+                fd.append('image', item.file);
+                const stageRes = await api.post('/vendor/products/stage-image', fd, {
+                    headers: { 'Content-Type': 'multipart/form-data' },
+                });
+                const staged = stageRes.data?.image || stageRes.data?.images?.[0];
+                if (staged?.url) extraUploadedUrls.push(staged.url);
+            }
+
+            const combinedUrls = Array.from(new Set([...alreadyStagedUrls, ...extraUploadedUrls, ...parsedUrls]));
+
+            if (mode === 'bulk') {
+                const tplRes = await api.post(
+                    '/vendor/products/prefilled-template',
+                    {
+                        category_id: Number(activeCatId),
+                        image_urls: combinedUrls,
+                    },
+                    { responseType: 'blob' }
+                );
+                const catObj = categories.find((c) => String(c.id) === String(activeCatId));
+                const slugPart = catObj?.slug || 'category';
+                const blobUrl = window.URL.createObjectURL(
+                    new Blob([tplRes.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+                );
+                const link = document.createElement('a');
+                link.href = blobUrl;
+                link.setAttribute('download', `riyansh-${slugPart}-prefilled-template.xlsx`);
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                window.URL.revokeObjectURL(blobUrl);
+
+                setBulkCsvFile(null);
+                notify(`Prefilled Excel (.xlsx) template downloaded for ${combinedUrls.length} product(s)! Fill details & upload above for QC Check.`);
+                closeFrontImageModal();
+            } else {
+                setProdImageUrls((prev) => Array.from(new Set([...prev, ...combinedUrls])));
+                setSingleStep('form');
+                notify(`${combinedUrls.length} compressed front image(s) attached! Complete product details.`);
+                closeFrontImageModal();
+            }
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to process product front images.', 'error');
+        } finally {
+            setStagingBusy(false);
+        }
+    };
+
+    const renderCategoryUploadBrowser = (mode) => {
+        const isBulk = mode === 'bulk';
+        const activeCatId = isBulk ? bulkCatId : prodForm.category_id;
+        const trail = findCategoryTrail(activeCatId);
+        const activeCatObj = trail[trail.length - 1] || categories.find((c) => String(c.id) === String(activeCatId)) || null;
+        const activeParent = categoryTree.find((p) => String(p.id) === String(selectedParentCatId)) || trail[0] || categoryTree[0] || null;
+        const subCategories = activeParent?.children || [];
+        const activeSub = subCategories.find((s) => String(s.id) === String(selectedSubCatId)) || trail[1] || subCategories[0] || null;
+        const leafCategories = activeSub?.children || [];
+
+        const searchTerm = catSearch.trim().toLowerCase();
+        const searchMatches = searchTerm
+            ? categories
+                  .filter((c) => c.name.toLowerCase().includes(searchTerm))
+                  .slice(0, 12)
+            : [];
+
+        return (
+            <div className="rounded-3xl border border-[#E6DDD0] bg-[#FAF6F0]/75 p-4 sm:p-6 space-y-5">
+                {/* Unique Artisan Studio Stepper Ribbon */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6DDD0] pb-4">
+                    <div className="space-y-0.5">
+                        <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-[#7A4B2A]">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            {isBulk ? 'Artisan Bulk Studio • 3-Step Flow' : 'Single Craft Studio • 2-Step Flow'}
+                        </div>
+                        <h3 className="font-serif text-lg sm:text-xl font-bold text-[#2C241E]">
+                            Find Craft Category &amp; Stage Front Photos
+                        </h3>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-full bg-white border border-[#E6DDD0] p-1 text-[11px] font-semibold shadow-xs">
+                            <span className="rounded-full bg-[#2E4F3E] text-white px-2.5 py-1">1. Taxonomy</span>
+                            <span className="px-2.5 py-1 text-[#7A4B2A]">2. Front Images</span>
+                            <span className="px-2.5 py-1 text-[#6B5B4D]">{isBulk ? '3. Excel (.xlsx) QC' : '3. Craft Form'}</span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setTab('support')}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#D9CBB8] bg-white px-3 py-1.5 text-xs font-semibold text-[#7A4B2A] hover:bg-[#F3ECE1]"
+                        >
+                            <HelpCircle className="w-3.5 h-3.5" /> Craft Guide
+                        </button>
+                    </div>
+                </div>
+
+                {/* Search + Parent Craft Category Pill Bar */}
+                <div className="space-y-3">
+                    <div className="relative max-w-lg">
+                        <Search className="w-4 h-4 text-[#7A4B2A] absolute left-4 top-1/2 -translate-y-1/2" />
+                        <input
+                            ref={catSearchInputRef}
+                            type="text"
+                            value={catSearch}
+                            onChange={(e) => setCatSearch(e.target.value)}
+                            placeholder="Search craft category (e.g. Wall Hanging, Brass Diya, Terracotta, Jute...)"
+                            className="w-full rounded-full border border-[#D9CBB8] bg-white pl-11 pr-9 py-2.5 text-sm text-[#2C241E] shadow-xs focus:outline-none focus:border-[#2E4F3E]"
+                        />
+                        {catSearch && (
+                            <button
+                                type="button"
+                                onClick={() => setCatSearch('')}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6B5B4D] hover:text-[#2C241E]"
+                            >
+                                <X className="w-4 h-4" />
+                            </button>
+                        )}
+                        {searchMatches.length > 0 && (
+                            <div className="absolute left-0 right-0 top-full mt-1.5 z-20 rounded-2xl border border-[#D9CBB8] bg-white shadow-xl max-h-60 overflow-y-auto divide-y divide-[#F3ECE1]">
+                                {searchMatches.map((m) => {
+                                    const mTrail = findCategoryTrail(m.id);
+                                    return (
+                                        <button
+                                            key={m.id}
+                                            type="button"
+                                            onClick={() => {
+                                                selectCategoryForUpload(m, mode);
+                                                setCatSearch('');
+                                            }}
+                                            className="w-full text-left px-4 py-2.5 hover:bg-[#FAF6F0] flex items-center justify-between gap-2 text-xs"
+                                        >
+                                            <span className="font-bold text-[#2E4F3E]">{m.name}</span>
+                                            <span className="text-[11px] text-[#7A4B2A] truncate">
+                                                {mTrail.map((t) => t.name).join(' › ')}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Horizontal Craft Parent Collection Pills */}
+                    <div className="flex flex-wrap gap-2 items-center">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B5B4D] mr-1">
+                            Collections:
+                        </span>
+                        {categoryTree.map((parent) => {
+                            const active = String(activeParent?.id) === String(parent.id);
+                            return (
+                                <button
+                                    key={parent.id}
+                                    type="button"
+                                    onClick={() => {
+                                        setSelectedParentCatId(String(parent.id));
+                                        const firstChild = parent.children?.[0];
+                                        setSelectedSubCatId(firstChild ? String(firstChild.id) : '');
+                                        const target = firstChild?.children?.[0] || firstChild || parent;
+                                        selectCategoryForUpload(target, mode);
+                                    }}
+                                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition border ${
+                                        active
+                                            ? 'bg-[#2E4F3E] text-white border-[#2E4F3E] shadow-xs'
+                                            : 'bg-white text-[#2C241E] border-[#D9CBB8] hover:border-[#7A4B2A] hover:text-[#7A4B2A]'
+                                    }`}
+                                >
+                                    {parent.name}
+                                </button>
+                            );
+                        })}
+                        <button
+                            type="button"
+                            onClick={() => catSearchInputRef.current?.focus()}
+                            className="text-[11px] font-semibold text-[#7A4B2A] underline ml-1"
+                        >
+                            Quick Find?
+                        </button>
+                    </div>
+                </div>
+
+                {/* Asymmetric Two-Zone Workspace: Drilldown Cards (Left) + Studio Launchpad (Right) */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                    <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {/* Sub-Collections */}
+                        <div className="rounded-2xl border border-[#E6DDD0] bg-white overflow-hidden flex flex-col max-h-[330px]">
+                            <div className="px-4 py-2.5 text-xs font-bold text-[#7A4B2A] border-b border-[#E6DDD0] bg-[#FAF6F0] flex items-center justify-between">
+                                <span className="truncate">{activeParent?.name || 'Sub-Collections'}</span>
+                                <span className="text-[10px] font-normal text-[#6B5B4D]">{subCategories.length} items</span>
+                            </div>
+                            <div className="p-2 overflow-y-auto space-y-1 flex-1">
+                                {subCategories.length === 0 ? (
+                                    <div className="p-4 text-xs text-[#6B5B4D]">
+                                        Root collection ready on launchpad →
+                                    </div>
+                                ) : (
+                                    subCategories.map((sub) => {
+                                        const isSubSelected = String(activeSub?.id) === String(sub.id);
+                                        const isLeafActive = String(activeCatId) === String(sub.id);
+                                        return (
+                                            <button
+                                                key={sub.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    setSelectedSubCatId(String(sub.id));
+                                                    const leaf = sub.children?.[0] || sub;
+                                                    selectCategoryForUpload(leaf, mode);
+                                                }}
+                                                className={`w-full text-left px-3 py-2.5 rounded-xl text-xs flex items-center justify-between gap-2 transition ${
+                                                    isLeafActive
+                                                        ? 'bg-[#2E4F3E] text-white font-semibold'
+                                                        : isSubSelected
+                                                        ? 'bg-[#F3ECE1] text-[#7A4B2A] font-semibold border border-[#D9CBB8]'
+                                                        : 'text-[#2C241E] hover:bg-[#FAF6F0]'
+                                                }`}
+                                            >
+                                                <span className="truncate">{sub.name}</span>
+                                                {(sub.children || []).length > 0 && (
+                                                    <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                                                )}
+                                            </button>
+                                        );
+                                    })
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Craft Types Grid */}
+                        <div className="rounded-2xl border border-[#E6DDD0] bg-white overflow-hidden flex flex-col max-h-[330px]">
+                            <div className="px-4 py-2.5 text-xs font-bold text-[#2E4F3E] border-b border-[#E6DDD0] bg-[#FAF6F0] truncate">
+                                {leafCategories.length > 0 ? activeSub?.name : 'Selected Craft Category'}
+                            </div>
+                            <div className="p-2.5 overflow-y-auto flex-1">
+                                {leafCategories.length > 0 ? (
+                                    <div className="grid grid-cols-1 gap-1.5">
+                                        {leafCategories.map((leaf) => {
+                                            const isSelected = String(activeCatId) === String(leaf.id);
+                                            return (
+                                                <button
+                                                    key={leaf.id}
+                                                    type="button"
+                                                    onClick={() => selectCategoryForUpload(leaf, mode)}
+                                                    className={`w-full text-left px-3 py-2.5 rounded-xl text-xs flex items-center justify-between transition border ${
+                                                        isSelected
+                                                            ? 'bg-[#2E4F3E] text-white border-[#2E4F3E] font-semibold shadow-xs'
+                                                            : 'bg-[#FAF6F0]/50 text-[#2C241E] border-[#E6DDD0] hover:border-[#7A4B2A]'
+                                                    }`}
+                                                >
+                                                    <span className="truncate">{leaf.name}</span>
+                                                    {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                ) : activeCatObj ? (
+                                    <div className="rounded-2xl border border-[#D9CBB8] bg-[#FAF6F0] p-3.5 space-y-2">
+                                        <div className="flex items-center gap-2 text-xs font-bold text-[#2E4F3E]">
+                                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                            <span>{activeCatObj.name}</span>
+                                        </div>
+                                        <p className="text-[11px] text-[#5C4D40] leading-relaxed">
+                                            Selected craft taxonomy is locked in. Use the Studio Launchpad on the right to attach front images or import CSVs.
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <div className="p-4 text-xs text-[#6B5B4D]">Choose a craft collection above.</div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Right Column: RIYANSH LIVING Artisan Launchpad */}
+                    <div className="lg:col-span-5 rounded-2xl border-2 border-[#D9CBB8] bg-white flex flex-col overflow-hidden shadow-xs">
+                        <div className="bg-[#F3ECE1] px-4 py-2.5 flex items-center justify-between gap-2 border-b border-[#E6DDD0]">
+                            <span className="text-[11px] font-bold text-[#7A4B2A] truncate">
+                                {trail.length > 0 ? trail.map((t) => t.name).join(' › ') : 'Select Craft Category'}
+                            </span>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white text-[#6B5B4D] border border-[#D9CBB8] shrink-0">
+                                #{activeCatObj?.id || '0'}
+                            </span>
+                        </div>
+
+                        <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+                            <div className="flex items-center gap-3.5 bg-[#FAF6F0] rounded-2xl p-3 border border-[#E6DDD0]">
+                                <img
+                                    src={activeCatObj?.image_path || '/images/craft-placeholder.svg'}
+                                    alt={activeCatObj?.name || 'Category preview'}
+                                    className="w-16 h-16 rounded-xl object-cover border border-[#D9CBB8] bg-white shrink-0"
+                                />
+                                <div className="min-w-0">
+                                    <div className="font-serif font-bold text-base text-[#2C241E] truncate">
+                                        {activeCatObj?.name || 'Pick a Category'}
+                                    </div>
+                                    <div className="text-[11px] text-[#6B5B4D]">
+                                        {isBulk
+                                            ? 'Pre-populate image_url rows or import filled CSV'
+                                            : 'Stage front image(s) before filling craft specs'}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {isBulk ? (
+                                <div className="space-y-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => openFrontImageModal('bulk')}
+                                        className="w-full text-left rounded-2xl bg-gradient-to-br from-[#2E4F3E] to-[#1D3729] text-white p-4 shadow-sm hover:opacity-95 transition space-y-1.5"
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
+                                                <ImageIcon className="w-4 h-4 text-[#F5D67B]" /> Stage Front Photos → Excel (.xlsx)
+                                            </span>
+                                            <span className="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-[#F5D67B] text-[#2C241E]">
+                                                Recommended
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-white/80">
+                                            Upload product front images or paste image links to auto-generate a ready-to-fill Excel (.xlsx) template.
+                                        </p>
+                                    </button>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <label className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[#7A4B2A]/50 bg-[#FAF6F0] hover:bg-[#F3ECE1] px-3 py-3 cursor-pointer text-center transition">
+                                            <Upload className="w-4 h-4 text-[#7A4B2A]" />
+                                            <span className="text-[11px] font-bold text-[#7A4B2A] truncate max-w-full">
+                                                {bulkCsvFile ? bulkCsvFile.name : 'Import Filled Excel (.xlsx)'}
+                                            </span>
+                                            <input
+                                                type="file"
+                                                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                                className="sr-only"
+                                                onChange={(e) => handleSelectExcelTemplate(e.target.files?.[0] || null)}
+                                            />
+                                        </label>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => downloadBulkTemplate(activeCatId)}
+                                            className="flex flex-col items-center justify-center gap-1 rounded-xl border border-[#D9CBB8] bg-white hover:border-[#2E4F3E] px-3 py-3 text-center transition"
+                                        >
+                                            <Download className="w-4 h-4 text-[#2E4F3E]" />
+                                            <span className="text-[11px] font-bold text-[#2C241E]">
+                                                Blank Excel (.xlsx)
+                                            </span>
+                                        </button>
+                                    </div>
+                                    {bulkCsvFile && (
+                                        <div className="text-center">
+                                            <button
+                                                type="button"
+                                                onClick={() => setBulkCsvFile(null)}
+                                                className="text-[11px] font-semibold text-rose-600 hover:underline"
+                                            >
+                                                Remove Excel ({bulkCsvFile.name})
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="space-y-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => openFrontImageModal('single')}
+                                        className="w-full text-left rounded-2xl border-2 border-dashed border-[#7A4B2A]/45 bg-[#FAF6F0] hover:bg-[#F3ECE1] p-4 transition space-y-1.5"
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs sm:text-sm font-bold text-[#2C241E] flex items-center gap-1.5">
+                                                <ImageIcon className="w-4 h-4 text-[#7A4B2A]" /> Add Front Craft Photo(s) / URL
+                                            </span>
+                                            <span className="rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide bg-[#7A4B2A] text-white">
+                                                Step 1
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-[#5C4D40]">
+                                            Stage crisp front product images or links first, then complete craft details &amp; pricing.
+                                        </p>
+                                    </button>
+
+                                    {prodImageUrls.length > 0 && (
+                                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 space-y-1.5">
+                                            <div className="text-[11px] font-bold text-emerald-900">
+                                                {prodImageUrls.length} front photo(s) staged &amp; attached
+                                            </div>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {prodImageUrls.slice(0, 5).map((u, idx) => (
+                                                    <img key={idx} src={u} alt="Staged front" className="w-10 h-10 rounded-lg object-cover border border-emerald-300 bg-white" />
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (!prodForm.category_id) {
+                                                notify('Select a category first.', 'error');
+                                                return;
+                                            }
+                                            setSingleStep('form');
+                                        }}
+                                        className="w-full rounded-full bg-[#2E4F3E] text-white px-5 py-3 text-xs font-semibold hover:bg-[#1D3729] inline-flex items-center justify-center gap-1.5 shadow-xs"
+                                    >
+                                        Open Add Product Form <ArrowRight className="w-3.5 h-3.5" />
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                {stagedMediaLibrary.length > 0 && (
+                    <div className="rounded-2xl border border-[#D9CBB8] bg-white p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <div className="text-xs font-bold text-[#2E4F3E] flex items-center gap-1.5">
+                                    <Clock className="w-3.5 h-3.5 text-[#7A4B2A]" />
+                                    Temporary Image URLs ({stagedMediaLibrary.length} unused • auto-compressed • deletes after 24h if unused)
+                                </div>
+                                <p className="text-[11px] text-[#6B5B4D]">
+                                    {isBulk
+                                        ? 'Copy any URL into your Excel (.xlsx) template before uploading for QC.'
+                                        : 'Copy any URL or click "+ Use" to attach directly into the Add Product Form.'}
+                                </p>
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-48 overflow-y-auto pr-1">
+                            {stagedMediaLibrary.map((item) => (
+                                <div key={item.id} className="rounded-xl border border-[#E6DDD0] bg-[#FAF6F0]/60 p-2 flex items-center gap-2.5">
+                                    <img
+                                        src={item.url}
+                                        alt={item.filename}
+                                        className="w-12 h-12 rounded-lg object-cover border border-[#D9CBB8] bg-white shrink-0"
+                                    />
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                        <div className="text-[11px] font-semibold text-[#2C241E] truncate">{item.filename}</div>
+                                        <div className="text-[10px] text-[#6B5B4D] flex items-center gap-1.5">
+                                            <span>{formatByteSize(item.original_size_bytes)} → {formatByteSize(item.compressed_size_bytes)}</span>
+                                            <span className="uppercase px-1.5 py-0.2 rounded bg-white border border-[#D9CBB8] text-[9px] font-bold">
+                                                {item.storage_driver === 's3' ? 'Cloud' : 'Server'}
+                                            </span>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => copyStagedUrl(item.url)}
+                                                className="inline-flex items-center gap-1 rounded bg-white border border-[#D9CBB8] px-2 py-0.5 text-[10px] font-semibold text-[#2E4F3E] hover:bg-[#F3ECE1]"
+                                            >
+                                                <Copy className="w-2.5 h-2.5" /> {copiedUrl === item.url ? 'Copied' : 'Copy URL'}
+                                            </button>
+                                            {!isBulk && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setProdImageUrls((prev) => Array.from(new Set([...prev, item.url])));
+                                                        notify('Attached temporary URL to Single Product!');
+                                                    }}
+                                                    className="rounded bg-[#2E4F3E] text-white px-2 py-0.5 text-[10px] font-semibold hover:bg-[#1D3729]"
+                                                >
+                                                    + Use
+                                                </button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => handleDeleteStagedLibraryItem(item.id)}
+                                                className="text-rose-600 hover:text-rose-800 p-0.5"
+                                                title="Delete unused temporary file"
+                                            >
+                                                <Trash2 className="w-3 h-3" />
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    const renderFrontImageUploadModal = () => {
+        if (!frontImageModalMode) return null;
+        const isBulk = frontImageModalMode === 'bulk';
+        const parsedUrls = parseStagedImageLinks(stagedImageLinksText);
+        const totalReady = stagedFrontFiles.length + parsedUrls.length;
+
+        return (
+            <div className="fixed inset-0 z-50 bg-[#1B1C1C]/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+                <div className="w-full max-w-4xl bg-[#FAF6F0] rounded-3xl shadow-2xl border border-[#D9CBB8] overflow-hidden flex flex-col max-h-[92vh]">
+                    <div className="flex items-center justify-between px-6 py-4 bg-[#2E4F3E] text-white">
+                        <div>
+                            <div className="text-[10px] font-bold uppercase tracking-widest text-[#F5D67B]">
+                                RIYANSH LIVING • Craft Photo Studio
+                            </div>
+                            <h3 className="font-serif text-lg sm:text-xl font-bold">
+                                {isBulk ? 'Stage Front Images for Prefilled Excel (.xlsx)' : 'Stage Front Photo(s) Before Product Form'}
+                            </h3>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={closeFrontImageModal}
+                            className="p-1.5 rounded-full bg-white/10 text-white hover:bg-white/20"
+                        >
+                            <X className="w-5 h-5" />
+                        </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 bg-white border-b border-[#E6DDD0]">
+                        <div className="inline-flex rounded-full bg-[#FAF6F0] p-1 border border-[#E6DDD0]">
+                            <button
+                                type="button"
+                                onClick={() => setFrontModalTab('files')}
+                                className={`px-4 py-1.5 rounded-full text-xs font-semibold transition ${
+                                    frontModalTab === 'files'
+                                        ? 'bg-[#2E4F3E] text-white shadow-xs'
+                                        : 'text-[#5C4D40] hover:text-[#2C241E]'
+                                }`}
+                            >
+                                Upload Image Files
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setFrontModalTab('links')}
+                                className={`px-4 py-1.5 rounded-full text-xs font-semibold transition inline-flex items-center gap-1.5 ${
+                                    frontModalTab === 'links'
+                                        ? 'bg-[#2E4F3E] text-white shadow-xs'
+                                        : 'text-[#5C4D40] hover:text-[#2C241E]'
+                                }`}
+                            >
+                                <Link2 className="w-3.5 h-3.5" /> Paste Image URLs
+                            </button>
+                        </div>
+                        <span className="text-[11px] font-semibold text-[#7A4B2A]">
+                            Front shot first • Extra angles go in {isBulk ? 'Excel gallery column' : 'Step 2 form'}
+                        </span>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-white">
+                        {frontModalTab === 'files' ? (
+                            <div className="space-y-3">
+                                <div className="flex flex-wrap gap-3">
+                                    <label className="w-32 h-32 rounded-2xl border-2 border-dashed border-[#7A4B2A]/45 bg-[#FAF6F0] hover:bg-[#F3ECE1] flex flex-col items-center justify-center text-center p-3 cursor-pointer transition">
+                                        <PlusCircle className="w-6 h-6 text-[#7A4B2A] mb-1.5" />
+                                        <span className="text-xs font-bold text-[#7A4B2A] leading-tight">
+                                            + Select Front Photos
+                                        </span>
+                                        <input
+                                            type="file"
+                                            multiple
+                                            accept="image/*"
+                                            className="sr-only"
+                                            onChange={(e) => handleAddFrontFiles(e.target.files)}
+                                        />
+                                    </label>
+
+                                    {stagedFrontFiles.map((item, idx) => (
+                                        <div key={item.clientKey || idx} className="relative w-36 rounded-2xl border border-[#D9CBB8] overflow-hidden bg-[#FAF6F0] flex flex-col">
+                                            <div className="relative h-24 w-full bg-white">
+                                                <img src={item.url || item.previewUrl} alt={item.name} className="w-full h-full object-cover" />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveStagedFile(idx)}
+                                                    className="absolute top-1.5 right-1.5 rounded-full bg-black/75 text-white p-1 hover:bg-rose-600"
+                                                    title="Delete staged image"
+                                                >
+                                                    <X className="w-3 h-3" />
+                                                </button>
+                                                <span
+                                                    className={`absolute top-1.5 left-1.5 rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                                                        item.status === 'ready'
+                                                            ? 'bg-emerald-700 text-white'
+                                                            : item.status === 'error'
+                                                            ? 'bg-rose-700 text-white'
+                                                            : 'bg-amber-600 text-white'
+                                                    }`}
+                                                >
+                                                    {item.status === 'ready'
+                                                        ? `${formatByteSize(item.original_size_bytes)} → ${formatByteSize(item.compressed_size_bytes)}`
+                                                        : item.status === 'error'
+                                                        ? 'Failed'
+                                                        : 'Compressing...'}
+                                                </span>
+                                            </div>
+                                            <div className="p-1.5 space-y-1 bg-white border-t border-[#E6DDD0]">
+                                                <div className="text-[10px] font-semibold text-[#2C241E] truncate">{item.name}</div>
+                                                {item.url ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => copyStagedUrl(item.url)}
+                                                        className="w-full rounded bg-[#FAF6F0] border border-[#D9CBB8] py-0.5 text-[10px] font-semibold text-[#2E4F3E] inline-flex items-center justify-center gap-1 hover:bg-[#F3ECE1]"
+                                                    >
+                                                        <Copy className="w-2.5 h-2.5" /> {copiedUrl === item.url ? 'Copied URL!' : 'Copy URL'}
+                                                    </button>
+                                                ) : item.error ? (
+                                                    <div className="text-[9px] text-rose-600 truncate">{item.error}</div>
+                                                ) : null}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                                <p className="text-xs text-[#6B5B4D]">
+                                    Images upload &amp; compress one-by-one into temporary storage ({stagedFrontFiles.filter((f) => f.status === 'ready').length} ready). Any unused temporary image automatically deletes after 24 hours.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="space-y-3">
+                                <label className="block text-xs font-bold text-[#2C241E]">
+                                    Paste Front Image Links (one per line — HTTPS or /storage/...)
+                                </label>
+                                <textarea
+                                    rows={5}
+                                    value={stagedImageLinksText}
+                                    onChange={(e) => setStagedImageLinksText(e.target.value)}
+                                    placeholder={'https://example.com/crafts/terracotta-lamp.jpg\nhttps://example.com/crafts/carved-tray.jpg'}
+                                    className="w-full rounded-2xl border border-[#D9CBB8] bg-[#FAF6F0]/40 px-4 py-3 text-xs font-mono focus:outline-none focus:border-[#2E4F3E]"
+                                />
+                                {parsedUrls.length > 0 && (
+                                    <div className="space-y-1.5">
+                                        <div className="text-xs font-bold text-[#2E4F3E]">
+                                            {parsedUrls.length} valid craft photo link(s) detected:
+                                        </div>
+                                        <div className="flex flex-wrap gap-2">
+                                            {parsedUrls.slice(0, 8).map((u, idx) => (
+                                                <img key={idx} src={u} alt="Link preview" className="w-16 h-16 rounded-xl object-cover border border-[#D9CBB8] bg-[#FAF6F0]" />
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Compact Studio Quality Guardrails Strip */}
+                        <div className="rounded-2xl border border-[#E6DDD0] bg-[#FAF6F0] p-4 space-y-2.5">
+                            <div className="flex items-center gap-2 text-xs font-bold text-[#7A4B2A]">
+                                <Ban className="w-4 h-4 text-rose-600" /> Artisan Photo Quality Standards (Disallowed Types):
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                                {DISALLOWED_IMAGE_RULES.map((rule) => (
+                                    <div key={rule.title} className="rounded-xl border border-[#E6DDD0] bg-white px-3 py-2 flex items-center gap-2.5">
+                                        <span className="rounded-lg bg-rose-50 border border-rose-200 px-2 py-1 text-[9px] font-black text-rose-700 shrink-0">
+                                            {rule.badge}
+                                        </span>
+                                        <div className="min-w-0">
+                                            <div className="text-[11px] font-bold text-[#2C241E] truncate">{rule.title}</div>
+                                            <div className="text-[10px] text-[#6B5B4D] truncate">{rule.desc}</div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="px-6 py-4 border-t border-[#E6DDD0] bg-[#FAF6F0] flex flex-wrap items-center justify-between gap-3">
+                        <div className="text-xs font-semibold text-[#5C4D40]">
+                            {totalReady > 0
+                                ? `${stagedFrontFiles.length} file(s) + ${parsedUrls.length} URL(s) staged`
+                                : 'Add at least 1 front photo file or URL to continue'}
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                            <button
+                                type="button"
+                                onClick={closeFrontImageModal}
+                                className="rounded-full border border-[#D9CBB8] bg-white px-5 py-2 text-xs font-semibold text-[#5C4D40] hover:bg-[#F3ECE1]"
+                            >
+                                Discard
+                            </button>
+                            <button
+                                type="button"
+                                disabled={stagingBusy || totalReady === 0}
+                                onClick={handleFrontImagesConfirm}
+                                className="rounded-full bg-[#2E4F3E] disabled:bg-[#D9CBB8] disabled:text-[#6B5B4D] text-white px-6 py-2 text-xs font-semibold hover:bg-[#1D3729] transition"
+                            >
+                                {stagingBusy
+                                    ? 'Staging Photos...'
+                                    : isBulk
+                                    ? 'Generate Prefilled Excel (.xlsx)'
+                                    : 'Continue to Add Product Form →'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    };
 
     const renderVariantBuilder = (variantsList, onChangeList, basePrice) => (
         <div className="sm:col-span-2 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0]/70 p-4 space-y-3">
@@ -2132,7 +3050,10 @@ export default function VendorDashboard() {
                                             <img src={p.images?.[0]?.image_path || '/images/craft-placeholder.svg'} alt={p.name} className="w-11 h-11 rounded-lg object-cover border border-[#E6DDD0] shrink-0" />
                                             <div className="min-w-0">
                                                 <div className="font-semibold text-sm text-[#2C241E] truncate max-w-[240px]">{p.name}</div>
-                                                <div className="text-[11px] text-[#6B5B4D] font-mono">{p.sku}</div>
+                                                <div className="text-[11px] text-[#6B5B4D] font-mono">
+                                                    Stock ID: {p.sku}
+                                                    {p.client_sku ? ` • Client SKU: ${p.client_sku}` : ''}
+                                                </div>
                                             </div>
                                         </div>
                                     ),
@@ -2241,8 +3162,18 @@ export default function VendorDashboard() {
                             </select>
                         </div>
                         <div>
-                            <label className="block text-xs font-semibold text-[#2C241E] mb-1">SKU (Unique Product Code) *</label>
-                            <input required placeholder="e.g. RC-MAC-001" value={editingProduct.sku} onChange={(e) => setEditingProduct({ ...editingProduct, sku: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
+                            <label className="block text-xs font-semibold text-[#2C241E] mb-1">
+                                Client / Seller SKU (Duplicates Allowed)
+                            </label>
+                            <input
+                                placeholder="e.g. MY-SKU-01"
+                                value={editingProduct.client_sku ?? editingProduct.sku ?? ''}
+                                onChange={(e) => setEditingProduct({ ...editingProduct, client_sku: e.target.value })}
+                                className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm"
+                            />
+                            <div className="mt-1 text-[11px] font-mono text-[#6B5B4D]">
+                                Website Stock ID: {editingProduct.sku}
+                            </div>
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-[#2C241E] mb-1">Product Title *</label>
@@ -2467,106 +3398,270 @@ export default function VendorDashboard() {
                     <form onSubmit={handleBulkUpload} className="bg-white rounded-2xl border border-[#E6DDD0] p-4 sm:p-6 space-y-5">
                         <div className="flex flex-wrap justify-between items-center gap-3">
                             <div>
-                                <h2 className="font-serif text-2xl font-bold">Category-Wise Bulk Product Upload</h2>
-                                <p className="text-xs text-[#6B5B4D]">Pick a category, upload a CSV or fill multiple rows below. All items submit for Super Admin approval.</p>
+                                <h2 className="font-serif text-2xl font-bold">Category-Wise Bulk Catalog Upload</h2>
+                                <p className="text-xs text-[#6B5B4D]">
+                                    1. Pick category &amp; front images → 2. Upload filled Excel (.xlsx) template for automated QC Check → 3. Fix any Error Excel (.xlsx) items &amp; re-upload, or go LIVE immediately when QC passes.
+                                </p>
                             </div>
-                            <button type="button" onClick={downloadBulkTemplate} className="inline-flex items-center gap-1.5 rounded-full border border-[#2E4F3E] text-[#2E4F3E] px-4 py-2 text-xs font-semibold">
-                                <Download className="w-3.5 h-3.5" /> Download CSV Template
-                            </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#FAF6F0] p-4 rounded-2xl border border-[#E6DDD0]">
-                            <div>
-                                <label className="block text-xs font-semibold mb-1">1. Target Category *</label>
-                                <select required value={bulkCatId} onChange={(e) => setBulkCatId(e.target.value)} className="w-full rounded-xl border border-[#D9CBB8] bg-white px-3 py-2 text-sm">
-                                    {renderCategoryOptions()}
-                                </select>
-                            </div>
-                            <div>
-                                <label className="block text-xs font-semibold mb-1">2A. Upload CSV File (Optional)</label>
-                                <input type="file" accept=".csv,text/csv" onChange={(e) => setBulkCsvFile(e.target.files[0])} className="text-xs w-full bg-white rounded-xl border border-[#D9CBB8] p-2" />
-                            </div>
-                        </div>
-
-                        <div className="space-y-3">
-                            <div className="flex justify-between items-center">
-                                <div>
-                                    <div className="text-xs font-bold uppercase text-[#7A4B2A]">2B. Quick Multi-Row Product Entry</div>
-                                    <p className="text-[11px] text-[#6B5B4D]">Enter product specs, weight &amp; package box dimensions (used automatically for shipping rates).</p>
-                                </div>
+                            <div className="flex flex-wrap items-center gap-2">
                                 <button
                                     type="button"
-                                    onClick={() => setBulkRows([...bulkRows, {
-                                        sku: '', name: '', regular_price: '', sale_price: '', stock_quantity: '10',
-                                        weight_grams: '500', length_cm: '25', breadth_cm: '20', height_cm: '12', hsn_code: '',
-                                        estimated_dispatch_days: '3', courier_enabled: 'yes', courier_note: '', shipping_info: 'Ships across India',
-                                        short_description: '', highlights: '',
-                                    }])}
-                                    className="rounded-lg bg-[#F3ECE1] px-3 py-1 text-xs font-semibold text-[#2E4F3E]"
+                                    onClick={() => {
+                                        setSingleStep('pick');
+                                        setTab('add_product');
+                                    }}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#7A4B2A] text-[#7A4B2A] px-4 py-2 text-xs font-semibold hover:bg-[#FAF6F0]"
                                 >
-                                    + Add Row
+                                    <PlusCircle className="w-3.5 h-3.5" /> Add Single Product
                                 </button>
-                            </div>
-
-                            <div className="overflow-x-auto border border-[#E6DDD0] rounded-xl">
-                                <table className="w-full text-left text-xs min-w-[1120px]">
-                                    <thead className="bg-[#FAF6F0] border-b border-[#E6DDD0]">
-                                        <tr>
-                                            <th className="p-2">SKU *</th>
-                                            <th className="p-2">Product Title *</th>
-                                            <th className="p-2">MRP (₹) *</th>
-                                            <th className="p-2">Sale (₹)</th>
-                                            <th className="p-2">Prepaid %</th>
-                                            <th className="p-2">Stock *</th>
-                                            <th className="p-2">Weight (g) *</th>
-                                            <th className="p-2">Box L×B×H (cm) *</th>
-                                            <th className="p-2">HSN</th>
-                                            <th className="p-2">Dispatch (d)</th>
-                                            <th className="p-2">Highlights (| sep)</th>
-                                            <th className="p-2"></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-[#F3ECE1]">
-                                        {bulkRows.map((row, idx) => (
-                                            <tr key={idx}>
-                                                <td className="p-1.5"><input aria-label="SKU" placeholder="SKU-01" value={row.sku} onChange={(e) => { const n = [...bulkRows]; n[idx].sku = e.target.value; setBulkRows(n); }} className="w-24 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Product Title" placeholder="4mm Macrame..." value={row.name} onChange={(e) => { const n = [...bulkRows]; n[idx].name = e.target.value; setBulkRows(n); }} className="w-40 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Regular MRP" type="number" min={1} placeholder="999" value={row.regular_price} onChange={(e) => { const n = [...bulkRows]; n[idx].regular_price = e.target.value; setBulkRows(n); }} className="w-20 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Sale Price" type="number" min={1} placeholder="799" value={row.sale_price} onChange={(e) => { const n = [...bulkRows]; n[idx].sale_price = e.target.value; setBulkRows(n); }} className="w-20 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Prepaid Discount Percent" type="number" min={0} max={90} step="0.5" placeholder="5" value={row.prepaid_discount_percent} onChange={(e) => { const n = [...bulkRows]; n[idx].prepaid_discount_percent = e.target.value; setBulkRows(n); }} className="w-16 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Stock" type="number" min={0} value={row.stock_quantity} onChange={(e) => { const n = [...bulkRows]; n[idx].stock_quantity = e.target.value; setBulkRows(n); }} className="w-16 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Weight in grams" type="number" min={50} max={maxWeightGrams} placeholder="500" value={row.weight_grams} onChange={(e) => { const n = [...bulkRows]; n[idx].weight_grams = e.target.value; setBulkRows(n); }} className="w-20 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5">
-                                                    <div className="flex gap-1">
-                                                        <input aria-label="Length cm" type="number" min={1} placeholder="L" value={row.length_cm} onChange={(e) => { const n = [...bulkRows]; n[idx].length_cm = e.target.value; setBulkRows(n); }} className="w-12 rounded border border-[#D9CBB8] px-1.5 py-1" />
-                                                        <input aria-label="Breadth cm" type="number" min={1} placeholder="B" value={row.breadth_cm} onChange={(e) => { const n = [...bulkRows]; n[idx].breadth_cm = e.target.value; setBulkRows(n); }} className="w-12 rounded border border-[#D9CBB8] px-1.5 py-1" />
-                                                        <input aria-label="Height cm" type="number" min={1} placeholder="H" value={row.height_cm} onChange={(e) => { const n = [...bulkRows]; n[idx].height_cm = e.target.value; setBulkRows(n); }} className="w-12 rounded border border-[#D9CBB8] px-1.5 py-1" />
-                                                    </div>
-                                                </td>
-                                                <td className="p-1.5"><input aria-label="HSN Code" placeholder="4420" value={row.hsn_code} onChange={(e) => { const n = [...bulkRows]; n[idx].hsn_code = e.target.value; setBulkRows(n); }} className="w-16 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Dispatch Days" type="number" min={1} max={30} value={row.estimated_dispatch_days} onChange={(e) => { const n = [...bulkRows]; n[idx].estimated_dispatch_days = e.target.value; setBulkRows(n); }} className="w-14 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5"><input aria-label="Highlights" placeholder="4mm Cotton|Handmade" value={row.highlights} onChange={(e) => { const n = [...bulkRows]; n[idx].highlights = e.target.value; setBulkRows(n); }} className="w-36 rounded border border-[#D9CBB8] px-2 py-1" /></td>
-                                                <td className="p-1.5">
-                                                    {bulkRows.length > 1 && (
-                                                        <button type="button" onClick={() => setBulkRows(bulkRows.filter((_, i) => i !== idx))} className="text-rose-600 font-bold">×</button>
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
+                                <button type="button" onClick={() => downloadBulkTemplate(bulkCatId)} className="inline-flex items-center gap-1.5 rounded-full border border-[#2E4F3E] text-[#2E4F3E] px-4 py-2 text-xs font-semibold">
+                                    <Download className="w-3.5 h-3.5" /> Empty Excel (.xlsx) Template
+                                </button>
                             </div>
                         </div>
 
-                        <button type="submit" className="w-full rounded-full bg-[#2E4F3E] text-white py-3 text-sm font-semibold">
-                            Upload Category Batch for Admin Approval
-                        </button>
+                        {renderCategoryUploadBrowser('bulk')}
+
+                        {bulkCsvFile && (
+                            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                                <div className="text-xs text-emerald-900">
+                                    <strong>Filled Excel (.xlsx) Ready for QC:</strong> {bulkCsvFile.name} • Category #{bulkCatId || 'Select above'}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setBulkCsvFile(null);
+                                            setBulkQcResult(null);
+                                        }}
+                                        className="text-xs font-semibold text-rose-700 hover:underline"
+                                    >
+                                        Remove File
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={bulkUploading}
+                                        onClick={() => handleBulkUpload(null, { qcOnly: true })}
+                                        className="rounded-full border border-[#2E4F3E] bg-white text-[#2E4F3E] px-4 py-1.5 text-xs font-semibold hover:bg-[#FAF6F0]"
+                                    >
+                                        Run QC Check Only
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={bulkUploading}
+                                        className="rounded-full bg-[#2E4F3E] text-white px-4 py-1.5 text-xs font-semibold"
+                                    >
+                                        {bulkUploading ? 'Checking QC...' : 'Verify QC & Publish Live'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {bulkQcResult && (
+                            <div
+                                className={`rounded-2xl border-2 p-4 sm:p-5 space-y-4 ${
+                                    bulkQcResult.passed
+                                        ? 'border-emerald-300 bg-emerald-50/70'
+                                        : 'border-rose-300 bg-rose-50/75'
+                                }`}
+                            >
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                    <div className="space-y-1">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span
+                                                className={`rounded-full px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider ${
+                                                    bulkQcResult.passed
+                                                        ? 'bg-emerald-700 text-white'
+                                                        : 'bg-rose-700 text-white'
+                                                }`}
+                                            >
+                                                {bulkQcResult.passed ? 'QC Passed' : 'QC Failed — Action Needed'}
+                                            </span>
+                                            {bulkQcResult.report && (
+                                                <span className="text-xs font-semibold text-[#2C241E]">
+                                                    Passed: {bulkQcResult.report.passed_count} / {bulkQcResult.report.total_rows} • Errors: {bulkQcResult.report.error_count}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <p className={`text-xs font-semibold ${bulkQcResult.passed ? 'text-emerald-900' : 'text-rose-900'}`}>
+                                            {bulkQcResult.message}
+                                        </p>
+                                    </div>
+
+                                    {!bulkQcResult.passed && (
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {bulkQcResult.errorXlsxBase64 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => downloadQcErrorExcel(bulkQcResult.errorFileFilename, bulkQcResult.errorXlsxBase64)}
+                                                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-700 text-white px-4 py-2 text-xs font-semibold hover:bg-rose-800 shadow-xs"
+                                                >
+                                                    <Download className="w-3.5 h-3.5" /> Download Error Excel (.xlsx)
+                                                </button>
+                                            )}
+                                            <label className="inline-flex items-center gap-1.5 rounded-full border border-[#2E4F3E] bg-white text-[#2E4F3E] px-4 py-2 text-xs font-semibold cursor-pointer hover:bg-[#FAF6F0]">
+                                                <Upload className="w-3.5 h-3.5" /> Upload Corrected Excel (.xlsx) Again
+                                                <input
+                                                    type="file"
+                                                    accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                                    className="sr-only"
+                                                    onChange={(e) => handleSelectExcelTemplate(e.target.files?.[0] || null)}
+                                                />
+                                            </label>
+                                        </div>
+                                    )}
+
+                                    {bulkQcResult.passed && (
+                                        <button
+                                            type="button"
+                                            disabled={bulkUploading}
+                                            onClick={(e) => handleBulkUpload(e, { qcOnly: false })}
+                                            className="rounded-full bg-[#2E4F3E] text-white px-5 py-2 text-xs font-semibold hover:bg-[#1D3729]"
+                                        >
+                                            Publish {bulkQcResult.report?.total_rows || ''} Product(s) Live Now →
+                                        </button>
+                                    )}
+                                </div>
+
+                                {bulkQcResult.report?.rows?.length > 0 && (
+                                    <div className="overflow-x-auto rounded-xl border border-[#E6DDD0] bg-white">
+                                        <table className="w-full text-left text-xs">
+                                            <thead className="bg-[#FAF6F0] border-b border-[#E6DDD0]">
+                                                <tr>
+                                                    <th className="px-3 py-2">Row</th>
+                                                    <th className="px-3 py-2">Client SKU</th>
+                                                    <th className="px-3 py-2">Title</th>
+                                                    <th className="px-3 py-2">QC Status</th>
+                                                    <th className="px-3 py-2">Error Cells</th>
+                                                    <th className="px-3 py-2">QC Errors</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-[#F3ECE1]">
+                                                {bulkQcResult.report.rows.map((r, rIdx) => {
+                                                    const cellErrList = Object.values(r.cell_errors || {});
+                                                    return (
+                                                        <tr key={rIdx} className={r.qc_status === 'ERROR' ? 'bg-rose-50/50' : ''}>
+                                                            <td className="px-3 py-2 font-mono text-[11px]">#{r.row_number}</td>
+                                                            <td className="px-3 py-2 font-semibold">{r.client_sku || r.sku || <span className="text-[#6B5B4D] italic">auto</span>}</td>
+                                                            <td className={`px-3 py-2 ${r.cell_errors?.name ? 'bg-rose-100/70 font-semibold text-rose-800' : ''}`}>{r.name || <span className="text-rose-600 italic">missing</span>}</td>
+                                                            <td className="px-3 py-2">
+                                                                <span
+                                                                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                                                        r.qc_status === 'PASS'
+                                                                            ? 'bg-emerald-100 text-emerald-800'
+                                                                            : 'bg-rose-100 text-rose-800'
+                                                                    }`}
+                                                                >
+                                                                    {r.qc_status}
+                                                                </span>
+                                                            </td>
+                                                            <td className="px-3 py-2">
+                                                                {cellErrList.length > 0 ? (
+                                                                    <div className="flex flex-wrap gap-1">
+                                                                        {cellErrList.map((ce) => (
+                                                                            <span
+                                                                                key={ce.column}
+                                                                                title={ce.message}
+                                                                                className="inline-flex items-center rounded border border-rose-200 bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-800"
+                                                                            >
+                                                                                {ce.cell ? `${ce.cell} (${ce.column})` : ce.column}
+                                                                            </span>
+                                                                        ))}
+                                                                    </div>
+                                                                ) : (
+                                                                    <span className="font-mono text-[10px] font-semibold text-emerald-700">NONE</span>
+                                                                )}
+                                                            </td>
+                                                            <td className="px-3 py-2 text-rose-700">
+                                                                {r.errors?.length ? (
+                                                                    <ul className="space-y-0.5 list-disc list-inside">
+                                                                        {r.errors.map((errMsg, errIdx) => (
+                                                                            <li key={errIdx}>{errMsg}</li>
+                                                                        ))}
+                                                                    </ul>
+                                                                ) : (
+                                                                    <span className="text-emerald-700">All fields valid</span>
+                                                                )}
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </form>
                 )}
 
                 {tab === 'add_product' && (
+                    singleStep === 'pick' ? (
+                        <div className="bg-white rounded-2xl border border-[#E6DDD0] p-4 sm:p-6 space-y-5">
+                            <div className="flex flex-wrap justify-between items-center gap-3">
+                                <div>
+                                    <h2 className="font-serif text-2xl font-bold">Add Single Product — Step 1: Category &amp; Front Image</h2>
+                                    <p className="text-xs text-[#6B5B4D]">
+                                        Choose a category, upload your product&apos;s front image(s) or links, then click &quot;Open Add Product Form&quot;.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setTab('bulk_upload')}
+                                    className="inline-flex items-center gap-1.5 rounded-full border border-[#7A4B2A] text-[#7A4B2A] px-4 py-2 text-xs font-semibold hover:bg-[#FAF6F0]"
+                                >
+                                    <Upload className="w-3.5 h-3.5" /> Switch to Bulk Upload
+                                </button>
+                            </div>
+                            {renderCategoryUploadBrowser('single')}
+                        </div>
+                    ) : (
                     <form onSubmit={handleAddProduct} className="bg-white rounded-2xl border border-[#E6DDD0] p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <h2 className="sm:col-span-2 font-serif text-2xl font-bold">Add New Craft Product</h2>
+                        <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-b border-[#E6DDD0] pb-4">
+                            <div>
+                                <div className="text-[11px] font-bold uppercase tracking-wider text-[#7A4B2A]">Single Craft Studio • Step 2 of 2</div>
+                                <h2 className="font-serif text-2xl font-bold">Add New Craft Product Details</h2>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setSingleStep('pick')}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-[#D9CBB8] px-4 py-2 text-xs font-semibold text-[#2C241E] hover:bg-[#FAF6F0]"
+                            >
+                                <ArrowLeft className="w-3.5 h-3.5" /> Change Category / Front Images
+                            </button>
+                        </div>
+
+                        {prodImageUrls.length > 0 && (
+                            <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-emerald-900">
+                                        Staged Front Image(s) Ready ({prodImageUrls.length})
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => openFrontImageModal('single')}
+                                        className="text-xs font-semibold text-[#2E4F3E] hover:underline"
+                                    >
+                                        + Add More Front Images / Links
+                                    </button>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                    {prodImageUrls.map((url, idx) => (
+                                        <div key={idx} className="relative w-16 h-16 rounded-lg overflow-hidden border border-emerald-300 bg-white">
+                                            <img src={url} alt={`Staged ${idx + 1}`} className="w-full h-full object-cover" />
+                                            <button
+                                                type="button"
+                                                onClick={() => setProdImageUrls((prev) => prev.filter((_, i) => i !== idx))}
+                                                className="absolute top-0.5 right-0.5 rounded-full bg-black/70 text-white p-0.5 hover:bg-rose-600"
+                                                title="Remove"
+                                            >
+                                                <X className="w-3 h-3" />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                         <div>
                             <label className="block text-xs font-semibold text-[#2C241E] mb-1">Category *</label>
                             <select
@@ -2579,8 +3674,18 @@ export default function VendorDashboard() {
                             </select>
                         </div>
                         <div>
-                            <label className="block text-xs font-semibold text-[#2C241E] mb-1">SKU (Unique Product Code) *</label>
-                            <input required placeholder="e.g. RC-MAC-001" value={prodForm.sku} onChange={(e) => setProdForm({ ...prodForm, sku: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
+                            <label className="block text-xs font-semibold text-[#2C241E] mb-1">
+                                Client / Seller SKU (Optional — Duplicates Allowed)
+                            </label>
+                            <input
+                                placeholder="e.g. MY-CRAFT-01 (website stock ID auto-generated)"
+                                value={prodForm.sku}
+                                onChange={(e) => setProdForm({ ...prodForm, sku: e.target.value })}
+                                className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm"
+                            />
+                            <div className="mt-1 text-[11px] text-[#6B5B4D]">
+                                Website Unique Stock ID (<code>RL-STK-...</code>) is generated automatically.
+                            </div>
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-[#2C241E] mb-1">Product Title *</label>
@@ -2758,8 +3863,32 @@ export default function VendorDashboard() {
                             </div>
                         </div>
                         <div>
-                            <label className="block text-xs font-semibold mb-1">Multiple Product Images</label>
+                            <label className="block text-xs font-semibold mb-1">Additional Product Image Files</label>
                             <input type="file" multiple accept="image/*" onChange={(e) => setProdImages(e.target.files)} className="text-xs" />
+                            <div className="mt-2 flex gap-1.5">
+                                <input
+                                    type="url"
+                                    value={prodImageUrlDraft}
+                                    onChange={(e) => setProdImageUrlDraft(e.target.value)}
+                                    placeholder="Paste extra image URL (https://...)"
+                                    className="flex-1 rounded-lg border border-[#D9CBB8] px-2.5 py-1.5 text-xs"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const u = prodImageUrlDraft.trim();
+                                        if (!/^(https?:\/\/|\/storage\/)/i.test(u)) {
+                                            notify('Enter a valid http(s) or /storage/ image URL.', 'error');
+                                            return;
+                                        }
+                                        setProdImageUrls((prev) => Array.from(new Set([...prev, u])));
+                                        setProdImageUrlDraft('');
+                                    }}
+                                    className="rounded-lg bg-[#FAF6F0] border border-[#D9CBB8] px-3 py-1.5 text-xs font-semibold text-[#2E4F3E]"
+                                >
+                                    + Add URL
+                                </button>
+                            </div>
                         </div>
                         <div>
                             <label className="block text-xs font-semibold mb-1">Product Demo Video Clip (MP4 / WebM)</label>
@@ -2770,8 +3899,9 @@ export default function VendorDashboard() {
                             (nextVars) => setProdForm({ ...prodForm, variants: nextVars }),
                             Number(prodForm.sale_price || prodForm.regular_price || 0)
                         )}
-                        <button type="submit" className="sm:col-span-2 rounded-full bg-[#2E4F3E] text-white py-3 text-sm font-semibold">Submit Product for Admin Approval</button>
+                        <button type="submit" className="sm:col-span-2 rounded-full bg-[#2E4F3E] text-white py-3 text-sm font-semibold">Run QC Check &amp; Publish Product Live</button>
                     </form>
+                    )
                 )}
 
                 {tab === 'categories' && (
@@ -2818,9 +3948,14 @@ export default function VendorDashboard() {
                                                     setBulkCatId(String(child.id));
                                                     setTab('add_product');
                                                 }}
-                                                className="text-xs px-3 py-1.5 rounded-xl bg-white border border-[#E6DDD0] text-[#2C241E] hover:border-[#2E4F3E] hover:text-[#2E4F3E] transition"
+                                                className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl bg-white border border-[#E6DDD0] text-[#2C241E] hover:border-[#2E4F3E] hover:text-[#2E4F3E] transition"
                                             >
-                                                ↳ {child.name}
+                                                <img
+                                                    src={child.image_path || parent.image_path || '/images/craft-placeholder.svg'}
+                                                    alt={child.name}
+                                                    className="w-4 h-4 rounded object-cover border border-[#E6DDD0] bg-[#FAF6F0]"
+                                                />
+                                                <span>{child.name}</span>
                                             </button>
                                         ))}
                                     </div>
@@ -3478,6 +4613,7 @@ export default function VendorDashboard() {
                 )}
                 </div>
             </main>
+            {renderFrontImageUploadModal()}
         </div>
     );
 }

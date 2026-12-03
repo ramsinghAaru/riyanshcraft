@@ -15,7 +15,7 @@ export function LoginPage() {
             noindex: true,
         });
     }, []);
-    const { login, notify } = useAuth();
+    const { login, notify, platform } = useAuth();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const [email, setEmail] = useState('');
@@ -89,7 +89,7 @@ export function LoginPage() {
             <div className="lg:col-span-6 flex justify-center">
                 <div className="artisanal-card rounded-lg p-8 sm:p-10 w-full max-w-md space-y-6">
                     <div className="text-center space-y-2 border-b border-[#F0EDED] pb-5">
-                        <img src="/images/riyansh-logo.png" alt="RIYANSH LIVING" className="h-12 mx-auto object-contain" />
+                        <img src={platform?.brand_logo_url || '/images/riyansh-logo.png'} alt={platform?.marketplace_name || 'RIYANSH LIVING'} className="h-12 mx-auto object-contain" />
                         <h2 className="font-serif text-2xl font-semibold text-[#1B1C1C]">Portal Sign In</h2>
                         <p className="text-xs text-[#424844]">Customer, Artisan Vendor &amp; Admin Access</p>
                     </div>

@@ -15,13 +15,16 @@ use App\Models\ProductVariant;
 use App\Models\Shipment;
 use App\Models\Shop;
 use App\Models\ShopSetting;
+use App\Models\TemporaryProductImage;
 use App\Models\User;
 use App\Models\VendorKycDocument;
 use App\Models\VendorOrder;
 use App\Models\VendorPayout;
+use App\Models\VendorProfile;
 use App\Notifications\MarketplaceAlertNotification;
 use App\Services\CourierLabelPdfService;
 use App\Services\CourierService;
+use App\Services\ExcelXlsxService;
 use App\Services\MediaStorageService;
 use App\Services\OrderService;
 use App\Services\SeoService;
@@ -42,7 +45,8 @@ class VendorDashboardController extends Controller
         protected MediaStorageService $mediaStorage,
         protected CourierService $courierService,
         protected OrderService $orderService,
-        protected CourierLabelPdfService $labelPdfService
+        protected CourierLabelPdfService $labelPdfService,
+        protected ExcelXlsxService $xlsxService
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -248,12 +252,183 @@ class VendorDashboardController extends Controller
     {
         return response()->json([
             'categories' => Category::with('parent:id,name,slug')->where('is_active', true)->orderBy('sort_order')->get(),
-            'tree' => Category::with(['children' => fn ($q) => $q->where('is_active', true)->orderBy('sort_order')])
+            'tree' => Category::with([
+                'children' => fn ($q) => $q->where('is_active', true)->orderBy('sort_order'),
+                'children.children' => fn ($q) => $q->where('is_active', true)->orderBy('sort_order'),
+            ])
                 ->whereNull('parent_id')
                 ->where('is_active', true)
                 ->orderBy('sort_order')
                 ->get(),
         ]);
+    }
+
+    public function listStagedProductImages(Request $request): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $this->cleanupExpiredTemporaryImages();
+
+        $rows = TemporaryProductImage::where('vendor_profile_id', $vendor->id)
+            ->where('is_used', false)
+            ->where('expires_at', '>', now())
+            ->latest('id')
+            ->limit(60)
+            ->get();
+
+        return response()->json([
+            'images' => $rows->map(fn (TemporaryProductImage $row) => $this->formatTemporaryImage($row))->values(),
+        ]);
+    }
+
+    public function stageProductImages(Request $request): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $this->cleanupExpiredTemporaryImages();
+
+        $request->validate([
+            'image' => ['required_without:images', 'image', 'max:15360'],
+            'images' => ['required_without:image', 'array', 'min:1', 'max:50'],
+            'images.*' => ['required', 'image', 'max:15360'],
+        ]);
+
+        $files = [];
+        if ($request->hasFile('image')) {
+            $files[] = $request->file('image');
+        }
+        foreach ($request->file('images', []) as $f) {
+            if ($f) {
+                $files[] = $f;
+            }
+        }
+
+        $ttlHours = max(1, (int) config('filesystems.staged_image_ttl_hours', 24));
+        $expiresAt = now()->addHours($ttlHours);
+        $uploaded = [];
+
+        foreach ($files as $imgFile) {
+            $stored = $this->mediaStorage->storeOptimizedProductImage($imgFile, 'products/' . $vendor->id . '/staged');
+            $record = TemporaryProductImage::create([
+                'vendor_profile_id' => $vendor->id,
+                'storage_driver' => $stored['storage_driver'],
+                'storage_path' => $stored['storage_path'],
+                'url' => $stored['url'],
+                'original_name' => $imgFile->getClientOriginalName(),
+                'mime_type' => $stored['mime_type'],
+                'original_size_bytes' => $stored['original_size_bytes'],
+                'compressed_size_bytes' => $stored['compressed_size_bytes'],
+                'width' => $stored['width'],
+                'height' => $stored['height'],
+                'is_used' => false,
+                'expires_at' => $expiresAt,
+            ]);
+
+            $uploaded[] = $this->formatTemporaryImage($record);
+        }
+
+        return response()->json([
+            'message' => count($uploaded) . ' front image(s) compressed & staged cleanly.',
+            'image' => $uploaded[0] ?? null,
+            'images' => $uploaded,
+        ], 201);
+    }
+
+    public function deleteStagedProductImage(Request $request, int $id): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->firstOrFail();
+        $record = TemporaryProductImage::where('vendor_profile_id', $vendor->id)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        if (! $record->is_used) {
+            $this->mediaStorage->deleteStoredMedia(
+                (string) $record->storage_driver,
+                (string) $record->storage_path,
+                (string) $record->url
+            );
+        }
+        $record->delete();
+
+        return response()->json(['message' => 'Temporary staged image deleted from storage.']);
+    }
+
+    protected function formatTemporaryImage(TemporaryProductImage $row): array
+    {
+        return [
+            'id' => $row->id,
+            'path' => $row->storage_driver === 'public' ? '/storage/' . ltrim($row->storage_path, '/') : $row->url,
+            'storage_driver' => $row->storage_driver,
+            'storage_path' => $row->storage_path,
+            'url' => $row->url,
+            'filename' => $row->original_name,
+            'original_size_bytes' => (int) $row->original_size_bytes,
+            'compressed_size_bytes' => (int) $row->compressed_size_bytes,
+            'width' => $row->width,
+            'height' => $row->height,
+            'is_used' => (bool) $row->is_used,
+            'expires_at' => $row->expires_at?->toIso8601String(),
+        ];
+    }
+
+    protected function cleanupExpiredTemporaryImages(int $limit = 50): int
+    {
+        $expired = TemporaryProductImage::where('is_used', false)
+            ->where('expires_at', '<=', now())
+            ->orderBy('expires_at')
+            ->limit($limit)
+            ->get();
+
+        $removed = 0;
+        foreach ($expired as $record) {
+            $this->mediaStorage->deleteStoredMedia(
+                (string) $record->storage_driver,
+                (string) $record->storage_path,
+                (string) $record->url
+            );
+            $record->delete();
+            $removed++;
+        }
+
+        return $removed;
+    }
+
+    protected function markTemporaryImagesAsUsed(int $vendorId, int $productId, array $urlsOrPaths): void
+    {
+        $candidates = [];
+        foreach ($urlsOrPaths as $raw) {
+            $val = trim((string) $raw);
+            if ($val === '') {
+                continue;
+            }
+            $candidates[] = $val;
+            $parsedPath = parse_url($val, PHP_URL_PATH);
+            if (is_string($parsedPath) && $parsedPath !== '') {
+                $candidates[] = $parsedPath;
+                $stripped = ltrim((string) preg_replace('#^/storage/#', '', $parsedPath), '/');
+                if ($stripped !== '') {
+                    $candidates[] = $stripped;
+                }
+            }
+            $strippedRaw = ltrim((string) preg_replace('#^/storage/#', '', $val), '/');
+            if ($strippedRaw !== '') {
+                $candidates[] = $strippedRaw;
+            }
+        }
+        $candidates = array_values(array_unique(array_filter($candidates)));
+        if (empty($candidates)) {
+            return;
+        }
+
+        TemporaryProductImage::where('vendor_profile_id', $vendorId)
+            ->where('is_used', false)
+            ->where(function ($q) use ($candidates) {
+                $q->whereIn('url', $candidates)
+                    ->orWhereIn('storage_path', $candidates);
+            })
+            ->update([
+                'is_used' => true,
+                'used_product_id' => $productId,
+                'used_at' => now(),
+            ]);
     }
 
     public function products(Request $request): JsonResponse
@@ -274,8 +449,8 @@ class VendorDashboardController extends Controller
         $products = ServerTableQuery::apply(
             $query,
             $request,
-            ['name', 'sku', 'status', 'category.name'],
-            ['id', 'name', 'sku', 'regular_price', 'stock_quantity', 'status', 'created_at'],
+            ['name', 'sku', 'client_sku', 'status', 'category.name'],
+            ['id', 'name', 'sku', 'client_sku', 'regular_price', 'stock_quantity', 'status', 'created_at'],
             'id',
             'desc'
         );
@@ -301,7 +476,8 @@ class VendorDashboardController extends Controller
             'brand_name' => ['nullable', 'string', 'max:120'],
             'country_of_origin' => ['nullable', 'string', 'max:80'],
             'hsn_code' => ['nullable', 'string', 'max:30'],
-            'sku' => ['required', 'string', 'max:100'],
+            'sku' => ['nullable', 'string', 'max:100'],
+            'client_sku' => ['nullable', 'string', 'max:100'],
             'short_description' => ['nullable', 'string', 'max:2000'],
             'description' => ['nullable', 'string'],
             'meta_title' => ['nullable', 'string', 'max:180'],
@@ -324,8 +500,10 @@ class VendorDashboardController extends Controller
             'estimated_dispatch_days' => ['nullable', 'integer', 'min:1', 'max:30'],
             'return_days' => ['nullable', 'integer', 'min:0', 'max:30'],
             'is_customizable' => ['boolean'],
-            'status' => ['sometimes', 'in:draft,pending_approval'],
+            'status' => ['sometimes', 'in:draft,active,pending_approval'],
             'images.*' => ['nullable', 'image', 'max:4096'],
+            'image_urls' => ['nullable', 'array', 'max:20'],
+            'image_urls.*' => ['nullable', 'string', 'max:1000'],
             'video' => ['nullable', 'file', 'mimes:mp4,webm,mov', 'max:25600'],
             'video_title' => ['nullable', 'string', 'max:160'],
             'variants' => ['nullable', 'array'],
@@ -354,11 +532,9 @@ class VendorDashboardController extends Controller
             return response()->json(['message' => $variantErr], 422);
         }
 
-        if (Product::where('vendor_profile_id', $vendor->id)->where('sku', $validated['sku'])->exists()) {
-            return response()->json(['message' => 'You already have a product with this SKU.'], 422);
-        }
+        $clientSkuInput = trim((string) ($validated['client_sku'] ?? $validated['sku'] ?? ''));
 
-        $product = DB::transaction(function () use ($request, $vendor, $validated) {
+        $product = DB::transaction(function () use ($request, $vendor, $validated, $clientSkuInput) {
             $slug = Str::slug($validated['name']) . '-' . Str::lower(Str::random(5));
             $videoPath = $request->hasFile('video')
                 ? $this->mediaStorage->storePublicMedia($request->file('video'), 'products/' . $vendor->id . '/videos')
@@ -385,7 +561,8 @@ class VendorDashboardController extends Controller
                 'country_of_origin' => $validated['country_of_origin'] ?? 'India',
                 'hsn_code' => $validated['hsn_code'] ?? null,
                 'slug' => $slug,
-                'sku' => $validated['sku'],
+                'sku' => $this->generateUniqueWebsiteSku($vendor->id),
+                'client_sku' => $clientSkuInput !== '' ? $clientSkuInput : null,
                 'short_description' => $this->sanitizeRichHtml($validated['short_description'] ?? null),
                 'description' => $this->sanitizeRichHtml($validated['description'] ?? null),
                 'meta_title' => $autoSeo['meta_title'],
@@ -409,29 +586,54 @@ class VendorDashboardController extends Controller
                 'estimated_dispatch_days' => $validated['estimated_dispatch_days'] ?? 3,
                 'return_days' => $validated['return_days'] ?? 7,
                 'is_customizable' => $validated['is_customizable'] ?? false,
-                'status' => ($validated['status'] ?? 'pending_approval') === 'draft' ? 'draft' : 'pending_approval',
+                'status' => ($validated['status'] ?? 'active') === 'draft' ? 'draft' : 'active',
             ]);
 
+            $savedUrls = [];
+            $imageCount = 0;
             if ($request->hasFile('images')) {
-                foreach ($request->file('images') as $idx => $imgFile) {
+                foreach ($request->file('images') as $imgFile) {
                     $path = $this->mediaStorage->storePublicMedia($imgFile, 'products/' . $vendor->id);
                     ProductImage::create([
                         'product_id' => $product->id,
                         'image_path' => $path,
                         'alt_text' => $product->name,
-                        'is_primary' => $idx === 0,
-                        'sort_order' => $idx + 1,
+                        'is_primary' => $imageCount === 0,
+                        'sort_order' => $imageCount + 1,
                     ]);
+                    $savedUrls[] = $path;
+                    $imageCount++;
                 }
-            } else {
+            }
+
+            foreach ($validated['image_urls'] ?? [] as $rawUrl) {
+                $cleanUrl = $this->normalizeProductImageUrl(is_string($rawUrl) ? $rawUrl : null);
+                if (! $cleanUrl) {
+                    continue;
+                }
                 ProductImage::create([
                     'product_id' => $product->id,
-                    'image_path' => $cat?->image_path ?: $cat?->parent?->image_path ?: '/images/craft-placeholder.svg',
+                    'image_path' => $cleanUrl,
+                    'alt_text' => $product->name,
+                    'is_primary' => $imageCount === 0,
+                    'sort_order' => $imageCount + 1,
+                ]);
+                $savedUrls[] = $cleanUrl;
+                $imageCount++;
+            }
+
+            if ($imageCount === 0) {
+                $catImage = $cat?->image_path ?: $cat?->parent?->image_path ?: '/images/craft-placeholder.svg';
+                ProductImage::create([
+                    'product_id' => $product->id,
+                    'image_path' => $catImage,
                     'alt_text' => $product->name,
                     'is_primary' => true,
                     'sort_order' => 1,
                 ]);
             }
+
+            $this->markTemporaryImagesAsUsed($vendor->id, $product->id, $savedUrls);
 
             if (! empty($validated['variants'])) {
                 $this->syncProductVariants($product, $validated['variants'], false);
@@ -440,22 +642,11 @@ class VendorDashboardController extends Controller
             return $product->load(['images', 'variants', 'category']);
         });
 
-        if ($product->status === 'pending_approval') {
-            $admins = User::whereHas('roles', fn ($q) => $q->where('name', 'super_admin'))->get();
-            foreach ($admins as $admin) {
-                $admin->notify(new MarketplaceAlertNotification(
-                    'New Product Pending Approval',
-                    "{$vendor->shop->name} submitted '{$product->name}' (SKU: {$product->sku}) for Admin publish approval.",
-                    'admin_product_approval',
-                    ['product_id' => $product->id]
-                ));
-            }
-        }
-
         return response()->json([
+            'qc_passed' => true,
             'message' => $product->status === 'draft'
                 ? 'Product saved as draft.'
-                : 'Product submitted for Super Admin approval before publishing.',
+                : 'QC passed! Product is now live in the marketplace.',
             'product' => $product,
         ], 201);
     }
@@ -474,7 +665,8 @@ class VendorDashboardController extends Controller
             'brand_name' => ['nullable', 'string', 'max:120'],
             'country_of_origin' => ['nullable', 'string', 'max:80'],
             'hsn_code' => ['nullable', 'string', 'max:30'],
-            'sku' => ['sometimes', 'string', 'max:100'],
+            'sku' => ['nullable', 'string', 'max:100'],
+            'client_sku' => ['nullable', 'string', 'max:100'],
             'short_description' => ['nullable', 'string', 'max:2000'],
             'description' => ['nullable', 'string'],
             'meta_title' => ['nullable', 'string', 'max:180'],
@@ -531,11 +723,11 @@ class VendorDashboardController extends Controller
             }
         }
 
-        if (isset($validated['sku']) && $validated['sku'] !== $product->sku) {
-            if (Product::where('vendor_profile_id', $vendor->id)->where('sku', $validated['sku'])->where('id', '!=', $product->id)->exists()) {
-                return response()->json(['message' => 'Another product in your shop already uses this SKU.'], 422);
-            }
+        if (array_key_exists('client_sku', $validated) || array_key_exists('sku', $validated)) {
+            $nextClientSku = trim((string) ($validated['client_sku'] ?? $validated['sku'] ?? ''));
+            $validated['client_sku'] = $nextClientSku !== '' ? $nextClientSku : null;
         }
+        unset($validated['sku']); // Keep website auto-generated stock ID immutable
 
         // Prevent unapproved products from self-promoting to active without Admin approval
         if (isset($validated['status']) && $validated['status'] === 'active' && ! in_array($product->status, ['active', 'out_of_stock', 'paused'], true)) {
@@ -770,16 +962,109 @@ class VendorDashboardController extends Controller
 
     public function bulkTemplate(Request $request)
     {
-        $catName = Category::find($request->query('category_id'))?->name ?? 'Selected Category';
-        $csv = implode("\n", [
-            'sku,name,brand_name,regular_price,sale_price,prepaid_discount_percent,stock_quantity,weight_grams,length_cm,breadth_cm,height_cm,hsn_code,estimated_dispatch_days,courier_enabled,courier_note,shipping_info,short_description,highlights',
-            '"SKU-BULK-01","4mm Cotton Macrame Plant Hanger","RIYANSH LIVING",899,699,5,20,350,25,18,8,"5609",2,yes,"Standard bubble wrap parcel","Ships across India","Handcrafted 4mm cotton cord hanger for ' . str_replace('"', '', $catName) . '","100% Pure 4mm Cotton|Handmade in India"',
-            '"SKU-BULK-02","Sheesham Wood Pen & Desk Stand","RIYANSH LIVING",699,549,10,30,420,22,14,10,"4420",3,yes,"Rigid box with foam & corner protection","Ships across India","Seasoned wooden organizer for ' . str_replace('"', '', $catName) . '","Solid Sheesham Wood|Smooth Matte Finish"',
+        $cat = Category::find($request->query('category_id'));
+        $catName = $cat?->name ?? 'Selected Category';
+        $catSlug = $cat?->slug ?: 'category';
+
+        $headers = [
+            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_percent',
+            'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'hsn_code',
+            'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'shipping_info',
+            'short_description', 'highlights', 'image_url', 'additional_image_urls',
+        ];
+        $rows = [
+            [
+                'CLIENT-SKU-01', '4mm Cotton Macrame Plant Hanger', 'RIYANSH LIVING', 899, 699, 5,
+                20, 350, 25, 18, 8, '5609', 2, 'yes', 'Standard bubble wrap parcel', 'Ships across India',
+                "Handcrafted 4mm cotton cord hanger for {$catName}", '100% Pure 4mm Cotton|Handmade in India', '', '',
+            ],
+            [
+                'CLIENT-SKU-02', 'Sheesham Wood Pen & Desk Stand', 'RIYANSH LIVING', 699, 549, 10,
+                30, 420, 22, 14, 10, '4420', 3, 'yes', 'Rigid box with foam & corner protection', 'Ships across India',
+                "Seasoned wooden organizer for {$catName}", 'Solid Sheesham Wood|Smooth Matte Finish', '', '',
+            ],
+        ];
+
+        $binary = $this->xlsxService->generateWorkbookBinary($headers, $rows, [
+            'sheet_name' => 'Empty Catalog Template',
         ]);
 
-        return response($csv, 200, [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="riyansh-category-bulk-template.csv"',
+        return response($binary, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="riyansh-' . $catSlug . '-bulk-template.xlsx"',
+        ]);
+    }
+
+    public function generatePrefilledBulkTemplate(Request $request)
+    {
+        $vendor = $request->user()->vendorProfile()->with('shop')->firstOrFail();
+
+        $validated = $request->validate([
+            'category_id' => ['nullable', 'integer', 'exists:categories,id'],
+            'image_urls' => ['nullable', 'array', 'max:100'],
+            'image_urls.*' => ['nullable', 'string', 'max:1000'],
+            'images.*' => ['nullable', 'image', 'max:15360'],
+        ]);
+
+        $ttlHours = max(1, (int) config('filesystems.staged_image_ttl_hours', 24));
+        $expiresAt = now()->addHours($ttlHours);
+
+        $resolvedUrls = [];
+        foreach ($request->file('images', []) as $imgFile) {
+            $stored = $this->mediaStorage->storeOptimizedProductImage($imgFile, 'products/' . $vendor->id . '/staged');
+            TemporaryProductImage::create([
+                'vendor_profile_id' => $vendor->id,
+                'storage_driver' => $stored['storage_driver'],
+                'storage_path' => $stored['storage_path'],
+                'url' => $stored['url'],
+                'original_name' => $imgFile->getClientOriginalName(),
+                'mime_type' => $stored['mime_type'],
+                'original_size_bytes' => $stored['original_size_bytes'],
+                'compressed_size_bytes' => $stored['compressed_size_bytes'],
+                'width' => $stored['width'],
+                'height' => $stored['height'],
+                'is_used' => false,
+                'expires_at' => $expiresAt,
+            ]);
+            $resolvedUrls[] = $stored['url'];
+        }
+
+        foreach ($validated['image_urls'] ?? [] as $rawUrl) {
+            $cleanUrl = $this->normalizeProductImageUrl(is_string($rawUrl) ? $rawUrl : null);
+            if ($cleanUrl) {
+                $resolvedUrls[] = $cleanUrl;
+            }
+        }
+
+        if (empty($resolvedUrls)) {
+            return response()->json(['message' => 'Upload at least 1 front image or valid image URL to generate a prefilled Excel template.'], 422);
+        }
+
+        $cat = ! empty($validated['category_id']) ? Category::find($validated['category_id']) : null;
+        $catSlug = $cat?->slug ?: 'catalog';
+        $brandName = $vendor->shop->name ?? 'RIYANSH LIVING';
+
+        $headers = [
+            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_percent',
+            'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'hsn_code',
+            'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'shipping_info',
+            'short_description', 'highlights', 'image_url', 'additional_image_urls',
+        ];
+        $rows = [];
+        foreach ($resolvedUrls as $imgUrl) {
+            $rows[] = [
+                '', '', $brandName, '', '', 5, 10, 500, 25, 20, 12, '4420', 3, 'yes', '',
+                'Ships across India', '', '', $imgUrl, '',
+            ];
+        }
+
+        $binary = $this->xlsxService->generateWorkbookBinary($headers, $rows, [
+            'sheet_name' => 'Prefilled Catalog',
+        ]);
+
+        return response($binary, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="riyansh-' . $catSlug . '-prefilled-template.xlsx"',
         ]);
     }
 
@@ -797,20 +1082,25 @@ class VendorDashboardController extends Controller
 
         $validated = $request->validate([
             'category_id' => ['required', 'integer', 'exists:categories,id'],
-            'csv_file' => ['nullable', 'file', 'mimes:csv,txt', 'max:4096'],
+            'template_file' => ['nullable', 'file', 'max:8192'],
+            'excel_file' => ['nullable', 'file', 'max:8192'],
+            'csv_file' => ['nullable', 'file', 'max:8192'],
+            'qc_only' => ['nullable', 'boolean'],
+            'qc_strict' => ['nullable', 'boolean'],
             'items' => ['nullable', 'array', 'min:1', 'max:100'],
-            'items.*.sku' => ['required_with:items', 'string', 'max:100'],
-            'items.*.name' => ['required_with:items', 'string', 'max:200'],
-            'items.*.regular_price' => ['required_with:items', 'numeric', 'min:1'],
-            'items.*.sale_price' => ['nullable', 'numeric', 'min:0'],
-            'items.*.prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
-            'items.*.stock_quantity' => ['required_with:items', 'integer', 'min:0'],
-            'items.*.weight_grams' => ['nullable', 'numeric', 'min:0', 'max:' . $maxWeightGrams],
-            'items.*.length_cm' => ['nullable', 'numeric', 'min:0'],
-            'items.*.breadth_cm' => ['nullable', 'numeric', 'min:0'],
-            'items.*.height_cm' => ['nullable', 'numeric', 'min:0'],
+            'items.*.sku' => ['nullable', 'string', 'max:100'],
+            'items.*.client_sku' => ['nullable', 'string', 'max:100'],
+            'items.*.name' => ['nullable', 'string', 'max:200'],
+            'items.*.regular_price' => ['nullable'],
+            'items.*.sale_price' => ['nullable'],
+            'items.*.prepaid_discount_percent' => ['nullable'],
+            'items.*.stock_quantity' => ['nullable'],
+            'items.*.weight_grams' => ['nullable'],
+            'items.*.length_cm' => ['nullable'],
+            'items.*.breadth_cm' => ['nullable'],
+            'items.*.height_cm' => ['nullable'],
             'items.*.hsn_code' => ['nullable', 'string', 'max:30'],
-            'items.*.estimated_dispatch_days' => ['nullable', 'integer', 'min:1', 'max:30'],
+            'items.*.estimated_dispatch_days' => ['nullable'],
             'items.*.courier_enabled' => ['nullable'],
             'items.*.courier_note' => ['nullable', 'string', 'max:500'],
             'items.*.shipping_info' => ['nullable', 'string', 'max:255'],
@@ -818,92 +1108,130 @@ class VendorDashboardController extends Controller
             'items.*.description' => ['nullable', 'string'],
             'items.*.highlights' => ['nullable', 'string'],
             'items.*.brand_name' => ['nullable', 'string', 'max:120'],
+            'items.*.image_url' => ['nullable', 'string', 'max:1000'],
+            'items.*.additional_image_urls' => ['nullable', 'string', 'max:3000'],
         ]);
 
-        $rows = [];
-        if ($request->hasFile('csv_file')) {
-            $handle = fopen($request->file('csv_file')->getRealPath(), 'r');
-            $header = $handle ? fgetcsv($handle) : null;
-            if (! $header) {
-                return response()->json(['message' => 'Empty or invalid CSV file.'], 422);
+        $canonicalCols = [
+            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_percent',
+            'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'hsn_code',
+            'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'shipping_info',
+            'short_description', 'highlights', 'image_url', 'additional_image_urls',
+        ];
+
+        $uploadedFile = $request->file('template_file') ?? $request->file('excel_file') ?? $request->file('csv_file');
+        $isExcelUpload = $uploadedFile !== null;
+        $rawRows = [];
+        $sourceColumns = $canonicalCols;
+
+        if ($isExcelUpload) {
+            $ext = strtolower((string) $uploadedFile->getClientOriginalExtension());
+            if ($ext !== 'xlsx') {
+                $shownExt = $ext !== '' ? ".{$ext}" : 'unknown';
+
+                return response()->json([
+                    'message' => "Invalid template format ({$shownExt}). Only Excel (.xlsx) files are allowed; other formats are not permitted.",
+                    'errors' => ['template_file' => ["Only Excel (.xlsx) template files are allowed."]],
+                ], 422);
             }
-            $keys = array_map(fn ($k) => strtolower(trim((string) $k)), $header);
-            while (($line = fgetcsv($handle)) !== false) {
-                if (count(array_filter($line, fn ($v) => trim((string) $v) !== '')) === 0) {
-                    continue;
-                }
-                $assoc = [];
-                foreach ($keys as $i => $key) {
-                    $assoc[$key] = $line[$i] ?? null;
-                }
-                if (empty($assoc['sku']) || empty($assoc['name']) || empty($assoc['regular_price'])) {
-                    continue;
-                }
-                $rows[] = $assoc;
+
+            try {
+                $parsed = $this->xlsxService->parseWorkbookRows((string) $uploadedFile->getRealPath());
+            } catch (\InvalidArgumentException $e) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['template_file' => [$e->getMessage()]],
+                ], 422);
             }
-            if ($handle) {
-                fclose($handle);
+
+            $headers = $parsed['headers'];
+            foreach (['name', 'regular_price'] as $requiredHeader) {
+                if (! in_array($requiredHeader, $headers, true)) {
+                    $msg = "Uploaded Excel template is missing required column '{$requiredHeader}'. Please use the official Riyansh .xlsx template.";
+
+                    return response()->json([
+                        'message' => $msg,
+                        'errors' => ['template_file' => [$msg]],
+                    ], 422);
+                }
             }
+            if (! in_array('client_sku', $headers, true) && ! in_array('sku', $headers, true)) {
+                $msg = "Uploaded Excel template is missing 'client_sku' (or 'sku') column. Please use the official Riyansh .xlsx template.";
+
+                return response()->json([
+                    'message' => $msg,
+                    'errors' => ['template_file' => [$msg]],
+                ], 422);
+            }
+
+            $sourceColumns = $parsed['source_columns'];
+            $rawRows = $parsed['rows'];
         } else {
-            $rows = $validated['items'] ?? [];
+            foreach ($validated['items'] ?? [] as $idx => $item) {
+                $rawRows[] = [
+                    'row_number' => $idx + 1,
+                    'data' => is_array($item) ? $item : [],
+                ];
+            }
         }
 
-        if (count($rows) === 0) {
-            return response()->json(['message' => 'No valid product rows found to upload.'], 422);
+        if (count($rawRows) === 0) {
+            return response()->json(['message' => 'No valid product rows found in Excel template to upload.'], 422);
         }
 
-        if ($quota['limit'] !== null && ($quota['current_count'] + count($rows)) > $quota['limit']) {
+        if ($quota['limit'] !== null && ($quota['current_count'] + count($rawRows)) > $quota['limit']) {
             return response()->json([
-                'message' => "Bulk upload of " . count($rows) . " products exceeds your catalog limit.",
+                'message' => 'Bulk upload of ' . count($rawRows) . ' products exceeds your catalog limit.',
                 'quota' => $quota,
             ], 403);
         }
 
-        $skus = collect($rows)->pluck('sku')->map(fn ($s) => trim((string) $s));
-        if ($skus->duplicates()->isNotEmpty()) {
-            return response()->json(['message' => 'Duplicate SKUs found inside your bulk upload batch.'], 422);
+        $category = Category::with('parent')->find($validated['category_id']);
+        $requireTemplateFields = $isExcelUpload || $request->boolean('qc_strict');
+        $hasImageColumn = $isExcelUpload
+            ? in_array('image_url', $sourceColumns, true)
+            : $request->boolean('qc_strict');
+
+        $qcReport = $this->evaluateCatalogRowsQc(
+            $rawRows,
+            $vendor,
+            $requireTemplateFields,
+            $maxWeightKg,
+            $maxWeightGrams,
+            $hasImageColumn,
+            $sourceColumns
+        );
+
+        if ($qcReport['error_count'] > 0) {
+            $errorXlsxBinary = $this->buildQcErrorXlsx($rawRows, $qcReport['rows'], $sourceColumns);
+
+            return response()->json([
+                'qc_passed' => false,
+                'message' => "QC Check failed: {$qcReport['error_count']} of {$qcReport['total_rows']} row(s) have errors. Download the Error Excel (.xlsx) report, fix the flagged issues, and upload again.",
+                'qc_report' => $qcReport,
+                'error_file_filename' => 'riyansh-' . ($category?->slug ?: 'catalog') . '-qc-errors.xlsx',
+                'error_xlsx_base64' => base64_encode($errorXlsxBinary),
+            ], 422);
         }
 
-        $existingSku = Product::where('vendor_profile_id', $vendor->id)->whereIn('sku', $skus->all())->pluck('sku')->all();
-        if (! empty($existingSku)) {
-            return response()->json(['message' => 'SKU(s) already exist in your shop: ' . implode(', ', $existingSku)], 422);
+        if ($request->boolean('qc_only')) {
+            return response()->json([
+                'qc_passed' => true,
+                'message' => "QC Check passed for all {$qcReport['total_rows']} row(s)! No errors found — ready to publish live.",
+                'qc_report' => $qcReport,
+            ]);
         }
 
-        foreach ($rows as $index => $row) {
-            $rowSku = trim((string) ($row['sku'] ?? ('Row ' . ($index + 1))));
-            $regPrice = (float) ($row['regular_price'] ?? 0);
-            if ($regPrice < 1) {
-                return response()->json(['message' => "SKU {$rowSku}: Regular MRP must be at least ₹1."], 422);
-            }
-            if (! empty($row['sale_price'])) {
-                $saleErr = $this->validateWebsiteSaleWithinMrp($regPrice, (float) $row['sale_price']);
-                if ($saleErr !== null) {
-                    return response()->json(['message' => "SKU {$rowSku}: {$saleErr}"], 422);
-                }
-            }
-            if (isset($row['stock_quantity']) && $row['stock_quantity'] !== '' && (int) $row['stock_quantity'] < 0) {
-                return response()->json(['message' => "SKU {$rowSku}: Stock quantity cannot be negative."], 422);
-            }
-            foreach (['weight_grams' => 'Weight', 'length_cm' => 'Length', 'breadth_cm' => 'Breadth', 'height_cm' => 'Height'] as $field => $label) {
-                if (isset($row[$field]) && $row[$field] !== '' && (float) $row[$field] < 0) {
-                    return response()->json(['message' => "SKU {$rowSku}: {$label} cannot be negative."], 422);
-                }
-            }
-            if (isset($row['weight_grams']) && $row['weight_grams'] !== '' && (float) $row['weight_grams'] > $maxWeightGrams) {
-                return response()->json([
-                    'message' => "SKU {$rowSku}: Product weight cannot exceed {$maxWeightKg} kg ({$maxWeightGrams} grams).",
-                ], 422);
-            }
-        }
+        $rows = array_map(fn ($entry) => $entry['data'], $rawRows);
 
-        $created = DB::transaction(function () use ($rows, $vendor, $validated) {
+        $created = DB::transaction(function () use ($rows, $vendor, $validated, $category) {
             $list = [];
             foreach ($rows as $row) {
                 $highlights = ! empty($row['highlights'])
                     ? array_values(array_filter(array_map('trim', explode('|', (string) $row['highlights']))))
                     : null;
 
-                $cat = Category::with('parent')->find($validated['category_id']);
+                $cat = $category;
                 $rowBrand = ! empty($row['brand_name']) ? trim((string) $row['brand_name']) : $vendor->shop->name;
                 $autoSeo = SeoService::buildProductSeoMetadata([
                     'name' => trim((string) $row['name']),
@@ -916,6 +1244,8 @@ class VendorDashboardController extends Controller
                     'meta_keywords' => $row['meta_keywords'] ?? null,
                 ]);
 
+                $clientSku = trim((string) ($row['client_sku'] ?? $row['sku'] ?? ''));
+
                 $product = Product::create([
                     'vendor_profile_id' => $vendor->id,
                     'shop_id' => $vendor->shop->id,
@@ -923,7 +1253,8 @@ class VendorDashboardController extends Controller
                     'name' => trim((string) $row['name']),
                     'brand_name' => $rowBrand,
                     'slug' => Str::slug((string) $row['name']) . '-' . Str::lower(Str::random(5)),
-                    'sku' => trim((string) $row['sku']),
+                    'sku' => $this->generateUniqueWebsiteSku($vendor->id),
+                    'client_sku' => $clientSku !== '' ? $clientSku : null,
                     'short_description' => $this->sanitizeRichHtml($row['short_description'] ?? null),
                     'description' => $this->sanitizeRichHtml($row['description'] ?? ($row['short_description'] ?? trim((string) $row['name']))),
                     'meta_title' => $autoSeo['meta_title'],
@@ -931,12 +1262,12 @@ class VendorDashboardController extends Controller
                     'meta_keywords' => $autoSeo['meta_keywords'],
                     'highlights' => $highlights,
                     'regular_price' => (float) $row['regular_price'],
-                    'sale_price' => ! empty($row['sale_price']) ? (float) $row['sale_price'] : null,
+                    'sale_price' => isset($row['sale_price']) && $row['sale_price'] !== '' ? (float) $row['sale_price'] : null,
                     'prepaid_discount_percent' => isset($row['prepaid_discount_percent']) && $row['prepaid_discount_percent'] !== ''
                         ? max(0.0, min(90.0, (float) $row['prepaid_discount_percent']))
                         : null,
                     'stock_quantity' => (int) ($row['stock_quantity'] ?? 10),
-                    'weight_grams' => ! empty($row['weight_grams']) ? (float) $row['weight_grams'] : null,
+                    'weight_grams' => isset($row['weight_grams']) && $row['weight_grams'] !== '' ? (float) $row['weight_grams'] : null,
                     'dimensions' => $this->extractDimensions($row),
                     'hsn_code' => ! empty($row['hsn_code']) ? trim((string) $row['hsn_code']) : null,
                     'shipping_info' => ! empty($row['shipping_info']) ? trim((string) $row['shipping_info']) : 'Ships across India',
@@ -944,16 +1275,40 @@ class VendorDashboardController extends Controller
                     'courier_note' => ! empty($row['courier_note']) ? trim((string) $row['courier_note']) : null,
                     'estimated_dispatch_days' => ! empty($row['estimated_dispatch_days']) ? max(1, min(30, (int) $row['estimated_dispatch_days'])) : 3,
                     'return_days' => 7,
-                    'status' => 'pending_approval',
+                    'status' => 'active',
                 ]);
 
-                ProductImage::create([
-                    'product_id' => $product->id,
-                    'image_path' => $cat?->image_path ?: $cat?->parent?->image_path ?: '/images/craft-placeholder.svg',
-                    'alt_text' => $product->name,
-                    'is_primary' => true,
-                    'sort_order' => 1,
-                ]);
+                $rowImages = [];
+                $primaryImgUrl = $this->normalizeProductImageUrl(isset($row['image_url']) ? (string) $row['image_url'] : null);
+                if ($primaryImgUrl) {
+                    $rowImages[] = $primaryImgUrl;
+                }
+
+                $extraRaw = (string) ($row['additional_image_urls'] ?? '');
+                if ($extraRaw !== '') {
+                    foreach (preg_split('/[|,]+/', $extraRaw) ?: [] as $candidate) {
+                        $normalized = $this->normalizeProductImageUrl($candidate);
+                        if ($normalized && ! in_array($normalized, $rowImages, true)) {
+                            $rowImages[] = $normalized;
+                        }
+                    }
+                }
+
+                if (empty($rowImages)) {
+                    $rowImages[] = $cat?->image_path ?: $cat?->parent?->image_path ?: '/images/craft-placeholder.svg';
+                }
+
+                foreach ($rowImages as $imgIdx => $imgPath) {
+                    ProductImage::create([
+                        'product_id' => $product->id,
+                        'image_path' => $imgPath,
+                        'alt_text' => $product->name,
+                        'is_primary' => $imgIdx === 0,
+                        'sort_order' => $imgIdx + 1,
+                    ]);
+                }
+
+                $this->markTemporaryImagesAsUsed($vendor->id, $product->id, $rowImages);
 
                 $list[] = $product;
             }
@@ -961,19 +1316,17 @@ class VendorDashboardController extends Controller
             return $list;
         });
 
-        $category = Category::find($validated['category_id']);
-        $admins = User::whereHas('roles', fn ($q) => $q->where('name', 'super_admin'))->get();
-        foreach ($admins as $admin) {
-            $admin->notify(new MarketplaceAlertNotification(
-                'Category Bulk Upload Pending Approval',
-                "{$vendor->shop->name} uploaded " . count($created) . " product(s) under {$category?->name} for Super Admin approval.",
-                'admin_product_approval'
-            ));
-        }
+        $request->user()?->notify(new MarketplaceAlertNotification(
+            'Catalog Published Live (QC Passed)',
+            count($created) . " product(s) under {$category?->name} passed automated QC and are now LIVE.",
+            'vendor_product_live'
+        ));
 
         return response()->json([
-            'message' => count($created) . " product(s) uploaded to {$category?->name} and submitted for Admin approval.",
+            'qc_passed' => true,
+            'message' => 'QC Check passed! ' . count($created) . " product(s) uploaded to {$category?->name} and are now LIVE.",
             'count' => count($created),
+            'qc_report' => $qcReport,
             'products' => $created,
         ], 201);
     }
@@ -1428,8 +1781,8 @@ class VendorDashboardController extends Controller
         $items = ServerTableQuery::apply(
             $query,
             $request,
-            ['name', 'sku', 'status', 'category.name'],
-            ['id', 'name', 'sku', 'stock_quantity', 'regular_price', 'status', 'updated_at'],
+            ['name', 'sku', 'client_sku', 'status', 'category.name'],
+            ['id', 'name', 'sku', 'client_sku', 'stock_quantity', 'regular_price', 'status', 'updated_at'],
             'stock_quantity',
             'asc'
         );
@@ -1700,6 +2053,245 @@ class VendorDashboardController extends Controller
         MarketplaceEvent::clearRuntimeCache();
 
         return response()->json(['message' => 'Product removed from event.']);
+    }
+
+    protected function generateUniqueWebsiteSku(int $vendorId): string
+    {
+        do {
+            $candidate = 'RL-STK-' . $vendorId . '-' . strtoupper(Str::random(6));
+        } while (Product::withTrashed()->where('sku', $candidate)->exists());
+
+        return $candidate;
+    }
+
+    protected function evaluateCatalogRowsQc(
+        array $rawRows,
+        VendorProfile $vendor,
+        bool $requireTemplateFields,
+        float $maxWeightKg,
+        int $maxWeightGrams,
+        bool $requireImageUrl,
+        array $sourceColumns = []
+    ): array {
+        $qcRows = [];
+        $passedCount = 0;
+        $errorCount = 0;
+
+        foreach (array_values($rawRows) as $rowIndex => $entry) {
+            $rowNum = (int) ($entry['row_number'] ?? ($rowIndex + 1));
+            $excelRowNum = $rowIndex + 2;
+            $row = is_array($entry['data'] ?? null) ? $entry['data'] : [];
+            $errors = [];
+            $cellErrors = [];
+
+            $skuColKey = (! in_array('client_sku', $sourceColumns, true) && in_array('sku', $sourceColumns, true))
+                ? 'sku'
+                : 'client_sku';
+
+            $addCellError = function (string $colKey, string $message) use (&$errors, &$cellErrors, $sourceColumns, $excelRowNum): void {
+                $colIdx = array_search($colKey, $sourceColumns, true);
+                $colLetter = $colIdx !== false ? $this->xlsxService->columnLetterForIndex((int) $colIdx) : '';
+                $cellRef = $colLetter !== '' ? "{$colLetter}{$excelRowNum}" : "Row{$excelRowNum}";
+                $errors[] = "{$cellRef} [{$colKey}]: {$message}";
+
+                if (isset($cellErrors[$colKey])) {
+                    $cellErrors[$colKey]['message'] .= '; ' . $message;
+                } else {
+                    $cellErrors[$colKey] = [
+                        'column' => $colKey,
+                        'cell' => $cellRef,
+                        'message' => $message,
+                    ];
+                }
+            };
+
+            // Vendor/client SKU can be shared or duplicated; only enforce max length when provided
+            $clientSku = trim((string) ($row['client_sku'] ?? $row['sku'] ?? ''));
+            $name = trim((string) ($row['name'] ?? ''));
+
+            if ($clientSku !== '' && mb_strlen($clientSku) > 100) {
+                $addCellError($skuColKey, 'Client SKU must not exceed 100 characters');
+            }
+
+            if ($name === '') {
+                $addCellError('name', 'Missing required Product Title');
+            } elseif (mb_strlen($name) < 3) {
+                $addCellError('name', 'Product Title must be at least 3 characters');
+            } elseif (mb_strlen($name) > 200) {
+                $addCellError('name', 'Product Title must not exceed 200 characters');
+            }
+
+            $mrpRaw = trim((string) ($row['regular_price'] ?? ''));
+            $regPrice = 0.0;
+            if ($mrpRaw === '' || ! is_numeric($mrpRaw) || (float) $mrpRaw < 1) {
+                $addCellError('regular_price', 'Regular MRP must be numeric and at least ₹1');
+            } else {
+                $regPrice = (float) $mrpRaw;
+            }
+
+            $saleRaw = trim((string) ($row['sale_price'] ?? ''));
+            if ($saleRaw !== '') {
+                if (! is_numeric($saleRaw) || (float) $saleRaw <= 0) {
+                    $addCellError('sale_price', 'Sale price must be a positive number');
+                } elseif ($regPrice >= 1) {
+                    $saleErr = $this->validateWebsiteSaleWithinMrp($regPrice, (float) $saleRaw);
+                    if ($saleErr !== null) {
+                        $addCellError('sale_price', $saleErr);
+                    }
+                }
+            }
+
+            $prepaidRaw = trim((string) ($row['prepaid_discount_percent'] ?? ''));
+            if ($prepaidRaw !== '' && (! is_numeric($prepaidRaw) || (float) $prepaidRaw < 0 || (float) $prepaidRaw > 90)) {
+                $addCellError('prepaid_discount_percent', 'Prepaid discount % must be between 0 and 90');
+            }
+
+            $stockRaw = trim((string) ($row['stock_quantity'] ?? ''));
+            if ($stockRaw === '') {
+                if ($requireTemplateFields) {
+                    $addCellError('stock_quantity', 'Missing Stock Quantity');
+                }
+            } elseif (! is_numeric($stockRaw) || (int) $stockRaw < 0 || (string) (int) $stockRaw !== (string) (is_numeric($stockRaw) ? (int) $stockRaw : '') && floor((float) $stockRaw) != (float) $stockRaw) {
+                $addCellError('stock_quantity', 'Stock Quantity must be a non-negative whole number');
+            }
+
+            $weightRaw = trim((string) ($row['weight_grams'] ?? ''));
+            if ($weightRaw === '') {
+                if ($requireTemplateFields) {
+                    $addCellError('weight_grams', 'Missing Weight (grams)');
+                }
+            } elseif (! is_numeric($weightRaw) || ($requireTemplateFields ? (float) $weightRaw < 50 : (float) $weightRaw < 0)) {
+                $addCellError('weight_grams', $requireTemplateFields
+                    ? 'Weight must be numeric and at least 50 grams'
+                    : 'Weight cannot be negative');
+            } elseif ((float) $weightRaw > $maxWeightGrams) {
+                $addCellError('weight_grams', "Product weight cannot exceed {$maxWeightKg} kg ({$maxWeightGrams} grams)");
+            }
+
+            foreach (['length_cm' => 'Length (cm)', 'breadth_cm' => 'Breadth (cm)', 'height_cm' => 'Height (cm)'] as $dimKey => $dimLabel) {
+                $dimRaw = trim((string) ($row[$dimKey] ?? ''));
+                if ($dimRaw === '') {
+                    if ($requireTemplateFields) {
+                        $addCellError($dimKey, "Missing {$dimLabel}");
+                    }
+                } elseif (! is_numeric($dimRaw) || ($requireTemplateFields ? (float) $dimRaw < 1 : (float) $dimRaw < 0)) {
+                    $addCellError($dimKey, $requireTemplateFields
+                        ? "{$dimLabel} must be at least 1 cm"
+                        : "{$dimLabel} cannot be negative");
+                }
+            }
+
+            $dispatchRaw = trim((string) ($row['estimated_dispatch_days'] ?? ''));
+            if ($dispatchRaw !== '' && (! is_numeric($dispatchRaw) || (int) $dispatchRaw < 1 || (int) $dispatchRaw > 30)) {
+                $addCellError('estimated_dispatch_days', 'Dispatch days must be between 1 and 30');
+            }
+
+            $hsnRaw = trim((string) ($row['hsn_code'] ?? ''));
+            if ($hsnRaw !== '' && ! preg_match('/^[A-Za-z0-9]{4,8}$/', $hsnRaw)) {
+                $addCellError('hsn_code', 'HSN code must be 4-8 alphanumeric characters');
+            }
+
+            $imgRaw = trim((string) ($row['image_url'] ?? ''));
+            if ($imgRaw === '') {
+                if ($requireImageUrl) {
+                    $addCellError('image_url', 'Missing required front image_url');
+                }
+            } elseif ($this->normalizeProductImageUrl($imgRaw) === null) {
+                $addCellError('image_url', 'Invalid front image_url (must start with https://, http://, or /storage/)');
+            }
+
+            $extraRaw = trim((string) ($row['additional_image_urls'] ?? ''));
+            if ($extraRaw !== '') {
+                foreach (preg_split('/[|,]+/', $extraRaw) ?: [] as $candidate) {
+                    $cand = trim((string) $candidate);
+                    if ($cand !== '' && $this->normalizeProductImageUrl($cand) === null) {
+                        $addCellError('additional_image_urls', "Invalid URL in additional_image_urls: {$cand}");
+                    }
+                }
+            }
+
+            $status = empty($errors) ? 'PASS' : 'ERROR';
+            if ($status === 'PASS') {
+                $passedCount++;
+            } else {
+                $errorCount++;
+            }
+
+            $errorCellRefs = array_values(array_map(
+                static fn (array $ce): string => ($ce['cell'] ?? '') !== '' ? "{$ce['cell']} ({$ce['column']})" : (string) ($ce['column'] ?? ''),
+                $cellErrors
+            ));
+
+            $qcRows[] = [
+                'row_number' => $rowNum,
+                'excel_row_number' => $excelRowNum,
+                'sku' => $clientSku,
+                'client_sku' => $clientSku,
+                'name' => $name,
+                'qc_status' => $status,
+                'errors' => $errors,
+                'cell_errors' => $cellErrors,
+                'error_cells' => array_keys($cellErrors),
+                'error_cell_refs' => $errorCellRefs,
+            ];
+        }
+
+        return [
+            'total_rows' => count($rawRows),
+            'passed_count' => $passedCount,
+            'error_count' => $errorCount,
+            'rows' => $qcRows,
+        ];
+    }
+
+    protected function buildQcErrorXlsx(array $rawRows, array $qcRows, array $sourceColumns): string
+    {
+        $headers = array_merge($sourceColumns, ['qc_status', 'qc_error_cells', 'qc_errors']);
+        $sheetRows = [];
+        $errorCellsByRow = [];
+
+        foreach (array_values($rawRows) as $idx => $entry) {
+            $data = is_array($entry['data'] ?? null) ? $entry['data'] : [];
+            $qc = $qcRows[$idx] ?? ['qc_status' => 'ERROR', 'errors' => ['Unknown error'], 'error_cells' => [], 'error_cell_refs' => []];
+            $cells = [];
+            foreach ($sourceColumns as $col) {
+                $val = $data[$col] ?? '';
+                $cells[] = is_numeric($val) && in_array($col, ['regular_price', 'sale_price', 'prepaid_discount_percent', 'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'estimated_dispatch_days'], true)
+                    ? (float) $val
+                    : trim((string) $val);
+            }
+            $status = (string) ($qc['qc_status'] ?? 'ERROR');
+            $errorCellRefs = is_array($qc['error_cell_refs'] ?? null) ? $qc['error_cell_refs'] : [];
+            $cells[] = $status;
+            $cells[] = $status === 'ERROR' && ! empty($errorCellRefs) ? implode(', ', $errorCellRefs) : 'NONE';
+            $cells[] = implode(' | ', $qc['errors'] ?? []);
+            $sheetRows[] = $cells;
+            $errorCellsByRow[$idx] = is_array($qc['error_cells'] ?? null) ? $qc['error_cells'] : [];
+        }
+
+        return $this->xlsxService->generateWorkbookBinary($headers, $sheetRows, [
+            'sheet_name' => 'QC Error Report',
+            'error_cells_by_row' => $errorCellsByRow,
+        ]);
+    }
+
+    protected function normalizeProductImageUrl(?string $raw): ?string
+    {
+        $val = trim((string) $raw);
+        if ($val === '' || str_contains($val, '..')) {
+            return null;
+        }
+        if (str_starts_with($val, 'http://') || str_starts_with($val, 'https://')) {
+            return filter_var($val, FILTER_VALIDATE_URL) ? $val : null;
+        }
+        if (str_starts_with($val, '/storage/')) {
+            return $val;
+        }
+        if (str_starts_with($val, 'storage/')) {
+            return '/' . $val;
+        }
+
+        return null;
     }
 
     protected function validateVariantPriceAdjustments(float $basePrice, array $variants): ?string

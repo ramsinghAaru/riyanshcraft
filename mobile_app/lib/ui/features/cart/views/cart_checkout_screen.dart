@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../data/services/cashfree_checkout_service.dart';
+import '../../../../domain/models/commerce_models.dart';
 import '../../../core/app_state.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/brand_app_bar.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../account/views/invoice_sheet.dart';
 import '../view_models/cart_view_model.dart';
 
 class CartCheckoutScreen extends StatefulWidget {
@@ -311,6 +313,23 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
               icon: const Icon(Icons.local_shipping_outlined),
               label: const Text('Track Workshop Dispatch'),
             ),
+            if (((_placedOrder!['invoices'] as List<dynamic>?) ?? const []).isNotEmpty) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final parsedOrder = CustomerOrder.fromJson(_placedOrder!);
+                  if (parsedOrder.invoices.isNotEmpty) {
+                    showOrderInvoiceSheet(
+                      context,
+                      order: parsedOrder,
+                      invoice: parsedOrder.invoices.first,
+                    );
+                  }
+                },
+                icon: const Icon(Icons.receipt_long_rounded),
+                label: const Text('View GST Tax Invoice'),
+              ),
+            ],
             const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: () {

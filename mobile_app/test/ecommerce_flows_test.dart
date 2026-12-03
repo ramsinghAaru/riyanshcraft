@@ -39,6 +39,7 @@ class _FakeBackendState {
   int reorderCalls = 0;
   String vendorOrderStatus = 'pending';
   int vendorCreatedProducts = 1;
+  List<String> vendorImageUrlsSent = [];
 }
 
 AppState _createTestAppState(_FakeBackendState state, AppUser user) {
@@ -215,8 +216,33 @@ AppState _createTestAppState(_FakeBackendState state, AppUser user) {
           'order': {
             'id': 901,
             'order_number': 'RL-ORD-2026-901',
-            'grand_total': 1139.05,
+            'order_status': 'confirmed',
+            'payment_status': 'paid',
             'payment_method': 'cashfree',
+            'grand_total': 1139.05,
+            'invoices': [
+              {
+                'id': 501,
+                'invoice_number': 'INV-ORD-202612-00901',
+                'issuer_name': 'RIYANSH LIVING - Riyansh Craft Studio',
+                'billing_name': 'Aarav Mehta',
+                'subtotal': 1199,
+                'discount_amount': 59.95,
+                'tax_amount': 54.24,
+                'total_amount': 1139.05,
+                'line_items': [
+                  {
+                    'description': 'Solid Sheesham Desk Stand (Natural Wax)',
+                    'hsn_code': '4420',
+                    'quantity': 1,
+                    'taxable_value': 1084.81,
+                    'gst_percent': 5,
+                    'gst_amount': 54.24,
+                    'total': 1139.05,
+                  },
+                ],
+              },
+            ],
           },
         }),
         201,
@@ -230,17 +256,45 @@ AppState _createTestAppState(_FakeBackendState state, AppUser user) {
             {
               'id': 901,
               'order_number': 'RL-ORD-2026-901',
-              'order_status': 'confirmed',
+              'order_status': 'shipped',
               'payment_status': 'paid',
               'payment_method': 'cashfree',
               'grand_total': 1139.05,
               'shipping_total': 0,
+              'invoices': [
+                {
+                  'id': 501,
+                  'invoice_number': 'INV-ORD-202612-00901',
+                  'issuer_name': 'RIYANSH LIVING - Riyansh Craft Studio',
+                  'billing_name': 'Aarav Mehta',
+                  'subtotal': 1199,
+                  'discount_amount': 59.95,
+                  'tax_amount': 54.24,
+                  'total_amount': 1139.05,
+                  'line_items': [
+                    {
+                      'description': 'Solid Sheesham Desk Stand (Natural Wax)',
+                      'hsn_code': '4420',
+                      'quantity': 1,
+                      'taxable_value': 1084.81,
+                      'gst_percent': 5,
+                      'gst_amount': 54.24,
+                      'total': 1139.05,
+                    },
+                  ],
+                },
+              ],
               'vendor_orders': [
                 {
                   'id': 77,
                   'sub_order_number': 'RL-SUB-77',
-                  'status': 'confirmed',
+                  'status': 'shipped',
                   'shop': {'name': 'Jodhpur Woodcraft Atelier'},
+                  'shipment': {
+                    'courier_name': 'Shiprocket',
+                    'tracking_number': 'SR-AWB-901',
+                    'status': 'in_transit',
+                  },
                   'items': [
                     {
                       'id': 1,
@@ -327,6 +381,12 @@ AppState _createTestAppState(_FakeBackendState state, AppUser user) {
 
     if (path.endsWith('/vendor/products') && req.method == 'POST') {
       state.vendorCreatedProducts++;
+      try {
+        final decoded = jsonDecode(req.body) as Map<String, dynamic>;
+        state.vendorImageUrlsSent = ((decoded['image_urls'] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList();
+      } catch (_) {}
       return http.Response(
         jsonEncode({
           'product': {
@@ -525,18 +585,32 @@ void main() {
     expect(state.orderPlaced, isTrue);
     expect(find.text('Order Confirmed with Reverence'), findsOneWidget);
     expect(find.text('RL-ORD-2026-901'), findsOneWidget);
+    expect(find.text('View GST Tax Invoice'), findsOneWidget);
 
-    // 4. Account Orders History displays order stages & Reorder ("Buy Again") flow
+    // 4. Account Orders History displays shipping AWB, Tax Invoice sheet & Reorder ("Buy Again") flow
     await tester.pumpWidget(_wrapWithRouter(appState, initialLocation: '/account'));
     await tester.pumpAndSettle();
     final accScroll = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
     await tester.scrollUntilVisible(find.text('Order History & Heirlooms'), 250, scrollable: accScroll);
     expect(find.text('Order History & Heirlooms'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Buy Again'), 250, scrollable: accScroll);
+    await tester.scrollUntilVisible(find.text('Tax Invoice'), 250, scrollable: accScroll);
     await tester.drag(accScroll, const Offset(0, -160));
-    ScaffoldMessenger.of(tester.element(find.text('Buy Again'))).clearSnackBars();
     await tester.pumpAndSettle();
     expect(find.text('RL-ORD-2026-901'), findsOneWidget);
+    expect(find.textContaining('SR-AWB-901'), findsOneWidget);
+
+    ScaffoldMessenger.of(tester.element(find.text('Tax Invoice'))).clearSnackBars();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tax Invoice'));
+    await tester.pumpAndSettle();
+    expect(find.text('TAX INVOICE'), findsOneWidget);
+    expect(find.text('INV-ORD-202612-00901'), findsOneWidget);
+    expect(find.textContaining('HSN 4420'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    ScaffoldMessenger.of(tester.element(find.text('Buy Again'))).clearSnackBars();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Buy Again'));
     await tester.pumpAndSettle();
     expect(state.reorderCalls, 1);
@@ -589,14 +663,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Solid Sheesham Desk Stand'), findsOneWidget);
 
-    // Open Add Craft Product modal and submit
+    // Open Add Craft Product 2-step flow: Step 1 (Category + Front Image URL) -> Step 2 (Product Form)
     await tester.tap(find.textContaining('Add New Product'));
     await tester.pumpAndSettle();
+    expect(find.text('Add Craft Product • Front Photo'), findsOneWidget);
+    await tester.tap(find.text('Image URL(s)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Front Image URL'),
+      'https://riyanshliving.in/images/coaster-front.jpg',
+    );
+    await tester.tap(find.text('Open Add Product Form'));
+    await tester.pumpAndSettle();
+
     expect(find.text('Add Craft Product'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'SKU *'), 'VND-99');
+    expect(find.text('1 front image(s) attached'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Client SKU (Duplicates Allowed)'), 'VND-99');
     await tester.enterText(find.widgetWithText(TextField, 'Product Title *'), 'Teak Tea Coaster Set');
     await tester.tap(find.text('Save Product'));
     await tester.pumpAndSettle();
     expect(state.vendorCreatedProducts, 2);
+    expect(state.vendorImageUrlsSent, ['https://riyanshliving.in/images/coaster-front.jpg']);
   });
 }

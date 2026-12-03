@@ -84,38 +84,96 @@ class PlatformSetting extends Model
         );
     }
 
+    public static function designPresets(): array
+    {
+        return [
+            'emerald_walnut' => [
+                'label' => 'Emerald & Heritage Walnut',
+                'description' => 'Signature deep forest emerald with warm walnut gold accents & ivory canvas.',
+                'theme_primary_color' => '#10271D',
+                'theme_accent_color' => '#765438',
+                'theme_canvas_color' => '#FCF9F8',
+                'theme_surface_color' => '#FFFFFF',
+                'theme_header_style' => 'ivory',
+            ],
+            'obsidian_gold' => [
+                'label' => 'Obsidian Noir & Antique Gold',
+                'description' => 'High-contrast dark luxury chrome tailored for gold or metallic logos.',
+                'theme_primary_color' => '#18181B',
+                'theme_accent_color' => '#B45309',
+                'theme_canvas_color' => '#FAF8F5',
+                'theme_surface_color' => '#FFFFFF',
+                'theme_header_style' => 'dark',
+            ],
+            'royal_indigo' => [
+                'label' => 'Royal Indigo & Burnished Brass',
+                'description' => 'Refined Jaipur sapphire indigo paired with warm burnished brass & crisp alabaster.',
+                'theme_primary_color' => '#1E1B4B',
+                'theme_accent_color' => '#9A6B2F',
+                'theme_canvas_color' => '#F8FAFC',
+                'theme_surface_color' => '#FFFFFF',
+                'theme_header_style' => 'ivory',
+            ],
+            'rosewood_linen' => [
+                'label' => 'Rosewood Burgundy & Terracotta',
+                'description' => 'Warm boutique burgundy & terracotta copper styling for artisanal lifestyle brands.',
+                'theme_primary_color' => '#4A1D24',
+                'theme_accent_color' => '#8C5338',
+                'theme_canvas_color' => '#FDF8F6',
+                'theme_surface_color' => '#FFFFFF',
+                'theme_header_style' => 'ivory',
+            ],
+            'midnight_emerald' => [
+                'label' => 'Midnight Slate & Jade',
+                'description' => 'Modern dark header with slate navy anchors & contemporary jade highlights.',
+                'theme_primary_color' => '#0F172A',
+                'theme_accent_color' => '#047857',
+                'theme_canvas_color' => '#F8FAFC',
+                'theme_surface_color' => '#FFFFFF',
+                'theme_header_style' => 'dark',
+            ],
+        ];
+    }
+
     public static function siteContentSchema(): array
     {
         return [
-            // Brand & Header
+            // Brand, Logo, Design Theme & Header
             'marketplace_name' => ['group' => 'brand', 'type' => 'string', 'label' => 'Website Brand Name', 'default' => 'RIYANSH LIVING'],
-            'header_brand_subtitle' => ['group' => 'brand', 'type' => 'string', 'label' => 'Header Brand Subtitle', 'default' => 'Handmade Indian Atelier'],
-            'tagline' => ['group' => 'brand', 'type' => 'string', 'label' => 'Default Top Utility Tagline', 'default' => 'HOME DECOR • WOODEN CRAFTS • HANDMADE — DIRECT ARTISAN MARKETPLACE'],
-            'search_placeholder' => ['group' => 'brand', 'type' => 'string', 'label' => 'Header Search Placeholder', 'default' => 'Search heirloom woodwork, macrame tapestries, verified artisans...'],
+            'header_brand_subtitle' => ['group' => 'brand', 'type' => 'string', 'label' => 'Header Brand Subtitle', 'default' => 'Curated Premium Living & Craft Marketplace'],
+            'tagline' => ['group' => 'brand', 'type' => 'string', 'label' => 'Default Top Utility Tagline', 'default' => 'HOME DECOR • ARTISAN CRAFTS • PREMIUM LIFESTYLE — MULTI-CATEGORY MARKETPLACE'],
+            'search_placeholder' => ['group' => 'brand', 'type' => 'string', 'label' => 'Header Search Placeholder', 'default' => 'Search luxury home decor, woodwork, brassware, ceramics, gifts & sellers...'],
+            'brand_logo_url' => ['group' => 'brand', 'type' => 'string', 'label' => 'Website Logo Path / URL', 'default' => '/images/riyansh-logo.png'],
+            'design_preset' => ['group' => 'brand', 'type' => 'string', 'label' => 'Active Storefront Design Theme Preset', 'default' => 'emerald_walnut'],
+            'theme_header_style' => ['group' => 'brand', 'type' => 'string', 'label' => 'Header Visual Mode (ivory / dark / glass)', 'default' => 'ivory'],
+            'theme_primary_color' => ['group' => 'brand', 'type' => 'string', 'label' => 'Primary Brand Theme Color (Hex)', 'default' => '#10271D'],
+            'theme_accent_color' => ['group' => 'brand', 'type' => 'string', 'label' => 'Secondary Accent Color (Hex)', 'default' => '#765438'],
+            'theme_canvas_color' => ['group' => 'brand', 'type' => 'string', 'label' => 'Page Canvas Background Color (Hex)', 'default' => '#FCF9F8'],
+            'theme_surface_color' => ['group' => 'brand', 'type' => 'string', 'label' => 'Card Surface Background Color (Hex)', 'default' => '#FFFFFF'],
 
             // Home Page Content
-            'home_hero_heading' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Hero Main Headline', 'default' => 'Discover Handmade Living'],
-            'home_provenance_label' => ['group' => 'home', 'type' => 'string', 'label' => 'Hero Showcase Card Eyebrow', 'default' => 'Craft Provenance'],
-            'home_provenance_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Hero Showcase Card Title', 'default' => 'Solid Sheesham & 4mm Cotton Cord'],
-            'home_categories_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Categories Eyebrow', 'default' => 'Material Specialties'],
-            'home_categories_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Categories Heading', 'default' => 'Curated Craft Categories'],
-            'home_categories_desc' => ['group' => 'home', 'type' => 'textarea', 'label' => 'Home Categories Subtext', 'default' => 'Explore artisanal lineages classified by raw medium, wood grain character, and traditional macrame knotting techniques.'],
-            'home_products_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Products Eyebrow', 'default' => 'Handcrafted Catalogue'],
-            'home_products_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Products Heading', 'default' => 'Connoisseur Collections'],
-            'home_shops_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Shops Eyebrow', 'default' => 'Independent Creator Ateliers'],
-            'home_shops_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Shops Heading', 'default' => "Directly from India's Master Artisans"],
-            'home_cta_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Vendor CTA Eyebrow', 'default' => 'Are you an Indian Artisan or Craft Studio?'],
-            'home_cta_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Vendor CTA Heading', 'default' => 'Open Your Digital Atelier on RIYANSH LIVING'],
-            'home_cta_desc' => ['group' => 'home', 'type' => 'textarea', 'label' => 'Vendor CTA Description', 'default' => 'Access pan-India patrons with an independent shop URL, bulk catalog upload, courier shipment tracking, and zero subscription fee — pay only a transparent Platform Charge per sale.'],
-            'home_manifesto_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Manifesto Eyebrow', 'default' => 'Our Living Craft Manifesto'],
-            'home_manifesto_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Manifesto Heading', 'default' => 'Honoring the Spirit of Hand-Turned Wood & Loom'],
-            'home_manifesto_desc' => ['group' => 'home', 'type' => 'textarea', 'label' => 'Manifesto Description', 'default' => 'In an era of mass-manufactured particle board, RIYANSH LIVING preserves authentic Indian artisanry. Every wood organizer and 4mm cotton macrame piece is crafted cleanly for durable daily living.'],
+            'home_hero_heading' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Hero Main Headline', 'default' => 'Curated Luxury for Mindful Modern Living'],
+            'home_provenance_label' => ['group' => 'home', 'type' => 'string', 'label' => 'Hero Showcase Card Eyebrow', 'default' => 'Multi-Category Provenance'],
+            'home_provenance_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Hero Showcase Card Title', 'default' => 'Woodcraft, Brassware, Ceramics, Textiles & Signature Decor'],
+            'home_categories_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Categories Eyebrow', 'default' => 'All Craft & Lifestyle Departments'],
+            'home_categories_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Categories Heading', 'default' => 'Explore Curated Product Categories'],
+            'home_categories_desc' => ['group' => 'home', 'type' => 'textarea', 'label' => 'Home Categories Subtext', 'default' => 'Discover fine home decor, handcrafted timber accents, hammered brassware, studio ceramics, woven textiles, festive gifting, and expanding boutique categories from verified sellers.'],
+            'home_products_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Products Eyebrow', 'default' => 'Signature Collections'],
+            'home_products_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Products Heading', 'default' => 'Featured & Premium Creations'],
+            'home_shops_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Shops Eyebrow', 'default' => 'Independent Sellers & Curated Studios'],
+            'home_shops_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Shops Heading', 'default' => 'Premium Makers & Multi-Category Brands Across India'],
+            'home_cta_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Vendor CTA Eyebrow', 'default' => 'Grow Your Brand Across Multiple Product Categories'],
+            'home_cta_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Vendor CTA Heading', 'default' => 'Launch Your Store & Sell Premium Products on RIYANSH LIVING'],
+            'home_cta_desc' => ['group' => 'home', 'type' => 'textarea', 'label' => 'Vendor CTA Description', 'default' => 'Sell home decor, wooden crafts, ceramics, brassware, textiles, gifting, or new lifestyle categories nationwide — with ₹0 subscription fee, instant Excel bulk QC upload, 4×6 courier labels, and direct Bank Transfer settlements.'],
+            'home_manifesto_eyebrow' => ['group' => 'home', 'type' => 'string', 'label' => 'Manifesto Eyebrow', 'default' => 'Our Multi-Category Quality Charter'],
+            'home_manifesto_title' => ['group' => 'home', 'type' => 'string', 'label' => 'Manifesto Heading', 'default' => 'Built for Heirloom Craft Today & New Lifestyle Categories Tomorrow'],
+            'home_manifesto_desc' => ['group' => 'home', 'type' => 'textarea', 'label' => 'Manifesto Description', 'default' => 'RIYANSH LIVING brings verified sellers from diverse craft, decor, wellness, and boutique lifestyle disciplines under one roof — pairing museum-grade finish with all-inclusive customer pricing.'],
 
             // Footer & Gazette
-            'gazette_eyebrow' => ['group' => 'footer', 'type' => 'string', 'label' => 'Newsletter Gazette Eyebrow', 'default' => 'The Artisanal Gazette'],
-            'gazette_title' => ['group' => 'footer', 'type' => 'string', 'label' => 'Newsletter Gazette Heading', 'default' => 'Subscribe to slow crafted dispatches'],
-            'gazette_description' => ['group' => 'footer', 'type' => 'textarea', 'label' => 'Newsletter Gazette Subtext', 'default' => 'Receive seasonal curation notes, artisan studio releases, and handcrafted decor stories from verified Indian ateliers.'],
-            'footer_about' => ['group' => 'footer', 'type' => 'textarea', 'label' => 'Footer About Marketplace Copy', 'default' => 'Curating heirloom artisanal artifacts, turned wood masterpieces, and mindful macrame accents directly from independent Indian ateliers.'],
+            'gazette_eyebrow' => ['group' => 'footer', 'type' => 'string', 'label' => 'Newsletter Gazette Eyebrow', 'default' => 'The Signature Edit'],
+            'gazette_title' => ['group' => 'footer', 'type' => 'string', 'label' => 'Newsletter Gazette Heading', 'default' => 'Subscribe for new category launches & limited releases'],
+            'gazette_description' => ['group' => 'footer', 'type' => 'textarea', 'label' => 'Newsletter Gazette Subtext', 'default' => 'Receive curated collection drops, multi-category seller spotlights, and seasonal offers from verified Indian ateliers & brands.'],
+            'footer_about' => ['group' => 'footer', 'type' => 'textarea', 'label' => 'Footer About Marketplace Copy', 'default' => 'A curated multi-category marketplace showcasing premium home decor, heirloom woodcraft, brassware, ceramics, textiles, and boutique lifestyle essentials from verified Indian sellers.'],
             'footer_legal_badge' => ['group' => 'footer', 'type' => 'string', 'label' => 'Bottom Legal Compliance Badge Line', 'default' => 'Consumer Protection (E-Commerce) Rules, 2020 • DPDP Act, 2023 • Made in India • IST'],
 
             // Shipping & Commerce
@@ -136,9 +194,9 @@ class PlatformSetting extends Model
             'support_hours' => ['group' => 'commerce', 'type' => 'string', 'label' => 'Help Desk Working Hours', 'default' => 'Mon–Sat • 10:00 AM – 7:00 PM IST'],
 
             // SEO Defaults
-            'seo_default_title' => ['group' => 'seo', 'type' => 'string', 'label' => 'Global Default SEO Title', 'default' => 'RIYANSH LIVING — Handcrafted Indian Wooden Decor & Macrame Marketplace'],
-            'seo_default_description' => ['group' => 'seo', 'type' => 'textarea', 'label' => 'Global Default SEO Meta Description', 'default' => 'Discover authentic solid wood crafts, 4mm cotton macrame decor, and verified independent Indian artisan studios on RIYANSH LIVING.'],
-            'seo_default_keywords' => ['group' => 'seo', 'type' => 'string', 'label' => 'Global Default SEO Keywords', 'default' => 'handmade wooden crafts, macrame wall hanging, Indian home decor, artisan marketplace, Riyansh Living'],
+            'seo_default_title' => ['group' => 'seo', 'type' => 'string', 'label' => 'Global Default SEO Title', 'default' => 'RIYANSH LIVING — Premium Home Decor, Crafts & Multi-Category Marketplace'],
+            'seo_default_description' => ['group' => 'seo', 'type' => 'textarea', 'label' => 'Global Default SEO Meta Description', 'default' => 'Shop luxury home decor, solid wood crafts, macrame textiles, ceramics, brassware, and curated lifestyle products from verified sellers across India on RIYANSH LIVING.'],
+            'seo_default_keywords' => ['group' => 'seo', 'type' => 'string', 'label' => 'Global Default SEO Keywords', 'default' => 'premium home decor, multi-category artisan marketplace, handcrafted woodwork, brass decor, ceramics, luxury gifts, Riyansh Living'],
 
             // Govt Compliance & Grievance Officer
             'owner_company' => ['group' => 'compliance', 'type' => 'string', 'label' => 'Legal Owner Company', 'default' => 'RIYANSH TECH SOLUTIONS'],
@@ -161,7 +219,7 @@ class PlatformSetting extends Model
         foreach ([
             'secret', 'token', 'password', 'api_key', 'webhook',
             'shiprocket_', 'xpressbees_', 'shadowfax_', 'storage_s3_',
-            'aws_', 'gemini', 'oauth', 'cashfree_', 'ollama_',
+            'aws_', 'gemini', 'oauth', 'cashfree_', 'ollama_', 'smtp_', 'mail_pass',
         ] as $needle) {
             if (str_contains($k, $needle)) {
                 return true;
