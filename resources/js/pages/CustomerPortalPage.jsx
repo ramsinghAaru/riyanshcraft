@@ -133,6 +133,8 @@ export default function CustomerPortalPage() {
     const [newAddr, setNewAddr] = useState({ label: 'Home', recipient_name: '', phone: '', address_line_1: '', city: '', state: '', pincode: '', is_default: true });
     const [profileForm, setProfileForm] = useState({ name: '', phone: '', city: '', state: '', pincode: '' });
     const [pwdForm, setPwdForm] = useState({ current_password: '', password: '', password_confirmation: '' });
+    const [deleteForm, setDeleteForm] = useState({ current_password: '', reason: '' });
+    const [deletingAccount, setDeletingAccount] = useState(false);
     const [invoiceModal, setInvoiceModal] = useState(null);
     const [ticketForm, setTicketForm] = useState({ subject: '', message: '' });
     const [returnTargetId, setReturnTargetId] = useState(null);
@@ -912,6 +914,59 @@ export default function CustomerPortalPage() {
                                         Sign Out All Devices
                                     </button>
                                 </div>
+                            </form>
+
+                            <form
+                                onSubmit={async (e) => {
+                                    e.preventDefault();
+                                    if (!deleteForm.current_password) return;
+                                    if (!window.confirm('Are you sure you want to permanently delete your account and profile? This action cannot be undone.')) {
+                                        return;
+                                    }
+                                    setDeletingAccount(true);
+                                    try {
+                                        const res = await api.post('/auth/delete-account', deleteForm);
+                                        localStorage.removeItem('rl_token');
+                                        await refreshMe();
+                                        notify(res.data?.message || 'Your account has been deleted.');
+                                        navigate('/login');
+                                    } catch (err) {
+                                        notify(err.response?.data?.message || 'Unable to delete account.', 'error');
+                                    } finally {
+                                        setDeletingAccount(false);
+                                    }
+                                }}
+                                className="rounded-2xl border border-rose-200 bg-rose-50/50 p-6 space-y-4"
+                            >
+                                <div>
+                                    <h2 className="font-serif text-xl font-semibold text-rose-900">Delete Account &amp; Profile</h2>
+                                    <p className="text-xs text-rose-700 mt-0.5">
+                                        Close your customer profile permanently, remove saved wishlist/bag items, and sign out from all devices. Enter your current password to confirm.
+                                    </p>
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                    <input
+                                        required
+                                        type="password"
+                                        placeholder="Confirm Current Password *"
+                                        value={deleteForm.current_password}
+                                        onChange={(e) => setDeleteForm({ ...deleteForm, current_password: e.target.value })}
+                                        className="rounded-lg border border-rose-200 bg-white px-3 py-2"
+                                    />
+                                    <input
+                                        placeholder="Reason for leaving (optional)"
+                                        value={deleteForm.reason}
+                                        onChange={(e) => setDeleteForm({ ...deleteForm, reason: e.target.value })}
+                                        className="rounded-lg border border-rose-200 bg-white px-3 py-2"
+                                    />
+                                </div>
+                                <button
+                                    type="submit"
+                                    disabled={deletingAccount}
+                                    className="rounded-lg bg-rose-700 text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-rose-800 disabled:opacity-60"
+                                >
+                                    {deletingAccount ? 'Deleting Account...' : 'Delete My Account & Profile'}
+                                </button>
                             </form>
                         </div>
                     )}

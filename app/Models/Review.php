@@ -17,6 +17,11 @@ class Review extends Model
         'comment',
         'is_verified_purchase',
         'is_approved',
+        'vendor_reply',
+        'vendor_replied_at',
+        'admin_note',
+        'moderated_by',
+        'moderated_at',
     ];
 
     protected function casts(): array
@@ -24,6 +29,8 @@ class Review extends Model
         return [
             'is_verified_purchase' => 'boolean',
             'is_approved' => 'boolean',
+            'vendor_replied_at' => 'datetime',
+            'moderated_at' => 'datetime',
         ];
     }
 

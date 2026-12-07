@@ -150,6 +150,8 @@ class PlatformSetting extends Model
             'theme_accent_color' => ['group' => 'brand', 'type' => 'string', 'label' => 'Secondary Accent Color (Hex)', 'default' => '#765438'],
             'theme_canvas_color' => ['group' => 'brand', 'type' => 'string', 'label' => 'Page Canvas Background Color (Hex)', 'default' => '#FCF9F8'],
             'theme_surface_color' => ['group' => 'brand', 'type' => 'string', 'label' => 'Card Surface Background Color (Hex)', 'default' => '#FFFFFF'],
+            'android_app_url' => ['group' => 'brand', 'type' => 'string', 'label' => 'Android App APK / Play Store Download URL', 'default' => '/downloads/riyanshliving-live.apk'],
+            'ios_app_url' => ['group' => 'brand', 'type' => 'string', 'label' => 'iOS App / TestFlight / App Store Download URL', 'default' => '/download-app?os=ios'],
 
             // Home Page Content
             'home_hero_heading' => ['group' => 'home', 'type' => 'string', 'label' => 'Home Hero Main Headline', 'default' => 'Curated Luxury for Mindful Modern Living'],

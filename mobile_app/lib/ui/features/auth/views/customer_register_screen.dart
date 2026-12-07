@@ -169,13 +169,13 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
                       children: [
                         const Text('I am 18+ and agree to the ', style: TextStyle(fontSize: 12)),
                         InkWell(
-                          onTap: () => context.push('/pages/terms-conditions'),
-                          child: const Text('Terms & Conditions', style: TextStyle(fontSize: 12, decoration: TextDecoration.underline, fontWeight: FontWeight.w600)),
-                        ),
-                        const Text(' and ', style: TextStyle(fontSize: 12)),
-                        InkWell(
                           onTap: () => context.push('/pages/privacy-policy'),
                           child: const Text('DPDP Privacy Policy', style: TextStyle(fontSize: 12, decoration: TextDecoration.underline, fontWeight: FontWeight.w600)),
+                        ),
+                        const Text(' & ', style: TextStyle(fontSize: 12)),
+                        InkWell(
+                          onTap: () => context.push('/pages/grievance-compliance'),
+                          child: const Text('Marketplace Guidelines', style: TextStyle(fontSize: 12, decoration: TextDecoration.underline, fontWeight: FontWeight.w600)),
                         ),
                       ],
                     ),

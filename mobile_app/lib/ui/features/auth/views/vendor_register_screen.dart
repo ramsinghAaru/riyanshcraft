@@ -265,13 +265,13 @@ class _VendorRegisterScreenState extends State<VendorRegisterScreen> {
                       children: [
                         const Text('I confirm 18+ age and agree to ', style: TextStyle(fontSize: 12)),
                         InkWell(
-                          onTap: () => context.push('/pages/terms-conditions'),
-                          child: const Text('Terms & Conditions', style: TextStyle(fontSize: 12, decoration: TextDecoration.underline, fontWeight: FontWeight.w600)),
+                          onTap: () => context.push('/pages/privacy-policy'),
+                          child: const Text('DPDP Privacy Policy', style: TextStyle(fontSize: 12, decoration: TextDecoration.underline, fontWeight: FontWeight.w600)),
                         ),
                         const Text(' & ', style: TextStyle(fontSize: 12)),
                         InkWell(
-                          onTap: () => context.push('/pages/privacy-policy'),
-                          child: const Text('DPDP Privacy Policy', style: TextStyle(fontSize: 12, decoration: TextDecoration.underline, fontWeight: FontWeight.w600)),
+                          onTap: () => context.push('/pages/grievance-compliance'),
+                          child: const Text('Marketplace Guidelines', style: TextStyle(fontSize: 12, decoration: TextDecoration.underline, fontWeight: FontWeight.w600)),
                         ),
                       ],
                     ),

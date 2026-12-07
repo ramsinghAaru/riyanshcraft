@@ -59,6 +59,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/marketplace/cod-risk-check', [MarketplaceController::class, 'codRiskCheck']);
         Route::post('/marketplace/track-order', [MarketplaceController::class, 'trackOrder']);
         Route::post('/marketplace/newsletter', [MarketplaceController::class, 'subscribeNewsletter']);
+        Route::post('/marketplace/products/{id}/view', [MarketplaceController::class, 'recordProductView']);
+        Route::post('/marketplace/shops/{id}/view', [MarketplaceController::class, 'recordShopView']);
     });
     Route::post('/marketplace/cod-otp', [MarketplaceController::class, 'sendCodOtp'])->middleware('throttle:api-auth-otp');
     Route::post('/marketplace/guest-checkout', [MarketplaceController::class, 'guestCheckout'])->middleware('throttle:api-guest-checkout');
@@ -82,6 +84,8 @@ Route::prefix('v1')->group(function () {
             Route::post('/auth/logout-all', [AuthController::class, 'logoutAll']);
             Route::put('/auth/profile', [AuthController::class, 'updateProfile']);
             Route::post('/auth/change-password', [AuthController::class, 'changePassword'])->middleware('throttle:api-auth-otp');
+            Route::post('/auth/delete-account', [AuthController::class, 'deleteAccount'])->middleware('throttle:api-auth-otp');
+            Route::delete('/auth/account', [AuthController::class, 'deleteAccount'])->middleware('throttle:api-auth-otp');
             Route::post('/auth/verify-contact', [AuthController::class, 'verifyContact'])->middleware('throttle:api-auth-otp');
 
             // Shared secure KYC download (owner vendor or super_admin enforced inside controller)
@@ -115,6 +119,8 @@ Route::prefix('v1')->group(function () {
                 Route::post('/orders/{id}/cancel', [CustomerController::class, 'cancelOrder']);
                 Route::post('/orders/{vendorOrderId}/return-request', [CustomerController::class, 'requestReturn']);
                 Route::post('/products/{productId}/reviews', [CustomerController::class, 'submitReview']);
+                Route::post('/shops/{shopId}/like', [CustomerController::class, 'toggleShopLike']);
+                Route::post('/shops/{shopId}/reviews', [CustomerController::class, 'submitShopReview']);
                 Route::post('/support', [CustomerController::class, 'createSupportTicket']);
             });
 
@@ -127,6 +133,8 @@ Route::prefix('v1')->group(function () {
         // Vendor Routes
         Route::middleware(['role:vendor', 'throttle:api-vendor'])->prefix('vendor')->group(function () {
             Route::get('/dashboard', [VendorDashboardController::class, 'overview']);
+            Route::get('/analytics', [VendorDashboardController::class, 'analytics']);
+            Route::post('/reviews/{id}/reply', [VendorDashboardController::class, 'replyToReview']);
             Route::put('/profile', [VendorDashboardController::class, 'updateProfile']);
             Route::get('/kyc', [VendorDashboardController::class, 'kycDocuments']);
             Route::post('/kyc', [VendorDashboardController::class, 'uploadKycDocument'])->middleware('throttle:api-vendor-heavy');
@@ -216,6 +224,10 @@ Route::prefix('v1')->group(function () {
             Route::get('/shops', [AdminController::class, 'shops']);
             Route::post('/shops/{id}/suspend', [AdminController::class, 'suspendShop']);
             Route::post('/shops/{id}/reactivate', [AdminController::class, 'reactivateShop']);
+
+            Route::get('/reviews', [AdminController::class, 'reviews']);
+            Route::post('/reviews/{id}/moderate', [AdminController::class, 'moderateReview']);
+            Route::delete('/reviews/{id}', [AdminController::class, 'deleteReview']);
 
             Route::get('/payments', [AdminController::class, 'payments']);
 

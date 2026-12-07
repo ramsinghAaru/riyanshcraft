@@ -153,6 +153,51 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> updateProfile({
+    required String name,
+    required String phone,
+    String? city,
+    String? state,
+    String? pincode,
+  }) async {
+    _user = await authRepo.updateProfile(
+      name: name,
+      phone: phone,
+      city: city,
+      state: state,
+      pincode: pincode,
+    );
+    notifyListeners();
+  }
+
+  Future<String> changePassword({
+    required String currentPassword,
+    required String password,
+    required String passwordConfirmation,
+  }) {
+    return authRepo.changePassword(
+      currentPassword: currentPassword,
+      password: password,
+      passwordConfirmation: passwordConfirmation,
+    );
+  }
+
+  Future<String> deleteAccount({
+    required String currentPassword,
+    String? reason,
+  }) async {
+    final message = await authRepo.deleteAccount(
+      currentPassword: currentPassword,
+      reason: reason,
+    );
+    _user = null;
+    _cart = const CartSummary();
+    _wishlistItems = const [];
+    _wishlistIds = <int>{};
+    notifyListeners();
+    return message;
+  }
+
   Future<void> logout({bool allDevices = false}) async {
     await authRepo.logout(allDevices: allDevices);
     _user = null;

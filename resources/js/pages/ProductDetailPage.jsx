@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
     AlertTriangle,
@@ -6,7 +6,9 @@ import {
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
+    Eye,
     Heart,
+    MessageSquare,
     PlayCircle,
     RotateCcw,
     ShieldCheck,
@@ -46,7 +48,9 @@ export default function ProductDetailPage() {
     const [qty, setQty] = useState(1);
     const [customNote, setCustomNote] = useState('');
     const [reviewRating, setReviewRating] = useState(5);
+    const [reviewTitle, setReviewTitle] = useState('');
     const [reviewComment, setReviewComment] = useState('');
+    const viewedProductIdRef = useRef(null);
 
     // Image Zoom states (hover lens + fullscreen lightbox modal)
     const [hoverZoom, setHoverZoom] = useState(false);
@@ -65,6 +69,17 @@ export default function ProductDetailPage() {
                 setBundleSelectedIds(bItems.map((b) => b.id));
                 if (p) {
                     recordRecentlyViewed(p);
+                    if (viewedProductIdRef.current !== p.id) {
+                        viewedProductIdRef.current = p.id;
+                        api.post(`/marketplace/products/${p.id}/view`)
+                            .then((res) => {
+                                const updatedViews = res.data?.views_count;
+                                if (typeof updatedViews === 'number') {
+                                    setProduct((curr) => (curr && curr.id === p.id ? { ...curr, views_count: updatedViews } : curr));
+                                }
+                            })
+                            .catch(() => {});
+                    }
                 }
                 const firstActiveVariant = (p.variants || []).find((v) => v.is_active !== false);
                 setSelectedVariant(firstActiveVariant?.id || null);
@@ -251,7 +266,13 @@ export default function ProductDetailPage() {
             navigate(`/login?redirect=/products/${slug}`);
             return;
         }
+        const wasLiked = wishlistIds.includes(product.id);
         await toggleWishlist(product.id);
+        setProduct((curr) =>
+            curr
+                ? { ...curr, likes_count: Math.max(0, Number(curr.likes_count || 0) + (wasLiked ? -1 : 1)) }
+                : curr
+        );
     };
 
     const handleReviewSubmit = async (e) => {
@@ -259,9 +280,11 @@ export default function ProductDetailPage() {
         try {
             await api.post(`/customer/products/${product.id}/reviews`, {
                 rating: reviewRating,
+                title: reviewTitle.trim() || null,
                 comment: reviewComment,
             });
             notify('Thank you for your review!');
+            setReviewTitle('');
             setReviewComment('');
             loadProduct();
         } catch (err) {
@@ -486,6 +509,12 @@ export default function ProductDetailPage() {
                             <Star className="w-3 h-3 fill-white" />
                         </span>
                         <span className="text-xs text-[#424844]">{product.rating_count} Verified Ratings</span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#F6F3F2] border border-[#E9DFD0] px-2.5 py-0.5 text-xs font-semibold text-[#10271D]">
+                            <Eye className="w-3.5 h-3.5" /> {Number(product.views_count || 0)} Views
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF0EE] border border-[#BA1A1A]/20 px-2.5 py-0.5 text-xs font-semibold text-[#BA1A1A]">
+                            <Heart className="w-3.5 h-3.5 fill-[#BA1A1A]/20" /> {Number(product.likes_count || 0)} Likes
+                        </span>
                         <span className={`text-xs font-semibold ${isUnavailable ? 'text-[#BA1A1A]' : 'text-[#10271D]'}`}>
                             {isUnavailable ? 'Out of Stock' : `In Stock (${product.stock_quantity} available)`}
                         </span>
@@ -755,7 +784,13 @@ export default function ProductDetailPage() {
 
             {/* Reviews */}
             <section className="artisanal-card rounded-lg p-6 sm:p-8 space-y-6">
-                <h2 className="font-serif text-2xl font-semibold text-[#1B1C1C]">Patron Reviews ({product.reviews?.length || 0})</h2>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="font-serif text-2xl font-semibold text-[#1B1C1C]">Patron Reviews ({product.reviews?.length || 0})</h2>
+                    <div className="flex items-center gap-3 text-xs font-semibold text-[#424844]">
+                        <span className="inline-flex items-center gap-1 text-[#10271D]"><Eye className="w-3.5 h-3.5" /> {Number(product.views_count || 0)} Views</span>
+                        <span className="inline-flex items-center gap-1 text-[#BA1A1A]"><Heart className="w-3.5 h-3.5" /> {Number(product.likes_count || 0)} Likes</span>
+                    </div>
+                </div>
                 {user && (
                     <form onSubmit={handleReviewSubmit} className="grid grid-cols-1 md:grid-cols-12 gap-3 bg-[#FCF9F8] border border-[#E9DFD0] p-4 rounded">
                         <select
@@ -769,10 +804,17 @@ export default function ProductDetailPage() {
                         </select>
                         <input
                             type="text"
+                            value={reviewTitle}
+                            onChange={(e) => setReviewTitle(e.target.value)}
+                            placeholder="Review headline (optional)"
+                            className="md:col-span-3 rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm"
+                        />
+                        <input
+                            type="text"
                             value={reviewComment}
                             onChange={(e) => setReviewComment(e.target.value)}
                             placeholder="Share your experience with this handcrafted piece..."
-                            className="md:col-span-8 rounded border border-[#E9DFD0] bg-white px-4 py-2 text-sm"
+                            className="md:col-span-5 rounded border border-[#E9DFD0] bg-white px-4 py-2 text-sm"
                         />
                         <button type="submit" className="md:col-span-2 rounded bg-[#765438] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider">
                             Post Review
@@ -781,12 +823,25 @@ export default function ProductDetailPage() {
                 )}
                 <div className="space-y-4">
                     {(product.reviews || []).map((rev) => (
-                        <div key={rev.id} className="border-b border-[#F0EDED] pb-4 last:border-0">
-                            <div className="flex items-center justify-between text-xs">
-                                <span className="font-semibold text-[#1B1C1C]">{rev.user?.name || 'Patron'}</span>
+                        <div key={rev.id} className="border-b border-[#F0EDED] pb-4 last:border-0 space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2">
+                                    <span className="font-semibold text-[#1B1C1C]">{rev.user?.name || 'Patron'}</span>
+                                    {rev.is_verified_purchase && (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                            <CheckCircle2 className="w-3 h-3" /> Verified Purchase
+                                        </span>
+                                    )}
+                                </div>
                                 <span className="text-[#10271D] font-semibold">{rev.rating} / 5 ★</span>
                             </div>
-                            <p className="text-sm text-[#424844] mt-1">{rev.comment}</p>
+                            {rev.title && <div className="text-xs font-bold text-[#1B1C1C]">{rev.title}</div>}
+                            <p className="text-sm text-[#424844]">{rev.comment}</p>
+                            {rev.vendor_reply && (
+                                <div className="mt-2 rounded-lg border-l-2 border-[#10271D] bg-[#FAF6F0] px-3.5 py-2 text-xs text-[#10271D]">
+                                    <span className="font-bold">Artisan Reply ({product.shop?.name || 'Atelier'}):</span> {rev.vendor_reply}
+                                </div>
+                            )}
                         </div>
                     ))}
                 </div>

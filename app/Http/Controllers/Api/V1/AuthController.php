@@ -459,6 +459,73 @@ class AuthController extends Controller
         return response()->json(['message' => 'Password updated and other sessions signed out cleanly.']);
     }
 
+    public function deleteAccount(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $user = $request->user();
+        if (! Hash::check($validated['current_password'], $user->password)) {
+            return response()->json(['message' => 'Current password does not match.'], 422);
+        }
+
+        if ($user->hasRole('super_admin')) {
+            return response()->json(['message' => 'Super Admin account cannot be self-deleted.'], 403);
+        }
+
+        $reason = trim((string) ($validated['reason'] ?? '')) ?: 'Account deleted by user';
+
+        DB::transaction(function () use ($user, $reason): void {
+            ActivityLog::record($user->id, 'auth.account_deleted', $user, "Account self-deleted: {$reason}");
+
+            $vendor = $user->vendorProfile()->with('shop')->first();
+            if ($vendor) {
+                $vendor->products()->update(['status' => 'inactive']);
+                if ($vendor->shop) {
+                    $vendor->shop->update([
+                        'status' => 'suspended',
+                        'status_reason' => 'Vendor closed account',
+                    ]);
+                    $vendor->shop->delete();
+                }
+                $archivedVendorEmail = substr("deleted_{$vendor->id}_{$vendor->email}", 0, 145);
+                $archivedMobile = substr("del_{$vendor->id}_" . preg_replace('/\D+/', '', (string) $vendor->mobile_number), 0, 20);
+                $vendor->update([
+                    'approval_status' => 'suspended',
+                    'email' => $archivedVendorEmail,
+                    'mobile_number' => $archivedMobile,
+                ]);
+                $vendor->delete();
+            }
+
+            $cart = $user->cart()->first();
+            if ($cart) {
+                $cart->items()->delete();
+                $cart->delete();
+            }
+            $user->wishlists()->delete();
+            $user->tokens()->delete();
+
+            $archivedEmail = substr("deleted_{$user->id}_{$user->email}", 0, 145);
+            $archivedPhone = $user->phone
+                ? substr("del_{$user->id}_" . preg_replace('/\D+/', '', (string) $user->phone), 0, 20)
+                : null;
+
+            $user->update([
+                'status' => 'deleted',
+                'email' => $archivedEmail,
+                'phone' => $archivedPhone,
+            ]);
+            $user->delete();
+        });
+
+        return response()->json([
+            'message' => 'Your account and profile have been deleted cleanly.',
+        ]);
+    }
+
     public function forgotPassword(Request $request): JsonResponse
     {
         $validated = $request->validate([

@@ -17,9 +17,6 @@ class VendorViewModel extends ChangeNotifier {
   VendorDashboardStats _stats = const VendorDashboardStats();
   VendorDashboardStats get stats => _stats;
 
-  List<CategoryItem> _categories = const [];
-  List<CategoryItem> get categories => _categories;
-
   List<ProductItem> _products = const [];
   List<ProductItem> get products => _products;
 
@@ -35,13 +32,11 @@ class VendorViewModel extends ChangeNotifier {
       _orders = overview.recentOrders;
       if (isApproved) {
         final results = await Future.wait([
-          _repo.fetchCategories(),
           _repo.fetchProducts(),
           _repo.fetchOrders(),
         ]);
-        _categories = results[0] as List<CategoryItem>;
-        _products = results[1] as List<ProductItem>;
-        _orders = results[2] as List<VendorOrderSummary>;
+        _products = results[0] as List<ProductItem>;
+        _orders = results[1] as List<VendorOrderSummary>;
       }
     } finally {
       _loading = false;

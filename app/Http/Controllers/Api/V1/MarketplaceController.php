@@ -20,7 +20,10 @@ use App\Models\Role;
 use App\Models\Shop;
 use App\Models\SupportTicket;
 use App\Models\User;
+use App\Models\Wishlist;
+use App\Models\ShopLike;
 use App\Services\CourierService;
+use App\Services\EngagementService;
 use App\Services\OrderService;
 use App\Services\ShopAccessService;
 use Carbon\Carbon;
@@ -39,7 +42,8 @@ class MarketplaceController extends Controller
     public function __construct(
         protected ShopAccessService $shopAccess,
         protected CourierService $courierService,
-        protected OrderService $orderService
+        protected OrderService $orderService,
+        protected EngagementService $engagement
     ) {}
 
     public function home(): JsonResponse
@@ -48,6 +52,13 @@ class MarketplaceController extends Controller
             ->whereNull('parent_id')
             ->where('is_active', true)
             ->orderBy('sort_order')
+            ->get();
+
+        $allCategories = Category::with('parent:id,name,slug')
+            ->where('is_active', true)
+            ->orderByRaw('CASE WHEN parent_id IS NULL THEN 0 ELSE 1 END')
+            ->orderBy('sort_order')
+            ->orderBy('name')
             ->get();
 
         $featuredShops = $this->shopAccess->scopePublicActiveShops(Shop::query())
@@ -63,6 +74,39 @@ class MarketplaceController extends Controller
             ->limit(12)
             ->get();
 
+        $bestSellers = $this->shopAccess->scopePublicActiveProducts(Product::query())
+            ->with(['images', 'category', 'shop:id,name,slug,city,state'])
+            ->withSum('orderItems as total_sold', 'quantity')
+            ->orderByDesc('total_sold')
+            ->orderByDesc('rating_count')
+            ->orderByDesc('rating_avg')
+            ->orderByDesc('is_featured')
+            ->latest()
+            ->limit(8)
+            ->get();
+
+        $categorySections = [];
+        foreach ($categories as $cat) {
+            $catIds = array_values(array_unique(array_merge(
+                [$cat->id],
+                $cat->children->pluck('id')->all()
+            )));
+            $catProducts = $this->shopAccess->scopePublicActiveProducts(Product::query())
+                ->whereIn('category_id', $catIds)
+                ->with(['images', 'category', 'shop:id,name,slug,city,state'])
+                ->orderByDesc('is_featured')
+                ->latest()
+                ->limit(12)
+                ->get();
+
+            if ($catProducts->isNotEmpty()) {
+                $categorySections[] = [
+                    'category' => $cat,
+                    'products' => $catProducts,
+                ];
+            }
+        }
+
         $cmsBlocks = CmsBlock::where('is_active', true)->orderBy('sort_order')->get();
 
         $events = MarketplaceEvent::live()
@@ -74,8 +118,11 @@ class MarketplaceController extends Controller
         return response()->json([
             'platform' => $this->platformInfo(),
             'categories' => $categories,
+            'all_categories' => $allCategories,
             'featured_shops' => $featuredShops,
             'featured_products' => $featuredProducts,
+            'best_sellers' => $bestSellers,
+            'category_sections' => $categorySections,
             'cms_blocks' => $cmsBlocks,
             'events' => $events,
         ]);
@@ -271,8 +318,14 @@ class MarketplaceController extends Controller
             ->limit(2)
             ->get();
 
+        $viewer = auth('sanctum')->user();
+        $isLiked = $viewer
+            ? Wishlist::where('user_id', $viewer->id)->where('product_id', $product->id)->exists()
+            : false;
+
         return response()->json([
             'product' => $product,
+            'is_liked' => $isLiked,
             'shop_access' => $access,
             'related_products' => $relatedProducts,
             'bundle_suggestions' => [
@@ -280,6 +333,30 @@ class MarketplaceController extends Controller
                 'bundle_badge' => 'Frequently Bought Together',
             ],
         ]);
+    }
+
+    public function recordProductView(int $id): JsonResponse
+    {
+        $product = Product::find($id);
+        if (! $product) {
+            return response()->json(['message' => 'Product not found.'], 404);
+        }
+
+        $views = $this->engagement->recordProductView($product);
+
+        return response()->json(['views_count' => $views]);
+    }
+
+    public function recordShopView(int $id): JsonResponse
+    {
+        $shop = Shop::find($id);
+        if (! $shop) {
+            return response()->json(['message' => 'Shop not found.'], 404);
+        }
+
+        $views = $this->engagement->recordShopView($shop);
+
+        return response()->json(['views_count' => $views]);
     }
 
     public function shopsList(Request $request): JsonResponse
@@ -396,8 +473,14 @@ class MarketplaceController extends Controller
             ->withCount(['products' => fn ($q) => $q->where('shop_id', $shop->id)->where('status', 'active')])
             ->get();
 
+        $viewer = auth('sanctum')->user();
+        $isLiked = $viewer
+            ? ShopLike::where('user_id', $viewer->id)->where('shop_id', $shop->id)->exists()
+            : false;
+
         return response()->json([
             'shop' => $shop,
+            'is_liked' => $isLiked,
             'shop_access' => $access,
             'categories' => $categories,
             'featured_products' => $featuredProducts,
@@ -416,6 +499,14 @@ class MarketplaceController extends Controller
 
     public function cmsPageDetail(string $slug): JsonResponse
     {
+        if (in_array($slug, [
+            'contact-us', 'contact',
+            'terms-conditions', 'terms',
+            'shipping-returns', 'refund-cancellation', 'refund-policy', 'cancellation-policy',
+        ], true)) {
+            return response()->json(['message' => 'CMS page not found.'], 404);
+        }
+
         $page = CmsBlock::where('slug', $slug)
             ->where('is_active', true)
             ->first();

@@ -49,6 +49,8 @@ class Product extends Model
         'status',
         'rating_avg',
         'rating_count',
+        'views_count',
+        'likes_count',
     ];
 
     protected $appends = [
@@ -75,6 +77,8 @@ class Product extends Model
             'is_customizable' => 'boolean',
             'is_featured' => 'boolean',
             'rating_avg' => 'float',
+            'views_count' => 'integer',
+            'likes_count' => 'integer',
         ];
     }
 
@@ -101,6 +105,11 @@ class Product extends Model
     public function variants(): HasMany
     {
         return $this->hasMany(ProductVariant::class);
+    }
+
+    public function orderItems(): HasMany
+    {
+        return $this->hasMany(OrderItem::class);
     }
 
     public function reviews(): HasMany

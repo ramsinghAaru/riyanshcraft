@@ -79,6 +79,7 @@ class CategoryItem {
     required this.slug,
     this.description,
     this.imagePath,
+    this.parentName,
     this.children = const [],
   });
 
@@ -87,19 +88,43 @@ class CategoryItem {
   final String slug;
   final String? description;
   final String? imagePath;
+  final String? parentName;
   final List<CategoryItem> children;
 
   factory CategoryItem.fromJson(Map<String, dynamic> json) {
     final rawChildren = (json['children'] as List<dynamic>?) ?? const [];
+    final parentMap = json['parent'];
     return CategoryItem(
       id: parseInt(json['id']),
       name: (json['name'] ?? '').toString(),
       slug: (json['slug'] ?? '').toString(),
       description: json['description']?.toString(),
       imagePath: json['image_path']?.toString(),
+      parentName: parentMap is Map<String, dynamic> ? parentMap['name']?.toString() : null,
       children: rawChildren
           .whereType<Map<String, dynamic>>()
           .map(CategoryItem.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class CategoryProductSection {
+  const CategoryProductSection({
+    required this.category,
+    required this.products,
+  });
+
+  final CategoryItem category;
+  final List<ProductItem> products;
+
+  factory CategoryProductSection.fromJson(Map<String, dynamic> json) {
+    final rawProducts = (json['products'] as List<dynamic>?) ?? const [];
+    return CategoryProductSection(
+      category: CategoryItem.fromJson((json['category'] as Map<String, dynamic>?) ?? const {}),
+      products: rawProducts
+          .whereType<Map<String, dynamic>>()
+          .map(ProductItem.fromJson)
           .toList(),
     );
   }

@@ -30,9 +30,14 @@ export default function Layout({ children }) {
     };
 
     useEffect(() => {
+        const hiddenSlugs = new Set([
+            'contact-us', 'contact',
+            'terms-conditions', 'terms',
+            'shipping-returns', 'refund-cancellation', 'refund-policy', 'cancellation-policy',
+        ]);
         api.get('/cms/pages')
             .then(({ data }) => {
-                const all = data.blocks || [];
+                const all = (data.blocks || []).filter((b) => !hiddenSlugs.has(String(b.slug || '').toLowerCase()));
                 setCmsLinks(all.filter((b) => b.block_type === 'page' && b.show_in_footer));
                 setHeaderLinks(all.filter((b) => b.block_type === 'page' && b.show_in_header));
                 const notice = all.find((b) => b.block_type === 'announcement');
@@ -78,6 +83,10 @@ export default function Layout({ children }) {
                         {announcement || platform.tagline || 'HOME DECOR • ARTISAN CRAFTS • PREMIUM LIFESTYLE — MULTI-CATEGORY MARKETPLACE'}
                     </span>
                     <div className="flex items-center gap-4 text-[#CEE9D9]">
+                        <Link to="/download-app" className="uppercase tracking-wider font-semibold hover:text-white transition">
+                            Get App (Android &amp; iOS)
+                        </Link>
+                        <span className="opacity-40">•</span>
                         <Link to="/help-desk" className="uppercase tracking-wider font-semibold hover:text-white transition">
                             Help Desk
                         </Link>
@@ -401,13 +410,34 @@ export default function Layout({ children }) {
                         <Link to="/pages/grievance-compliance" className="block text-[#424844] hover:text-[#10271D]">
                             Grievance Redressal (E-Commerce Rules)
                         </Link>
-                        <Link to="/pages/terms-conditions" className="block text-[#424844] hover:text-[#10271D]">
-                            Terms &amp; Conditions
-                        </Link>
                         <Link to="/pages/privacy-policy" className="block text-[#424844] hover:text-[#10271D]">
                             Privacy Policy (DPDP 2023)
                         </Link>
-                        <Link to="/register/vendor" className="block text-[#424844] hover:text-[#10271D]">Join as Artisan Studio</Link>
+                        <Link to="/register/vendor" className="block text-[#424844] hover:text-[#10271D]">Join as Seller Studio</Link>
+                        <div className="pt-2 border-t border-[#E9DFD0] space-y-1.5">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#10271D]">Download Mobile App</div>
+                            <div className="flex flex-wrap gap-2">
+                                <a
+                                    href={platform.android_app_url || '/downloads/riyanshliving-live.apk'}
+                                    download="riyanshliving-live.apk"
+                                    className="inline-flex items-center gap-1 rounded border border-[#10271D] bg-[#10271D] text-white px-2.5 py-1 text-[10px] font-semibold hover:opacity-90"
+                                >
+                                    Android APK ↓
+                                </a>
+                                <Link
+                                    to={platform.ios_app_url && !platform.ios_app_url.startsWith('http') ? platform.ios_app_url : '/download-app?os=ios'}
+                                    onClick={(e) => {
+                                        if (platform.ios_app_url && platform.ios_app_url.startsWith('http')) {
+                                            e.preventDefault();
+                                            window.open(platform.ios_app_url, '_blank', 'noopener,noreferrer');
+                                        }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded border border-[#765438] bg-white text-[#765438] px-2.5 py-1 text-[10px] font-semibold hover:bg-[#FAF6F0]"
+                                >
+                                    iOS App →
+                                </Link>
+                            </div>
+                        </div>
                     </div>
 
                     <div className="space-y-2 text-xs">

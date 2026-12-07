@@ -20,6 +20,8 @@ export function AuthProvider({ children }) {
         theme_accent_color: '#765438',
         theme_canvas_color: '#FCF9F8',
         theme_surface_color: '#FFFFFF',
+        android_app_url: '/downloads/riyanshliving-live.apk',
+        ios_app_url: '/download-app?os=ios',
         owner_company: 'RIYANSH TECH SOLUTIONS',
         admin_shop_name: 'Riyansh Craft Studio',
         admin_name: 'Praveen Singh',

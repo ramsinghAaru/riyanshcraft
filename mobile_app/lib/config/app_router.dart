@@ -56,8 +56,8 @@ GoRouter buildAppRouter() {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/track-order',
-                builder: (context, state) => const TrackOrderScreen(),
+                path: '/wishlist',
+                builder: (context, state) => const WishlistScreen(),
               ),
             ],
           ),
@@ -100,8 +100,8 @@ GoRouter buildAppRouter() {
         builder: (context, state) => const VendorStudioScreen(),
       ),
       GoRoute(
-        path: '/wishlist',
-        builder: (context, state) => const WishlistScreen(),
+        path: '/track-order',
+        builder: (context, state) => const TrackOrderScreen(),
       ),
       GoRoute(
         path: '/help-desk',

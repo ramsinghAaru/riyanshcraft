@@ -16,20 +16,24 @@ import { useAuth } from '../context/AuthContext';
 import { applySeoMeta } from '../utils/seo';
 import { puckConfig } from '../pageBuilder/puckConfig';
 
+const REMOVED_PAGE_SLUGS = new Set([
+    'contact-us',
+    'contact',
+    'terms-conditions',
+    'terms',
+    'shipping-returns',
+    'refund-cancellation',
+    'refund-policy',
+    'cancellation-policy',
+]);
+
 const STATUTORY_FALLBACKS = {
     'privacy-policy': {
         title: 'Privacy Policy (DPDP Act, 2023 Compliant)',
         subtitle: 'Data Protection, Payment Privacy & Security Controls',
         meta_title: 'Privacy Policy (DPDP Act 2023) — RIYANSH LIVING',
         meta_description: 'Privacy and data protection policy under India DPDP Act 2023 for customers and vendors on riyanshliving.in.',
-        content: "RIYANSH LIVING (https://riyanshliving.in), operated by RIYANSH TECH SOLUTIONS (14 Ahirkhedi, Hawabangla, Indore, Madhya Pradesh, India), processes personal data strictly in compliance with India's Digital Personal Data Protection Act, 2023 (DPDP Act) and IT Security Rules.\n\n1. Purpose Limitation (Customers & Vendors): For 18+ customers we collect essential contact, DOB verification, shipping PIN/address, order/return history, Store Wallet & referral records. For 18+ artisan vendors we collect studio details, optional GSTIN/PAN, KYC proof (PAN / GST / Aadhaar), bank/UPI payout details, and dispatch records.\n2. Encrypted Payment & Gateway Privacy: Online payments run over an encrypted PCI-DSS compliant payment gateway with zero card number or UPI PIN storage on our servers.\n3. Security & Rate Limiting: Accounts are protected by role-scoped expiring tokens, brute-force lockouts, exploit-probe request filtering, and tiered API request rate limits.\n4. Data Principal Rights: Patrons and vendors may update details, log out all devices, or raise access/erasure/grievance tickets anytime via our Web Help Desk (/help-desk).",
-    },
-    'terms-conditions': {
-        title: 'Terms & Conditions of Use',
-        subtitle: 'IT Act 2000 • E-Commerce Rules 2020 • Buyer & Seller Charter',
-        meta_title: 'Terms & Conditions — Buyer & Seller Charter | RIYANSH LIVING',
-        meta_description: 'Marketplace terms for customers and vendors on riyanshliving.in: 18+ eligibility, MRP pricing cap, 6 kg limit, ₹157 return deduction, security & Indian law.',
-        content: "Welcome to RIYANSH LIVING (https://riyanshliving.in), operated by RIYANSH TECH SOLUTIONS (14 Ahirkhedi, Hawabangla, Indore, Madhya Pradesh, India).\n\n1. 18+ Eligibility & Consent: Customers and artisan vendors must be 18+ years old and explicitly accept our Terms & DPDP Privacy Policy.\n2. Customer Pricing & Free Checkout Shipping: Displayed GST-inclusive Website Sale Price already includes shipping allocation and platform commission, never exceeds Regular MRP, and shows Free (₹0.00) shipping at checkout.\n3. Vendor Charter (Zero Subscription • 6 kg Cap • ₹157 Return Deduction): Vendors join with ₹0 monthly subscription after KYC & Super Admin approval, list crafts up to 6 kg (6,000 g) per item, earn their Selling Price as Bank Transfer Amount on delivery, and bear a transparent ₹157 fixed deduction on post-dispatch customer returns.\n4. Security & Anti-Abuse: Automated scraping, credential attacks, counterfeit listings, and bypassing rate limits are prohibited under the Information Technology Act, 2000.\n5. Governing Law: Laws of India; exclusive jurisdiction in Indore, Madhya Pradesh.",
+        content: "RIYANSH LIVING (https://riyanshliving.in), operated by RIYANSH TECH SOLUTIONS (14 Ahirkhedi, Hawabangla, Indore, Madhya Pradesh, India), processes personal data strictly in compliance with India's Digital Personal Data Protection Act, 2023 (DPDP Act) and IT Security Rules.\n\n1. Purpose Limitation (Customers & Vendors): For 18+ customers we collect essential contact, DOB verification, shipping PIN/address, order/return history, Store Wallet & referral records. For 18+ artisan vendors we collect studio details, optional GSTIN/PAN, KYC proof (PAN / GST / Aadhaar), bank/UPI payout details, and dispatch records.\n2. Encrypted Payment & Gateway Privacy: Online payments run over an encrypted PCI-DSS compliant payment gateway with zero card number or UPI PIN storage on our servers.\n3. Security & Rate Limiting: Accounts are protected by role-scoped expiring tokens, brute-force lockouts, exploit-probe request filtering, and tiered API request rate limits.\n4. Data Principal Rights: Patrons and vendors may update details, change passwords, delete their account, log out all devices, or raise data access/grievance tickets anytime via our Web Help Desk (/help-desk).",
     },
     'grievance-compliance': {
         title: 'Grievance Redressal & Consumer E-Commerce Compliance',
@@ -37,13 +41,6 @@ const STATUTORY_FALLBACKS = {
         meta_title: 'Grievance Redressal & Govt Compliance — RIYANSH LIVING',
         meta_description: 'Designated Grievance Officer and Indian E-Commerce Rules 2020 compliance disclosures for riyanshliving.in.',
         content: "In accordance with the Consumer Protection (E-Commerce) Rules, 2020 and IT (Intermediary Guidelines) Rules, 2021:\n\n• Marketplace Domain: https://riyanshliving.in\n• Platform Legal Entity: RIYANSH TECH SOLUTIONS (Marketplace: RIYANSH LIVING)\n• Designated Grievance & Nodal Officer: Praveen Singh\n• Registered Address: 14 Ahirkhedi, Hawabangla, Indore, Madhya Pradesh 452012, India\n• Online Grievance & Support Desk: /help-desk (Mon–Sat, 10:00 AM – 7:00 PM IST; Ticket acknowledgement within 48 hours; statutory resolution within 30 days).\n\nNational Consumer Helpline Escalation: Dial 1915 or visit consumerhelpline.gov.in.",
-    },
-    'shipping-returns': {
-        title: 'Shipping, Cancellation & Replacement Policy',
-        subtitle: 'Free ₹0 Checkout Shipping • 6 kg Standard • 7-Day Returns',
-        meta_title: 'Shipping & Returns Policy — RIYANSH LIVING',
-        meta_description: 'Free ₹0 checkout shipping, 48-72 hr artisan dispatch, 6 kg weight standard, and 7-day replacement guarantee across India.',
-        content: "Standard shipping allocation (₹70 base) is included cleanly in each product's website price (never exceeding MRP), so checkout displays Free Shipping (₹0.00) across India.\n\n1. Dispatch & Tracking: Verified independent workshops accept orders and dispatch parcels (up to 6 kg per SKU) within 48–72 hours via platform-assigned tracked logistics with 6-step tracking at /track-order and /account.\n2. Cancellations & 7-Day Replacement: Orders may be cancelled before dispatch. Delivered crafts carry a 7-day return/replacement window for transit breakage or craftsmanship defects, with refunds to original source or instant Store Wallet credit.\n3. Vendor Return Deduction: Post-dispatch customer returns deduct a fixed ₹157 logistics & handling fee from the vendor settlement ledger.",
     },
     'how-it-works': {
         title: 'How It Works & Registration Guide',
@@ -286,6 +283,10 @@ export default function CmsPage({ forcedSlug = null }) {
         if (!slug) return;
         setNotFound(false);
         setPage(null);
+        if (REMOVED_PAGE_SLUGS.has(slug)) {
+            setNotFound(true);
+            return;
+        }
         api.get(`/cms/pages/${slug}`)
             .then(({ data }) => {
                 setPage(data.page);

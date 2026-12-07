@@ -61,10 +61,20 @@ class MainShellScreen extends StatelessWidget {
             ),
             label: 'Bag',
           ),
-          const NavigationDestination(
-            icon: Opacity(opacity: 0.78, child: ThemePngIcon('orders', size: 24)),
-            selectedIcon: ThemePngIcon('orders', size: 26),
-            label: 'Track',
+          NavigationDestination(
+            icon: Badge.count(
+              count: appState.wishlistCount,
+              isLabelVisible: appState.wishlistCount > 0,
+              backgroundColor: RiyanshTheme.danger,
+              child: const Icon(Icons.favorite_outline_rounded, size: 24, color: RiyanshTheme.textSecondary),
+            ),
+            selectedIcon: Badge.count(
+              count: appState.wishlistCount,
+              isLabelVisible: appState.wishlistCount > 0,
+              backgroundColor: RiyanshTheme.danger,
+              child: const Icon(Icons.favorite_rounded, size: 26, color: RiyanshTheme.forestGreen),
+            ),
+            label: 'Wishlist',
           ),
           NavigationDestination(
             icon: Opacity(

@@ -14,7 +14,9 @@ import {
     Download,
     Edit3,
     ExternalLink,
+    Eye,
     FileText,
+    Heart,
     HelpCircle,
     Image as ImageIcon,
     Layers,
@@ -23,6 +25,7 @@ import {
     LogOut,
     MapPin,
     Menu,
+    MessageSquare,
     Package,
     Plus,
     PlusCircle,
@@ -32,6 +35,7 @@ import {
     ShieldCheck,
     ShoppingCart,
     Sparkles,
+    Star,
     Store,
     Tag,
     Trash2,
@@ -50,10 +54,13 @@ import HelpDeskPanel from '../components/HelpDeskPanel';
 import RichTextEditor, { sanitizeRichHtml } from '../components/RichTextEditor';
 import VendorInventoryPanel from '../components/operations/VendorInventoryPanel';
 import VendorReturnsPanel from '../components/operations/VendorReturnsPanel';
+import VendorEngagementPanel from '../components/VendorEngagementPanel';
+import EngagementAnalyticsChart from '../components/EngagementAnalyticsChart';
 import { applySeoMeta, generateProductSeoFromFields, mergeAutoSeoFields } from '../utils/seo';
 
 const MENU_ICON_PNG = {
     overview: '/images/icons/overview.png',
+    reviews: '/images/icons/cms.png',
     crm: '/images/icons/crm.png',
     events: '/images/icons/coupons.png',
     shop: '/images/icons/shops.png',
@@ -75,6 +82,7 @@ const MENU_ICON_PNG = {
 
 const MENU = [
     ['overview', 'Atelier Overview', LayoutDashboard],
+    ['reviews', 'Engagement & Reviews', MessageSquare],
     ['crm', 'Customer CRM', Users],
     ['events', 'Events & Campaigns', Sparkles],
     ['shop', 'My Shop', Store],
@@ -380,6 +388,22 @@ export default function VendorDashboard() {
         });
     }, [tab]);
     const [overview, setOverview] = useState(null);
+    const [overviewLive, setOverviewLive] = useState(true);
+
+    const refreshOverviewLive = async () => {
+        try {
+            const { data } = await api.get('/vendor/dashboard');
+            setOverview(data);
+        } catch {
+            // handled
+        }
+    };
+
+    useEffect(() => {
+        if (tab !== 'overview' || !overviewLive) return undefined;
+        const id = setInterval(refreshOverviewLive, 15000);
+        return () => clearInterval(id);
+    }, [tab, overviewLive]);
     const [categories, setCategories] = useState([]);
     const [categoryTree, setCategoryTree] = useState([]);
     const [customers, setCustomers] = useState([]);
@@ -451,6 +475,13 @@ export default function VendorDashboard() {
     const [labelLoading, setLabelLoading] = useState(false);
     const [bulkLabels, setBulkLabels] = useState([]);
     const [bulkLabelBusy, setBulkLabelBusy] = useState(false);
+    const [vendorProfileForm, setVendorProfileForm] = useState({
+        full_name: '', business_name: '', business_address: '', city: '', state: '', pincode: '',
+        gstin: '', pan_number: '', bank_account_name: '', bank_account_number: '', bank_ifsc: '', upi_id: '',
+    });
+    const [vendorPwdForm, setVendorPwdForm] = useState({ current_password: '', password: '', password_confirmation: '' });
+    const [vendorDeleteForm, setVendorDeleteForm] = useState({ current_password: '', reason: '' });
+    const [vendorDeletingAccount, setVendorDeletingAccount] = useState(false);
 
     const openVendorShippingLabel = async (orderRow) => {
         setLabelOrder(orderRow);
@@ -631,6 +662,23 @@ export default function VendorDashboard() {
         try {
             const ovRes = await api.get('/vendor/dashboard');
             setOverview(ovRes.data);
+            if (ovRes.data.vendor) {
+                const v = ovRes.data.vendor;
+                setVendorProfileForm({
+                    full_name: v.full_name || '',
+                    business_name: v.business_name || '',
+                    business_address: v.business_address || '',
+                    city: v.city || '',
+                    state: v.state || '',
+                    pincode: v.pincode || '',
+                    gstin: v.gstin || '',
+                    pan_number: v.pan_number || '',
+                    bank_account_name: v.bank_account_name || '',
+                    bank_account_number: v.bank_account_number || '',
+                    bank_ifsc: v.bank_ifsc || '',
+                    upi_id: v.upi_id || '',
+                });
+            }
             if (ovRes.data.shop) {
                 const s = ovRes.data.shop;
                 setShopForm({
@@ -2560,6 +2608,47 @@ export default function VendorDashboard() {
                                 </div>
                             )}
 
+                            {/* Live Engagement Summary Strip + Real-Time Views, Likes & Reviews Graph */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                <div className="artisanal-card rounded-xl p-4 flex items-center justify-between bg-white">
+                                    <div>
+                                        <div className="text-[10px] uppercase tracking-[0.1em] font-semibold text-[#765438]">Total Views (Shop + Products)</div>
+                                        <div className="text-2xl font-serif font-bold text-[#10271D] mt-0.5">{stats.total_views || 0}</div>
+                                        <div className="text-[11px] text-[#424844]">Products: {stats.product_views || 0} • Shop: {stats.shop_views || 0}</div>
+                                    </div>
+                                    <Eye className="w-6 h-6 text-[#10271D]/75 shrink-0" />
+                                </div>
+                                <div className="artisanal-card rounded-xl p-4 flex items-center justify-between bg-white">
+                                    <div>
+                                        <div className="text-[10px] uppercase tracking-[0.1em] font-semibold text-[#765438]">Customer Likes</div>
+                                        <div className="text-2xl font-serif font-bold text-[#BA1A1A] mt-0.5">{stats.total_likes || 0}</div>
+                                        <div className="text-[11px] text-[#424844]">Products: {stats.product_likes || 0} • Shop: {stats.shop_likes || 0}</div>
+                                    </div>
+                                    <Heart className="w-6 h-6 text-[#BA1A1A]/75 shrink-0" />
+                                </div>
+                                <div className="artisanal-card rounded-xl p-4 flex items-center justify-between bg-white">
+                                    <div>
+                                        <div className="text-[10px] uppercase tracking-[0.1em] font-semibold text-[#765438]">Reviews &amp; Rating</div>
+                                        <div className="text-2xl font-serif font-bold text-[#765438] mt-0.5">
+                                            {Number(stats.avg_rating || 0).toFixed(1)} ★ <span className="text-sm font-sans font-normal text-[#424844]">({stats.total_reviews || 0})</span>
+                                        </div>
+                                        <button type="button" onClick={() => setTab('reviews')} className="text-[11px] font-semibold text-[#10271D] hover:underline">
+                                            Manage &amp; Reply →
+                                        </button>
+                                    </div>
+                                    <Star className="w-6 h-6 text-amber-600 shrink-0" />
+                                </div>
+                            </div>
+
+                            <EngagementAnalyticsChart
+                                series={overview?.engagement_series || []}
+                                liveEnabled={overviewLive}
+                                onToggleLive={() => setOverviewLive((v) => !v)}
+                                onRefresh={refreshOverviewLive}
+                                title="Real-Time Storefront Views, Likes & Reviews"
+                                subtitle="14-day live customer engagement trend — open 'Engagement & Reviews' for 30D filter, product bars & replies."
+                            />
+
                             {/* Split Main Grid: Recent Orders + Settlement (8 cols) | Quick Actions + Studio Info (4 cols) */}
                             <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                                 <div className="xl:col-span-8 space-y-6">
@@ -2927,6 +3016,10 @@ export default function VendorDashboard() {
                     </div>
                 )}
 
+                {tab === 'reviews' && (
+                    <VendorEngagementPanel notify={notify} />
+                )}
+
                 {tab === 'crm' && (
                     <CrmPanel basePath="/vendor/crm" title="Shop Customer & Bulk Inquiry CRM" />
                 )}
@@ -3053,6 +3146,11 @@ export default function VendorDashboard() {
                                                 <div className="text-[11px] text-[#6B5B4D] font-mono">
                                                     Stock ID: {p.sku}
                                                     {p.client_sku ? ` • Client SKU: ${p.client_sku}` : ''}
+                                                </div>
+                                                <div className="flex items-center gap-2.5 text-[10px] font-semibold mt-0.5">
+                                                    <span className="text-[#10271D] inline-flex items-center gap-0.5"><Eye className="w-3 h-3" /> {p.views_count || 0}</span>
+                                                    <span className="text-[#BA1A1A] inline-flex items-center gap-0.5"><Heart className="w-3 h-3" /> {p.likes_count || 0}</span>
+                                                    <span className="text-amber-700 inline-flex items-center gap-0.5"><Star className="w-3 h-3 fill-amber-600" /> {Number(p.rating_avg || 0).toFixed(1)} ({p.rating_count || 0})</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -4540,35 +4638,178 @@ export default function VendorDashboard() {
                 )}
 
                 {tab === 'profile' && (
-                    <div className="space-y-4">
-                        <div className="bg-white rounded-2xl border border-[#E6DDD0] p-6 text-sm space-y-2">
-                            <h2 className="font-serif text-2xl font-bold mb-2">Vendor Profile</h2>
-                            <div><strong>Full Name:</strong> {vendor?.full_name}</div>
-                            <div><strong>Business Name:</strong> {vendor?.business_name}</div>
-                            <div><strong>Address:</strong> {vendor?.business_address}, {vendor?.city}, {vendor?.state} - {vendor?.pincode}</div>
-                            <div><strong>GSTIN:</strong> {vendor?.gstin || 'Not provided'} • <strong>PAN:</strong> {vendor?.pan_number || 'Not provided'}</div>
-                        </div>
-                        <div className="bg-white rounded-2xl border border-[#E6DDD0] p-6 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-5">
+                        <form
+                            onSubmit={async (e) => {
+                                e.preventDefault();
+                                try {
+                                    await api.put('/vendor/profile', vendorProfileForm);
+                                    notify('Vendor profile & bank payout details updated cleanly!');
+                                    await refreshMe();
+                                    loadOverview();
+                                } catch (err) {
+                                    notify(err.response?.data?.message || 'Unable to update vendor profile', 'error');
+                                }
+                            }}
+                            className="bg-white rounded-2xl border border-[#E6DDD0] p-6 space-y-4"
+                        >
                             <div>
-                                <div className="font-serif text-lg font-bold text-[#1B1C1C]">Session &amp; Device Security</div>
-                                <div className="text-xs text-[#5C4D40]">Revoke all active vendor dashboard login tokens across every device immediately.</div>
+                                <h2 className="font-serif text-2xl font-bold">Vendor Profile &amp; Payout Details</h2>
+                                <p className="text-xs text-[#6B5B4D]">Update owner contact, workshop address, tax IDs, and Bank / UPI settlement account details.</p>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">Full Name *</label>
+                                    <input required value={vendorProfileForm.full_name} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, full_name: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">Business / Studio Name *</label>
+                                    <input required value={vendorProfileForm.business_name} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, business_name: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                </div>
+                                <div className="sm:col-span-2">
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">Business Address *</label>
+                                    <input required value={vendorProfileForm.business_address} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, business_address: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">City *</label>
+                                    <input required value={vendorProfileForm.city} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, city: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">State *</label>
+                                        <input required value={vendorProfileForm.state} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, state: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">PIN *</label>
+                                        <input required maxLength={6} value={vendorProfileForm.pincode} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2 font-mono" />
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">GSTIN</label>
+                                    <input value={vendorProfileForm.gstin} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, gstin: e.target.value.toUpperCase() })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2 font-mono" />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">PAN Number</label>
+                                    <input value={vendorProfileForm.pan_number} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, pan_number: e.target.value.toUpperCase() })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2 font-mono" />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">Bank Account Holder Name</label>
+                                    <input value={vendorProfileForm.bank_account_name} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, bank_account_name: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">Bank Account Number</label>
+                                    <input value={vendorProfileForm.bank_account_number} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, bank_account_number: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2 font-mono" />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">Bank IFSC</label>
+                                    <input value={vendorProfileForm.bank_ifsc} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, bank_ifsc: e.target.value.toUpperCase() })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2 font-mono" />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">UPI ID</label>
+                                    <input value={vendorProfileForm.upi_id} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, upi_id: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                </div>
+                            </div>
+                            <button type="submit" className="rounded-xl bg-[#2E4F3E] text-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider hover:bg-[#1D3729]">
+                                Save Vendor Profile
+                            </button>
+                        </form>
+
+                        <form
+                            onSubmit={async (e) => {
+                                e.preventDefault();
+                                try {
+                                    await api.post('/auth/change-password', vendorPwdForm);
+                                    setVendorPwdForm({ current_password: '', password: '', password_confirmation: '' });
+                                    notify('Vendor password updated cleanly and other sessions signed out!');
+                                } catch (err) {
+                                    notify(err.response?.data?.message || 'Unable to change password', 'error');
+                                }
+                            }}
+                            className="bg-white rounded-2xl border border-[#E6DDD0] p-6 space-y-4"
+                        >
+                            <div>
+                                <div className="font-serif text-lg font-bold text-[#1B1C1C]">Change Account Password</div>
+                                <div className="text-xs text-[#5C4D40]">Update your login password and automatically sign out older sessions.</div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                                <input required type="password" placeholder="Current Password *" value={vendorPwdForm.current_password} onChange={(e) => setVendorPwdForm({ ...vendorPwdForm, current_password: e.target.value })} className="rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                <input required type="password" placeholder="New Password (8+ chars) *" value={vendorPwdForm.password} onChange={(e) => setVendorPwdForm({ ...vendorPwdForm, password: e.target.value })} className="rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                                <input required type="password" placeholder="Confirm New Password *" value={vendorPwdForm.password_confirmation} onChange={(e) => setVendorPwdForm({ ...vendorPwdForm, password_confirmation: e.target.value })} className="rounded-xl border border-[#D9CBB8] px-3 py-2" />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <button type="submit" className="rounded-xl bg-[#10271D] text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider">
+                                    Update Password
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={async () => {
+                                        try {
+                                            await api.post('/auth/logout-all');
+                                        } catch {
+                                            // ignore
+                                        }
+                                        localStorage.removeItem('rl_token');
+                                        window.location.href = '/login';
+                                    }}
+                                    className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                                >
+                                    Sign Out All Devices
+                                </button>
+                            </div>
+                        </form>
+
+                        <form
+                            onSubmit={async (e) => {
+                                e.preventDefault();
+                                if (!vendorDeleteForm.current_password) return;
+                                if (!window.confirm('Are you sure you want to permanently delete your Vendor Account, deactivate your Shop, and delist your products?')) {
+                                    return;
+                                }
+                                setVendorDeletingAccount(true);
+                                try {
+                                    const res = await api.post('/auth/delete-account', vendorDeleteForm);
+                                    localStorage.removeItem('rl_token');
+                                    await refreshMe();
+                                    notify(res.data?.message || 'Vendor account & profile deleted cleanly.');
+                                    navigate('/login');
+                                } catch (err) {
+                                    notify(err.response?.data?.message || 'Unable to delete vendor account.', 'error');
+                                } finally {
+                                    setVendorDeletingAccount(false);
+                                }
+                            }}
+                            className="rounded-2xl border border-rose-200 bg-rose-50/50 p-6 space-y-4"
+                        >
+                            <div>
+                                <div className="font-serif text-lg font-bold text-rose-900">Delete Vendor Account &amp; Profile</div>
+                                <div className="text-xs text-rose-700">
+                                    Permanently close your vendor profile, deactivate your storefront, delist active catalog items, and revoke all sessions. Enter your current password to confirm.
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                <input
+                                    required
+                                    type="password"
+                                    placeholder="Confirm Current Password *"
+                                    value={vendorDeleteForm.current_password}
+                                    onChange={(e) => setVendorDeleteForm({ ...vendorDeleteForm, current_password: e.target.value })}
+                                    className="rounded-xl border border-rose-200 bg-white px-3 py-2"
+                                />
+                                <input
+                                    placeholder="Closure reason (optional)"
+                                    value={vendorDeleteForm.reason}
+                                    onChange={(e) => setVendorDeleteForm({ ...vendorDeleteForm, reason: e.target.value })}
+                                    className="rounded-xl border border-rose-200 bg-white px-3 py-2"
+                                />
                             </div>
                             <button
-                                type="button"
-                                onClick={async () => {
-                                    try {
-                                        await api.post('/auth/logout-all');
-                                    } catch {
-                                        // ignore
-                                    }
-                                    localStorage.removeItem('rl_token');
-                                    window.location.href = '/login';
-                                }}
-                                className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                                type="submit"
+                                disabled={vendorDeletingAccount}
+                                className="rounded-xl bg-rose-700 text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-rose-800 disabled:opacity-60"
                             >
-                                Sign Out All Devices
+                                {vendorDeletingAccount ? 'Closing Account...' : 'Delete Vendor Account & Close Shop'}
                             </button>
-                        </div>
+                        </form>
                     </div>
                 )}
 

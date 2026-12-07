@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/app_state.dart';
 import '../../../core/theme.dart';
+import '../../../core/widgets/account_security_dialogs.dart';
 import '../../../core/widgets/brand_app_bar.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/theme_png_icon.dart';
@@ -143,9 +144,7 @@ class _AccountScreenState extends State<AccountScreen> {
             const SizedBox(height: 14),
             _infoTile('How Buying & Selling Works', '/how-it-works', 'guide'),
             _infoTile('FAQs & Web Help Desk', '/help-desk', 'support'),
-            _infoTile('Shipping & 7-Day Returns Policy', '/pages/shipping-returns', 'orders'),
             _infoTile('Privacy Policy (DPDP Act 2023)', '/pages/privacy-policy', 'logs'),
-            _infoTile('Terms & Conditions', '/pages/terms-conditions', 'cms'),
             _infoTile('Grievance & E-Commerce Compliance', '/pages/grievance-compliance', 'vendors'),
           ],
         ),
@@ -486,8 +485,45 @@ class _AccountScreenState extends State<AccountScreen> {
                 _infoTile('How Buying & Selling Works', '/how-it-works', 'guide'),
                 _infoTile('FAQs & Support Desk', '/help-desk', 'support'),
                 _infoTile('Privacy Policy (DPDP 2023)', '/pages/privacy-policy', 'logs'),
-                _infoTile('Terms & Conditions', '/pages/terms-conditions', 'cms'),
                 const SizedBox(height: 12),
+                Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Profile & Account Security', style: RiyanshTheme.serifHeading(16)),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => showEditProfileDialog(context),
+                              icon: const Icon(Icons.person_outline, size: 16),
+                              label: const Text('Edit Profile'),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => showChangePasswordDialog(context),
+                              icon: const Icon(Icons.lock_outline, size: 16),
+                              label: const Text('Change Password'),
+                            ),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: RiyanshTheme.danger,
+                                side: const BorderSide(color: RiyanshTheme.danger),
+                              ),
+                              onPressed: () => showDeleteAccountDialog(context),
+                              icon: const Icon(Icons.delete_forever_outlined, size: 16),
+                              label: const Text('Delete Account'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 Row(
                   children: [
                     Expanded(

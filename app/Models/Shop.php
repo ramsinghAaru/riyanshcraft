@@ -31,6 +31,8 @@ class Shop extends Model
         'is_featured',
         'rating_avg',
         'rating_count',
+        'views_count',
+        'likes_count',
     ];
 
     protected function casts(): array
@@ -38,6 +40,8 @@ class Shop extends Model
         return [
             'is_featured' => 'boolean',
             'rating_avg' => 'float',
+            'views_count' => 'integer',
+            'likes_count' => 'integer',
         ];
     }
 

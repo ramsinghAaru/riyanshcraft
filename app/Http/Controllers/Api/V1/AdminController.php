@@ -13,15 +13,19 @@ use App\Models\Order;
 use App\Models\PaymentTransaction;
 use App\Models\PlatformSetting;
 use App\Models\Product;
+use App\Models\Review;
 use App\Models\Shop;
+use App\Models\ShopLike;
 use App\Models\SupportTicket;
 use App\Models\User;
 use App\Models\VendorKycDocument;
 use App\Models\VendorOrder;
 use App\Models\VendorPayout;
 use App\Models\VendorProfile;
+use App\Models\Wishlist;
 use App\Notifications\MarketplaceAlertNotification;
 use App\Services\CourierService;
+use App\Services\EngagementService;
 use App\Services\IntegrationSettingsService;
 use App\Services\MediaStorageService;
 use App\Services\OrderService;
@@ -39,7 +43,8 @@ class AdminController extends Controller
         protected MediaStorageService $mediaStorage,
         protected CourierService $courierService,
         protected OrderService $orderService,
-        protected IntegrationSettingsService $integrationSettings
+        protected IntegrationSettingsService $integrationSettings,
+        protected EngagementService $engagement
     ) {}
 
     public function dashboard(): JsonResponse
@@ -74,7 +79,13 @@ class AdminController extends Controller
                 'total_customers' => User::whereHas('roles', fn ($q) => $q->where('name', 'customer'))->count(),
                 'total_products' => Product::count(),
                 'total_orders' => Order::count(),
+                'total_product_views' => (int) Product::sum('views_count'),
+                'total_shop_views' => (int) Shop::sum('views_count'),
+                'total_likes' => (int) Product::sum('likes_count') + (int) Shop::sum('likes_count'),
+                'total_reviews' => Review::count(),
+                'hidden_reviews' => Review::where('is_approved', false)->count(),
             ],
+            'engagement_series' => $this->engagement->buildDailySeries(null, 14),
             'recent_activity' => ActivityLog::with('user:id,name')->latest()->limit(10)->get(),
         ]);
     }
@@ -221,6 +232,124 @@ class AdminController extends Controller
         ActivityLog::record($request->user()->id, 'shop.reactivated', $shop, "Reactivated shop {$shop->name} (status: {$newStatus})");
 
         return response()->json(['message' => "Shop status set to {$newStatus}.", 'shop' => $shop]);
+    }
+
+    public function reviews(Request $request): JsonResponse
+    {
+        $days = (int) $request->query('days', 14);
+        $days = in_array($days, [7, 14, 30], true) ? $days : 14;
+
+        $query = Review::with([
+            'user:id,name,email',
+            'product:id,name,slug,sku,views_count,likes_count,rating_avg',
+            'shop:id,name,slug,views_count,likes_count,rating_avg',
+        ]);
+
+        $status = (string) $request->query('status', 'all');
+        if ($status === 'approved') {
+            $query->where('is_approved', true);
+        } elseif ($status === 'hidden') {
+            $query->where('is_approved', false);
+        }
+
+        $type = (string) $request->query('type', 'all');
+        if ($type === 'product') {
+            $query->whereNotNull('product_id');
+        } elseif ($type === 'shop') {
+            $query->whereNull('product_id');
+        }
+
+        if ($search = trim((string) $request->query('q', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('comment', 'like', "%{$search}%")
+                    ->orWhere('title', 'like', "%{$search}%")
+                    ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('product', fn ($pq) => $pq->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('shop', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
+            });
+        }
+
+        $reviews = $query->latest()->paginate((int) $request->query('per_page', 20));
+
+        $productViews = (int) Product::sum('views_count');
+        $productLikes = (int) Product::sum('likes_count');
+        $shopViews = (int) Shop::sum('views_count');
+        $shopLikes = (int) Shop::sum('likes_count');
+
+        $topProducts = Product::with(['shop:id,name,slug', 'images' => fn ($q) => $q->orderByDesc('is_primary')->orderBy('sort_order')])
+            ->orderByDesc('views_count')
+            ->orderByDesc('likes_count')
+            ->orderByDesc('rating_count')
+            ->limit(10)
+            ->get(['id', 'shop_id', 'name', 'slug', 'sku', 'views_count', 'likes_count', 'rating_avg', 'rating_count', 'status']);
+
+        $topShops = Shop::orderByDesc('views_count')
+            ->orderByDesc('likes_count')
+            ->orderByDesc('rating_count')
+            ->limit(8)
+            ->get(['id', 'name', 'slug', 'city', 'views_count', 'likes_count', 'rating_avg', 'rating_count', 'status']);
+
+        return response()->json([
+            'reviews' => $reviews,
+            'summary' => [
+                'total_reviews' => Review::count(),
+                'approved_reviews' => Review::where('is_approved', true)->count(),
+                'hidden_reviews' => Review::where('is_approved', false)->count(),
+                'total_product_views' => $productViews,
+                'total_product_likes' => $productLikes,
+                'total_shop_views' => $shopViews,
+                'total_shop_likes' => $shopLikes,
+                'avg_rating' => round((float) (Review::where('is_approved', true)->avg('rating') ?? 0), 2),
+                'timestamp_ist' => Carbon::now('Asia/Kolkata')->toIso8601String(),
+            ],
+            'daily_series' => $this->engagement->buildDailySeries(null, $days),
+            'top_products' => $topProducts,
+            'top_shops' => $topShops,
+        ]);
+    }
+
+    public function moderateReview(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'is_approved' => ['required', 'boolean'],
+            'admin_note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $review = Review::findOrFail($id);
+        $review->update([
+            'is_approved' => (bool) $validated['is_approved'],
+            'admin_note' => $validated['admin_note'] ?? $review->admin_note,
+            'moderated_by' => $request->user()->id,
+            'moderated_at' => Carbon::now('Asia/Kolkata'),
+        ]);
+
+        $this->engagement->recalculateRatings($review->product_id, $review->shop_id);
+
+        ActivityLog::record(
+            $request->user()->id,
+            $validated['is_approved'] ? 'review.approved' : 'review.hidden',
+            $review,
+            ($validated['is_approved'] ? 'Approved' : 'Hid') . " review #{$review->id}"
+        );
+
+        return response()->json([
+            'message' => $validated['is_approved'] ? 'Review approved and live.' : 'Review hidden from public.',
+            'review' => $review->load(['user:id,name', 'product:id,name,slug', 'shop:id,name,slug']),
+        ]);
+    }
+
+    public function deleteReview(Request $request, int $id): JsonResponse
+    {
+        $review = Review::findOrFail($id);
+        $productId = $review->product_id;
+        $shopId = $review->shop_id;
+
+        ActivityLog::record($request->user()->id, 'review.deleted', $review, "Deleted review #{$review->id}");
+        $review->delete();
+
+        $this->engagement->recalculateRatings($productId, $shopId);
+
+        return response()->json(['message' => 'Review permanently removed and ratings updated.']);
     }
 
     public function payments(Request $request): JsonResponse
@@ -549,7 +678,7 @@ class AdminController extends Controller
             $query,
             $request,
             ['name', 'sku', 'client_sku', 'brand_name', 'shop.name', 'category.name'],
-            ['id', 'name', 'sku', 'client_sku', 'regular_price', 'sale_price', 'stock_quantity', 'status', 'created_at']
+            ['id', 'name', 'sku', 'client_sku', 'regular_price', 'sale_price', 'stock_quantity', 'views_count', 'likes_count', 'rating_avg', 'status', 'created_at']
         ));
     }
 

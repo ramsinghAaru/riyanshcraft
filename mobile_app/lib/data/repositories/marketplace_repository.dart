@@ -6,15 +6,21 @@ class HomeMarketplaceBundle {
   const HomeMarketplaceBundle({
     required this.platform,
     required this.categories,
+    this.allCategories = const [],
     required this.featuredShops,
     required this.featuredProducts,
+    this.bestSellers = const [],
+    this.categorySections = const [],
     required this.events,
   });
 
   final PlatformConfig platform;
   final List<CategoryItem> categories;
+  final List<CategoryItem> allCategories;
   final List<ShopItem> featuredShops;
   final List<ProductItem> featuredProducts;
+  final List<ProductItem> bestSellers;
+  final List<CategoryProductSection> categorySections;
   final List<MarketplaceEventItem> events;
 }
 
@@ -41,6 +47,10 @@ class MarketplaceRepository {
           .whereType<Map<String, dynamic>>()
           .map(CategoryItem.fromJson)
           .toList(),
+      allCategories: ((json['all_categories'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(CategoryItem.fromJson)
+          .toList(),
       featuredShops: ((json['featured_shops'] as List<dynamic>?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(ShopItem.fromJson)
@@ -49,6 +59,14 @@ class MarketplaceRepository {
           .whereType<Map<String, dynamic>>()
           .map(ProductItem.fromJson)
           .toList(),
+      bestSellers: ((json['best_sellers'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(ProductItem.fromJson)
+          .toList(),
+      categorySections: ((json['category_sections'] as List<dynamic>?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(CategoryProductSection.fromJson)
+          .toList(),
       events: ((json['events'] as List<dynamic>?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(MarketplaceEventItem.fromJson)
@@ -56,16 +74,28 @@ class MarketplaceRepository {
     );
   }
 
+  Future<List<CategoryItem>> fetchCategories() async {
+    final json = await _api.get('/marketplace/categories');
+    final raw = (json['tree'] as List<dynamic>?) ?? (json['categories'] as List<dynamic>?) ?? const [];
+    return raw.whereType<Map<String, dynamic>>().map(CategoryItem.fromJson).toList();
+  }
+
   Future<List<ProductItem>> fetchProducts({
     String? query,
     String? categorySlug,
     String? shopSlug,
+    String? eventSlug,
+    double? minPrice,
+    double? maxPrice,
     String sort = 'latest',
   }) async {
     final q = <String, String>{'sort': sort, 'per_page': '24'};
     if (query != null && query.trim().isNotEmpty) q['q'] = query.trim();
     if (categorySlug != null && categorySlug.isNotEmpty) q['category'] = categorySlug;
     if (shopSlug != null && shopSlug.isNotEmpty) q['shop'] = shopSlug;
+    if (eventSlug != null && eventSlug.isNotEmpty) q['event'] = eventSlug;
+    if (minPrice != null && minPrice > 0) q['min_price'] = minPrice.toStringAsFixed(0);
+    if (maxPrice != null && maxPrice > 0) q['max_price'] = maxPrice.toStringAsFixed(0);
 
     final json = await _api.get('/marketplace/products', query: q);
     return ((json['data'] as List<dynamic>?) ?? const [])

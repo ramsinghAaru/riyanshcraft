@@ -721,6 +721,58 @@ class RiyanshMarketplaceTest extends TestCase
             ->assertJsonPath('platform.theme_primary_color', '#18181B');
     }
 
+    public function test_customer_and_vendor_can_change_password_and_delete_own_account(): void
+    {
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $vendorUser = User::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $vendorProfile = $vendorUser->vendorProfile()->with('shop')->firstOrFail();
+
+        // 1. Customer updates password and then self-deletes account (with wrong-password guard)
+        $this->actingAs($customer, 'sanctum')->postJson('/api/v1/auth/change-password', [
+            'current_password' => 'Password@123',
+            'password' => 'CustomerNew#99',
+            'password_confirmation' => 'CustomerNew#99',
+        ])->assertOk();
+
+        $this->actingAs($customer, 'sanctum')->postJson('/api/v1/auth/delete-account', [
+            'current_password' => 'WrongPassword',
+        ])->assertStatus(422);
+
+        $this->actingAs($customer, 'sanctum')->postJson('/api/v1/auth/delete-account', [
+            'current_password' => 'CustomerNew#99',
+            'reason' => 'No longer needed',
+        ])->assertOk();
+
+        $this->assertSoftDeleted('users', ['id' => $customer->id]);
+
+        // 2. Vendor updates password, updates vendor profile, and self-deletes account & closes shop
+        $this->actingAs($vendorUser, 'sanctum')->putJson('/api/v1/vendor/profile', [
+            'city' => 'Jaipur',
+        ])->assertOk()
+            ->assertJsonPath('vendor.city', 'Jaipur');
+
+        $this->actingAs($vendorUser, 'sanctum')->postJson('/api/v1/auth/change-password', [
+            'current_password' => 'Password@123',
+            'password' => 'VendorNew#88',
+            'password_confirmation' => 'VendorNew#88',
+        ])->assertOk();
+
+        $this->actingAs($vendorUser, 'sanctum')->postJson('/api/v1/auth/delete-account', [
+            'current_password' => 'VendorNew#88',
+            'reason' => 'Closing shop permanently',
+        ])->assertOk();
+
+        $this->assertSoftDeleted('users', ['id' => $vendorUser->id]);
+        $this->assertSoftDeleted('vendor_profiles', ['id' => $vendorProfile->id]);
+        if ($vendorProfile->shop) {
+            $this->assertSoftDeleted('shops', ['id' => $vendorProfile->shop->id]);
+        }
+        $this->assertSame(
+            0,
+            Product::where('vendor_profile_id', $vendorProfile->id)->where('status', 'active')->count()
+        );
+    }
+
     public function test_help_desk_works_across_vendor_customer_web_and_admin_panels(): void
     {
         $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
@@ -842,19 +894,13 @@ class RiyanshMarketplaceTest extends TestCase
         $this->assertStringContainsString('riyanshliving.in', $privacyContent);
         $this->assertStringNotContainsStringIgnoringCase('razorpay', $privacyContent);
 
-        $termsRes = $this->getJson('/api/v1/cms/pages/terms-conditions')
-            ->assertOk()
-            ->assertJsonPath('page.slug', 'terms-conditions');
-        $termsContent = (string) $termsRes->json('page.content');
-        $this->assertStringContainsString('6 kg', $termsContent);
-        $this->assertStringContainsString('157', $termsContent);
+        $this->getJson('/api/v1/cms/pages/terms-conditions')->assertNotFound();
+        $this->getJson('/api/v1/cms/pages/shipping-returns')->assertNotFound();
+        $this->getJson('/api/v1/cms/pages/contact-us')->assertNotFound();
 
-        $shipRes = $this->getJson('/api/v1/cms/pages/shipping-returns')
-            ->assertOk()
-            ->assertJsonPath('page.slug', 'shipping-returns');
-        $shipContent = (string) $shipRes->json('page.content');
-        $this->assertStringNotContainsStringIgnoringCase('shiprocket', $shipContent);
-        $this->assertStringNotContainsStringIgnoringCase('xpressbees', $shipContent);
+        $homeAppRes = $this->getJson('/api/v1/marketplace/home')->assertOk();
+        $this->assertNotEmpty($homeAppRes->json('platform.android_app_url'));
+        $this->assertNotEmpty($homeAppRes->json('platform.ios_app_url'));
 
         $howRes = $this->getJson('/api/v1/cms/pages/how-it-works')
             ->assertOk()

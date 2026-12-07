@@ -161,6 +161,48 @@ class AuthRepository {
     return (json['message'] ?? 'Password updated.').toString();
   }
 
+  Future<String> changePassword({
+    required String currentPassword,
+    required String password,
+    required String passwordConfirmation,
+  }) async {
+    final json = await _api.post('/auth/change-password', body: {
+      'current_password': currentPassword,
+      'password': password,
+      'password_confirmation': passwordConfirmation,
+    });
+    return (json['message'] ?? 'Password updated cleanly.').toString();
+  }
+
+  Future<AppUser> updateProfile({
+    required String name,
+    required String phone,
+    String? city,
+    String? state,
+    String? pincode,
+  }) async {
+    final json = await _api.put('/auth/profile', body: {
+      'name': name.trim(),
+      'phone': phone.trim(),
+      if (city != null && city.trim().isNotEmpty) 'city': city.trim(),
+      if (state != null && state.trim().isNotEmpty) 'state': state.trim(),
+      if (pincode != null && pincode.trim().isNotEmpty) 'pincode': pincode.trim(),
+    });
+    return AppUser.fromJson(json['user'] as Map<String, dynamic>);
+  }
+
+  Future<String> deleteAccount({
+    required String currentPassword,
+    String? reason,
+  }) async {
+    final json = await _api.post('/auth/delete-account', body: {
+      'current_password': currentPassword,
+      if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+    });
+    await _tokenStorage.clearToken();
+    return (json['message'] ?? 'Account and profile deleted cleanly.').toString();
+  }
+
   Future<void> logout({bool allDevices = false}) async {
     try {
       await _api.post(allDevices ? '/auth/logout-all' : '/auth/logout');

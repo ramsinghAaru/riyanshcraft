@@ -7,6 +7,7 @@ import {
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
+    Eye,
     Handshake,
     Heart,
     LayoutGrid,
@@ -50,12 +51,17 @@ export default function ShopPage() {
     const [page, setPage] = useState(1);
 
     const [following, setFollowing] = useState(false);
+    const [shopReviewRating, setShopReviewRating] = useState(5);
+    const [shopReviewTitle, setShopReviewTitle] = useState('');
+    const [shopReviewComment, setShopReviewComment] = useState('');
+    const [shopReviewBusy, setShopReviewBusy] = useState(false);
     const [unavailable, setUnavailable] = useState(null);
     const [loading, setLoading] = useState(true);
 
     const reviewsRef = useRef(null);
     const policiesRef = useRef(null);
     const catalogRef = useRef(null);
+    const viewedShopIdRef = useRef(null);
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -78,6 +84,7 @@ export default function ShopPage() {
         })
             .then(({ data }) => {
                 setShop(data.shop);
+                setFollowing(Boolean(data.is_liked));
                 setFeaturedProducts(data.featured_products || []);
                 setProducts(data.products?.data || []);
                 setMeta({
@@ -89,6 +96,17 @@ export default function ShopPage() {
                 });
                 setCategories(data.categories || []);
                 setUnavailable(null);
+                if (data.shop && viewedShopIdRef.current !== data.shop.id) {
+                    viewedShopIdRef.current = data.shop.id;
+                    api.post(`/marketplace/shops/${data.shop.id}/view`)
+                        .then((res) => {
+                            const updatedViews = res.data?.views_count;
+                            if (typeof updatedViews === 'number') {
+                                setShop((curr) => (curr && curr.id === data.shop.id ? { ...curr, views_count: updatedViews } : curr));
+                            }
+                        })
+                        .catch(() => {});
+                }
                 if (data.shop) {
                     applySeoMeta({
                         title: `${data.shop.name} — Artisan Atelier on RIYANSH LIVING`,
@@ -141,10 +159,53 @@ export default function ShopPage() {
         notify('Storefront link copied to clipboard.');
     };
 
-    const handleFollow = () => {
-        const next = !following;
-        setFollowing(next);
-        notify(next ? `Following ${shop?.name || 'atelier'} updates.` : `Unfollowed ${shop?.name || 'atelier'}.`);
+    const handleFollow = async () => {
+        if (!user) {
+            notify('Sign in to like and follow this artisan studio.', 'error');
+            return;
+        }
+        if (!shop?.id) return;
+        try {
+            const { data } = await api.post(`/customer/shops/${shop.id}/like`);
+            setFollowing(Boolean(data.liked));
+            setShop((curr) => (curr ? { ...curr, likes_count: Number(data.likes_count ?? curr.likes_count ?? 0) } : curr));
+            notify(data.message);
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to update studio like', 'error');
+        }
+    };
+
+    const handleShopReviewSubmit = async (e) => {
+        e.preventDefault();
+        if (!user || !shop?.id) {
+            notify('Please sign in to post a review for this atelier.', 'error');
+            return;
+        }
+        setShopReviewBusy(true);
+        try {
+            const { data } = await api.post(`/customer/shops/${shop.id}/reviews`, {
+                rating: shopReviewRating,
+                title: shopReviewTitle.trim() || null,
+                comment: shopReviewComment.trim() || null,
+            });
+            setShopReviewTitle('');
+            setShopReviewComment('');
+            notify(data.message || 'Vendor review saved!');
+            setShop((curr) => {
+                if (!curr) return curr;
+                const existing = Array.isArray(curr.reviews) ? curr.reviews.filter((r) => r.id !== data.review?.id) : [];
+                return {
+                    ...curr,
+                    rating_avg: data.rating_avg ?? curr.rating_avg,
+                    rating_count: data.rating_count ?? curr.rating_count,
+                    reviews: data.review ? [data.review, ...existing] : existing,
+                };
+            });
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to save review', 'error');
+        } finally {
+            setShopReviewBusy(false);
+        }
     };
 
     const scrollToSection = (section) => {
@@ -278,6 +339,16 @@ export default function ShopPage() {
                                     </div>
                                     <span className="w-1 h-1 rounded-full bg-[#C2C8C3]" />
                                     <div className="flex items-center gap-1 text-[#10271D]">
+                                        <Eye className="w-3.5 h-3.5" />
+                                        <span className="font-semibold">{Number(shop.views_count || 0)}</span> Views
+                                    </div>
+                                    <span className="w-1 h-1 rounded-full bg-[#C2C8C3]" />
+                                    <div className="flex items-center gap-1 text-[#BA1A1A]">
+                                        <Heart className="w-3.5 h-3.5 fill-[#BA1A1A]/20" />
+                                        <span className="font-semibold">{Number(shop.likes_count || 0)}</span> Likes
+                                    </div>
+                                    <span className="w-1 h-1 rounded-full bg-[#C2C8C3]" />
+                                    <div className="flex items-center gap-1 text-[#10271D]">
                                         <Truck className="w-3.5 h-3.5" />
                                         <span className="font-semibold">Direct Artisan Dispatch</span>
                                     </div>
@@ -293,12 +364,12 @@ export default function ShopPage() {
                                     onClick={handleFollow}
                                     className={`flex-1 sm:flex-none flex items-center justify-center gap-1.5 font-semibold text-xs uppercase tracking-wider px-5 py-2.5 rounded-lg transition shadow-xs ${
                                         following
-                                            ? 'bg-[#765438] text-white hover:bg-[#5F4026]'
+                                            ? 'bg-[#BA1A1A] text-white hover:bg-[#991515]'
                                             : 'bg-[#10271D] text-white hover:bg-[#263D32]'
                                     }`}
                                 >
-                                    {following ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                                    <span>{following ? 'Following Atelier' : 'Follow Atelier'}</span>
+                                    <Heart className={`w-4 h-4 ${following ? 'fill-white' : ''}`} />
+                                    <span>{following ? `Liked (${Number(shop.likes_count || 0)})` : `Like Atelier (${Number(shop.likes_count || 0)})`}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -770,6 +841,41 @@ export default function ShopPage() {
                     </div>
                 </div>
 
+                {user && (
+                    <form onSubmit={handleShopReviewSubmit} className="mb-8 artisanal-card rounded-xl p-4 sm:p-5 bg-white grid grid-cols-1 md:grid-cols-12 gap-3">
+                        <select
+                            value={shopReviewRating}
+                            onChange={(e) => setShopReviewRating(Number(e.target.value))}
+                            className="md:col-span-2 rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2 text-xs font-semibold"
+                        >
+                            {[5, 4, 3, 2, 1].map((r) => (
+                                <option key={r} value={r}>{r} Stars ★</option>
+                            ))}
+                        </select>
+                        <input
+                            type="text"
+                            value={shopReviewTitle}
+                            onChange={(e) => setShopReviewTitle(e.target.value)}
+                            placeholder="Headline (e.g. Authentic Craftsmanship)"
+                            className="md:col-span-3 rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2 text-xs"
+                        />
+                        <input
+                            type="text"
+                            value={shopReviewComment}
+                            onChange={(e) => setShopReviewComment(e.target.value)}
+                            placeholder={`Share your experience with ${shop.name}...`}
+                            className="md:col-span-5 rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2 text-xs"
+                        />
+                        <button
+                            type="submit"
+                            disabled={shopReviewBusy}
+                            className="md:col-span-2 rounded bg-[#10271D] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#263D32] disabled:opacity-50"
+                        >
+                            {shopReviewBusy ? 'Saving...' : 'Review Shop'}
+                        </button>
+                    </form>
+                )}
+
                 {reviews.length === 0 ? (
                     <div className="artisanal-card rounded-xl p-8 text-center text-xs sm:text-sm text-[#424844]">
                         No verified buyer reviews published for {shop.name} yet. Reviews from delivered orders appear here automatically.
@@ -785,9 +891,17 @@ export default function ShopPage() {
                                                 <Star key={i} className="w-3.5 h-3.5 fill-amber-600 text-amber-600" />
                                             ))}
                                         </div>
-                                        <span className="text-[11px] text-[#727974]">Verified Order</span>
+                                        <span className="text-[11px] text-[#727974]">
+                                            {rev.is_verified_purchase ? 'Verified Order' : 'Patron Feedback'}
+                                        </span>
                                     </div>
-                                    <p className="text-xs sm:text-sm text-[#424844] leading-relaxed">“{rev.comment}”</p>
+                                    {rev.title && <div className="text-xs font-bold text-[#1B1C1C] mb-1">{rev.title}</div>}
+                                    <p className="text-xs sm:text-sm text-[#424844] leading-relaxed">“{rev.comment || 'Rated this atelier.'}”</p>
+                                    {rev.vendor_reply && (
+                                        <div className="mt-3 rounded-lg bg-[#FAF6F0] border-l-2 border-[#10271D] px-3 py-2 text-[11px] text-[#10271D]">
+                                            <strong>Artisan Reply:</strong> {rev.vendor_reply}
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="pt-4 mt-4 border-t border-[#F0EDED] flex items-center justify-between">
                                     <div className="flex items-center gap-2.5">

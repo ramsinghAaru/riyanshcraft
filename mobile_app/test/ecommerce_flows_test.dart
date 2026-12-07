@@ -38,8 +38,8 @@ class _FakeBackendState {
   bool orderPlaced = false;
   int reorderCalls = 0;
   String vendorOrderStatus = 'pending';
-  int vendorCreatedProducts = 1;
-  List<String> vendorImageUrlsSent = [];
+  int passwordChanges = 0;
+  bool accountDeleted = false;
 }
 
 AppState _createTestAppState(_FakeBackendState state, AppUser user) {
@@ -60,8 +60,49 @@ AppState _createTestAppState(_FakeBackendState state, AppUser user) {
             {'id': 1, 'name': 'Wooden Crafts', 'slug': 'wooden-crafts'},
             {'id': 2, 'name': 'Macramé Decor', 'slug': 'macrame-decor'},
           ],
+          'all_categories': [
+            {'id': 1, 'name': 'Wooden Crafts', 'slug': 'wooden-crafts'},
+            {'id': 2, 'name': 'Macramé Decor', 'slug': 'macrame-decor'},
+          ],
           'featured_shops': [
             {'id': 1, 'name': 'Jodhpur Woodcraft Atelier', 'slug': 'jodhpur-woodcraft', 'city': 'Jodhpur', 'state': 'Rajasthan'},
+          ],
+          'best_sellers': [
+            {
+              'id': 10,
+              'name': 'Solid Sheesham Desk Stand',
+              'slug': 'sheesham-desk-stand',
+              'sku': 'RL-SH-10',
+              'regular_price': 1599,
+              'sale_price': 1199,
+              'website_sale_price': 1199,
+              'website_regular_price': 1599,
+              'stock_quantity': 8,
+              'weight_grams': 850,
+              'status': 'active',
+              'shop': {'id': 1, 'name': 'Jodhpur Woodcraft Atelier', 'slug': 'jodhpur-woodcraft'},
+            },
+          ],
+          'category_sections': [
+            {
+              'category': {'id': 1, 'name': 'Wooden Crafts', 'slug': 'wooden-crafts'},
+              'products': [
+                {
+                  'id': 10,
+                  'name': 'Solid Sheesham Desk Stand',
+                  'slug': 'sheesham-desk-stand',
+                  'sku': 'RL-SH-10',
+                  'regular_price': 1599,
+                  'sale_price': 1199,
+                  'website_sale_price': 1199,
+                  'website_regular_price': 1599,
+                  'stock_quantity': 8,
+                  'weight_grams': 850,
+                  'status': 'active',
+                  'shop': {'id': 1, 'name': 'Jodhpur Woodcraft Atelier', 'slug': 'jodhpur-woodcraft'},
+                },
+              ],
+            },
           ],
           'featured_products': [
             {
@@ -334,7 +375,7 @@ AppState _createTestAppState(_FakeBackendState state, AppUser user) {
       return http.Response(
         jsonEncode({
           'stats': {
-            'product_count': state.vendorCreatedProducts,
+            'product_count': 1,
             'pending_orders_count': state.vendorOrderStatus == 'pending' ? 1 : 0,
             'total_sales': 1100,
             'return_deductions': 0,
@@ -379,30 +420,14 @@ AppState _createTestAppState(_FakeBackendState state, AppUser user) {
       );
     }
 
-    if (path.endsWith('/vendor/products') && req.method == 'POST') {
-      state.vendorCreatedProducts++;
-      try {
-        final decoded = jsonDecode(req.body) as Map<String, dynamic>;
-        state.vendorImageUrlsSent = ((decoded['image_urls'] as List<dynamic>?) ?? const [])
-            .map((e) => e.toString())
-            .toList();
-      } catch (_) {}
-      return http.Response(
-        jsonEncode({
-          'product': {
-            'id': 99,
-            'name': 'Teak Tea Coaster Set',
-            'slug': 'teak-tea-coaster-set',
-            'sku': 'VND-99',
-            'regular_price': 999,
-            'sale_price': 500,
-            'stock_quantity': 10,
-            'weight_grams': 500,
-            'status': 'pending_approval',
-          },
-        }),
-        201,
-      );
+    if (path.endsWith('/auth/change-password') && req.method == 'POST') {
+      state.passwordChanges++;
+      return http.Response(jsonEncode({'message': 'Password updated cleanly.'}), 200);
+    }
+
+    if (path.endsWith('/auth/delete-account') && req.method == 'POST') {
+      state.accountDeleted = true;
+      return http.Response(jsonEncode({'message': 'Account and profile deleted cleanly.'}), 200);
     }
 
     if (path.endsWith('/vendor/orders') && req.method == 'GET') {
@@ -529,11 +554,16 @@ void main() {
     expect(find.text('Handcrafted Warmth for Mindful Homes'), findsOneWidget);
     expect(find.text('Explore Collection'), findsOneWidget);
     expect(find.text('Explore Artisan Shops'), findsOneWidget);
+    final homeScroll = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+    await tester.scrollUntilVisible(find.text('Curated Craft Categories'), 250, scrollable: homeScroll);
     expect(find.text('Curated Craft Categories'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('BEST SELLERS • TOP 4 PICKS'), 250, scrollable: homeScroll);
+    expect(find.text('BEST SELLERS • TOP 4 PICKS'), findsOneWidget);
+    expect(find.text('Customer Favorites'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Connoisseur Collections'), 250, scrollable: homeScroll);
     expect(find.text('Connoisseur Collections'), findsOneWidget);
 
     // Toggle wishlist on ProductCard & verify WishlistScreen shows saved item
-    final homeScroll = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
     await tester.scrollUntilVisible(find.byType(ProductCard).first, 250, scrollable: homeScroll);
     final cardHeart = find.descendant(
       of: find.byType(ProductCard).first,
@@ -591,6 +621,10 @@ void main() {
     await tester.pumpWidget(_wrapWithRouter(appState, initialLocation: '/account'));
     await tester.pumpAndSettle();
     final accScroll = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+    // Verify removed pages (Terms & Conditions / Shipping & Returns) are not shown on Customer Account
+    expect(find.text('Terms & Conditions'), findsNothing);
+    expect(find.text('Shipping & 7-Day Returns Policy'), findsNothing);
+
     await tester.scrollUntilVisible(find.text('Order History & Heirlooms'), 250, scrollable: accScroll);
     expect(find.text('Order History & Heirlooms'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Tax Invoice'), 250, scrollable: accScroll);
@@ -615,9 +649,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.reorderCalls, 1);
     expect(appState.cartCount, 1);
+
+    // Return to Account screen after Buy Again navigated to /cart and verify Security options
+    await tester.pumpWidget(_wrapWithRouter(appState, initialLocation: '/account'));
+    await tester.pumpAndSettle();
+    final accSecurityScroll = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+    await tester.scrollUntilVisible(find.text('Change Password'), 250, scrollable: accSecurityScroll);
+    expect(find.text('Change Password'), findsOneWidget);
+    expect(find.text('Delete Account'), findsOneWidget);
   });
 
-  testWidgets('Vendor ecommerce flow: Accept Order -> Mark Ready to Pick -> Craft Catalog & Add Product Preview', (tester) async {
+  testWidgets('Vendor ecommerce flow: Accept Order -> Mark Ready to Pick -> Craft Catalog & Security Controls', (tester) async {
     tester.view.physicalSize = const Size(430, 932);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -647,6 +689,9 @@ void main() {
     expect(find.text('RL-SUB-77'), findsOneWidget);
     expect(find.textContaining('Solid Sheesham Desk Stand'), findsOneWidget);
 
+    // Verify Add Product feature is removed on Vendor App
+    expect(find.textContaining('Add New Product'), findsNothing);
+
     // Accept Order (pending -> confirmed)
     await tester.tap(find.text('Accept Order'));
     await tester.pumpAndSettle();
@@ -663,26 +708,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Solid Sheesham Desk Stand'), findsOneWidget);
 
-    // Open Add Craft Product 2-step flow: Step 1 (Category + Front Image URL) -> Step 2 (Product Form)
-    await tester.tap(find.textContaining('Add New Product'));
+    // Exercise Vendor Change Password & Delete Account in Vendor Studio
+    final vendorScroll = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+    await tester.scrollUntilVisible(find.text('Change Password'), 250, scrollable: vendorScroll);
+    await tester.tap(find.text('Change Password'));
     await tester.pumpAndSettle();
-    expect(find.text('Add Craft Product • Front Photo'), findsOneWidget);
-    await tester.tap(find.text('Image URL(s)'));
+    await tester.enterText(find.widgetWithText(TextField, 'Current Password *'), 'Password@123');
+    await tester.enterText(find.widgetWithText(TextField, 'New Password (8+ chars) *'), 'VendorPass#99');
+    await tester.enterText(find.widgetWithText(TextField, 'Confirm New Password *'), 'VendorPass#99');
+    await tester.tap(find.text('Update Password'));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Front Image URL'),
-      'https://riyanshliving.in/images/coaster-front.jpg',
-    );
-    await tester.tap(find.text('Open Add Product Form'));
-    await tester.pumpAndSettle();
+    expect(state.passwordChanges, 1);
 
-    expect(find.text('Add Craft Product'), findsOneWidget);
-    expect(find.text('1 front image(s) attached'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'Client SKU (Duplicates Allowed)'), 'VND-99');
-    await tester.enterText(find.widgetWithText(TextField, 'Product Title *'), 'Teak Tea Coaster Set');
-    await tester.tap(find.text('Save Product'));
+    await tester.scrollUntilVisible(find.text('Delete Account'), 250, scrollable: vendorScroll);
+    await tester.tap(find.text('Delete Account'));
     await tester.pumpAndSettle();
-    expect(state.vendorCreatedProducts, 2);
-    expect(state.vendorImageUrlsSent, ['https://riyanshliving.in/images/coaster-front.jpg']);
+    await tester.enterText(find.widgetWithText(TextField, 'Confirm Current Password *'), 'VendorPass#99');
+    await tester.tap(find.text('Confirm Delete'));
+    await tester.pumpAndSettle();
+    expect(state.accountDeleted, isTrue);
   });
 }

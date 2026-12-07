@@ -93,38 +93,6 @@ TEXT,
                 'show_in_footer' => true,
             ],
             [
-                'slug' => 'shipping-returns',
-                'block_type' => 'page',
-                'title' => 'Shipping, Cancellation & Replacement Policy',
-                'subtitle' => 'Free ₹0 Checkout Shipping • 6 kg Standard • 7-Day Returns',
-                'content' => <<<'TEXT'
-RIYANSH LIVING (https://riyanshliving.in) maintains clear, predictable shipping and return rules across all verified independent Indian workshops:
-
-1. FREE CHECKOUT SHIPPING (₹0.00) & ALL-INCLUSIVE PRICING
-• Standard shipping allocation (₹70 base) and platform charges are built directly into the displayed Website Sale Price, never exceeding Regular MRP.
-• Customers pay ₹0.00 extra for shipping at checkout across India (no hidden delivery add-ons or third-party courier upsells).
-
-2. PARCEL WEIGHT LIMIT (6 KG CAP) & DISPATCH TIMELINE
-• All vendor catalog products are capped at a maximum package weight of 6 kg (6,000 g) to preserve safe handmade wood and 4mm cotton macrame packaging across national logistics routes.
-• Vendors accept orders and mark consignments Ready to Pick within 48–72 hours of order confirmation.
-• Multi-atelier orders split automatically by workshop so each studio dispatches directly to your doorstep with individual 6-step tracking at /track-order and /account.
-
-3. CANCELLATIONS, 7-DAY REPLACEMENTS & RETURNS
-• Pre-Dispatch Cancellation: Customers may cancel any order in Pending or Accepted status before studio handover for automatic stock restoration and refund.
-• 7-Day Replacement / Return Window: Delivered handcrafted items are eligible for return or replacement within 7 days for transit breakage, wrong item delivery, or verified manufacturing defects (unboxing photos/videos help expedite approval).
-• Customer Refunds: Approved refunds are credited directly to your original payment method or instantly into your RIYANSH LIVING Store Wallet (zero 5–7 bank-day wait when Wallet refund is chosen).
-• Vendor Return Settlement: For any post-dispatch customer return or RTO, a fixed ₹157 return logistics & handling deduction (subject to prevailing admin settings and GST SAC 996511 rules) is transparently applied to the vendor payout ledger.
-TEXT,
-                'meta_title' => 'Shipping, Cancellation & 7-Day Return Policy — RIYANSH LIVING',
-                'meta_description' => 'Free ₹0 checkout shipping, 48-72 hr artisan dispatch, 6 kg weight standard, 6-step live tracking, and 7-day return policy on riyanshliving.in.',
-                'cta_label' => 'Track an Existing Order',
-                'cta_url' => '/track-order',
-                'placement' => 'footer',
-                'sort_order' => 3,
-                'is_active' => true,
-                'show_in_footer' => true,
-            ],
-            [
                 'slug' => 'privacy-policy',
                 'block_type' => 'page',
                 'title' => 'Privacy Policy (DPDP Act, 2023 Compliant)',
@@ -156,45 +124,6 @@ TEXT,
                 'cta_url' => '/help-desk',
                 'placement' => 'footer',
                 'sort_order' => 4,
-                'is_active' => true,
-                'show_in_footer' => true,
-            ],
-            [
-                'slug' => 'terms-conditions',
-                'block_type' => 'page',
-                'title' => 'Terms & Conditions of Use',
-                'subtitle' => 'IT Act 2000 • E-Commerce Rules 2020 • Buyer & Seller Charter',
-                'content' => <<<'TEXT'
-Welcome to RIYANSH LIVING (https://riyanshliving.in), operated by RIYANSH TECH SOLUTIONS, 14 Ahirkhedi, Hawabangla, Indore, Madhya Pradesh, India. By creating an account, registering an atelier, or placing an order on riyanshliving.in, you agree to these Terms & Conditions.
-
-1. ACCOUNT ELIGIBILITY & CONSENT (18+ MANDATORY)
-• Both Customers and Vendors must be at least 18 years of age (verified via Date of Birth during signup) and legally competent to contract under the Indian Contract Act, 1872.
-• All registered accounts use verified contact details and role-based portal access (Customer Portal, Vendor Operational Studio, or Admin Console).
-
-2. CUSTOMER PRICING, SHIPPING & ORDER TERMS
-• Transparent MRP-Capped Pricing: Every product listing shows Regular MRP and an all-inclusive GST-inclusive Website Sale Price (combining Vendor Selling Price, shipping allocation, and platform commission), which is strictly prohibited from exceeding MRP.
-• Free Checkout Shipping: Standard checkout shipping appears as Free (₹0.00) when built into website pricing.
-• Discounts, Store Wallet & COD: Online Prepaid Discounts apply automatically only on verified online payment methods. Store Wallet credits (from referral rewards or instant return refunds) can be applied directly at checkout. Orders may be cancelled prior to courier handover; post-delivery issues follow our 7-Day Replacement & Return Policy.
-
-3. VENDOR ONBOARDING, 6 KG LIMIT & SETTLEMENT TERMS
-• Zero Subscription & KYC Verification: Artisans register free with zero monthly subscription fee. Publishing products requires valid KYC submission (PAN / Aadhaar / GSTIN) and Super Admin approval.
-• Product Weight Cap (6 kg): Vendors may list products weighing up to a maximum of 6 kg (6,000 g) per SKU. Listings exceeding 6 kg or breaching MRP ceilings are automatically blocked.
-• Automated Pricing & Bank Transfer Payouts: Vendors enter Regular MRP and Selling Price; the platform computes the public Website Sale Price (`Selling Price + Shipping + Commission <= MRP`) and displays the vendor's Selling Price and Bank Transfer Amount in Vendor Studio.
-• Return Logistics Deduction (₹157 Fixed): When a shipped or delivered order is returned by a customer or marked RTO, a fixed deduction of ₹157 (or the prevailing admin-configured return fee, inclusive of applicable SAC 996511 accounting) is deducted from the vendor's settlement balance.
-• Authenticity & Dispatch SLA: Vendors must supply authentic handmade items, display accurate Country of Origin (India), avoid counterfeit/prohibited goods, accept orders promptly, and mark shipments Ready to Pick with printed 4×6 labels.
-
-4. SECURITY, ANTI-SCRAPING & FAIR ACCESS (IT ACT, 2000)
-• Automated scraping, credential stuffing, OTP flooding, SQL/XSS/path-traversal probing, fake order placement, and bypassing API rate limits ("limit of hit") are strictly illegal under the Information Technology Act, 2000 and result in immediate IP throttling, account suspension, and legal reporting.
-
-5. GOVERNING LAW & JURISDICTION
-• These Terms are governed by the laws of India, with exclusive jurisdiction vested in the courts at Indore, Madhya Pradesh.
-TEXT,
-                'meta_title' => 'Terms & Conditions — Buyer & Seller Charter | RIYANSH LIVING',
-                'meta_description' => 'Marketplace terms for customers and artisan vendors on riyanshliving.in: 18+ eligibility, MRP pricing rule, 6 kg limit, ₹157 return deduction, security & Indian law.',
-                'cta_label' => 'View Customer & Vendor Guide',
-                'cta_url' => '/pages/how-it-works',
-                'placement' => 'footer',
-                'sort_order' => 5,
                 'is_active' => true,
                 'show_in_footer' => true,
             ],

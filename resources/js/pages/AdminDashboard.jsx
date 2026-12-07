@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ExternalLink, LogOut, Menu, Send, X } from 'lucide-react';
+import { ExternalLink, Eye, Heart, LogOut, Menu, MessageSquare, Send, Star, X } from 'lucide-react';
 import api, { calcPlatformAddon, formatINR, formatIST, getWebsitePrices } from '../api/client';
 import { sanitizeRichHtml } from '../components/RichTextEditor';
 import { useAuth } from '../context/AuthContext';
@@ -13,6 +13,8 @@ import SocialMarketingHub from '../components/social/SocialMarketingHub';
 import PromoteProductModal from '../components/social/PromoteProductModal';
 import AdminReturnsRtoPanel from '../components/operations/AdminReturnsRtoPanel';
 import AdminCategoriesPanel from '../components/AdminCategoriesPanel';
+import AdminReviewsPanel from '../components/AdminReviewsPanel';
+import EngagementAnalyticsChart from '../components/EngagementAnalyticsChart';
 
 const NAV_GROUPS = [
     {
@@ -31,6 +33,7 @@ const NAV_GROUPS = [
             ['vendors', 'Vendors & KYC', '/images/icons/vendors.png'],
             ['shops', 'Shops', '/images/icons/shops.png'],
             ['products', 'Products Approval', '/images/icons/plans.png'],
+            ['reviews', 'Reviews & Engagement', '/images/icons/cms.png'],
             ['orders', 'Orders & Shipping', '/images/icons/orders.png'],
             ['returns', 'Returns & RTO Management', '/images/icons/orders.png'],
             ['categories', 'Categories', '/images/icons/categories.png'],
@@ -647,6 +650,10 @@ export default function AdminDashboard() {
                                     ['Total Customers', stats.total_customers, '/images/icons/crm.png'],
                                     ['Total Products', stats.total_products, '/images/icons/categories.png'],
                                     ['Total Orders', stats.total_orders, '/images/icons/orders.png'],
+                                    ['Product Views', stats.total_product_views, '/images/icons/overview.png'],
+                                    ['Shop Views', stats.total_shop_views, '/images/icons/shops.png'],
+                                    ['Total Likes', stats.total_likes, '/images/icons/cms.png'],
+                                    ['Total Reviews', stats.total_reviews, '/images/icons/cms.png'],
                                 ].map(([label, val, iconPng]) => (
                                     <div key={label} className="artisanal-card rounded-lg p-4 flex flex-col justify-between gap-2">
                                         <div className="flex items-center justify-between gap-2">
@@ -685,7 +692,19 @@ export default function AdminDashboard() {
                                     </button>
                                 </form>
                             </div>
+
+                            {/* Real-Time Marketplace Engagement Graph */}
+                            <EngagementAnalyticsChart
+                                series={dash?.engagement_series || []}
+                                onRefresh={loadOverview}
+                                title="Platform Real-Time Views, Likes & Reviews"
+                                subtitle="Click 'Reviews & Engagement' in the sidebar to moderate product/vendor reviews and view leaderboards."
+                            />
                         </div>
+                    )}
+
+                    {tab === 'reviews' && (
+                        <AdminReviewsPanel notify={notify} onModerationChange={loadOverview} />
                     )}
 
                     {tab === 'crm' && (
@@ -802,8 +821,17 @@ export default function AdminDashboard() {
                                 },
                                 {
                                     key: 'products_count',
-                                    label: 'Products',
-                                    cellClassName: 'font-semibold text-xs',
+                                    label: 'Products & Engagement',
+                                    render: (s) => (
+                                        <div className="text-xs space-y-0.5">
+                                            <div className="font-semibold text-slate-800">{s.products_count ?? 0} Products</div>
+                                            <div className="flex items-center gap-2 text-[11px] font-semibold">
+                                                <span className="text-[#10271D] inline-flex items-center gap-0.5"><Eye className="w-3 h-3" /> {s.views_count || 0}</span>
+                                                <span className="text-[#BA1A1A] inline-flex items-center gap-0.5"><Heart className="w-3 h-3" /> {s.likes_count || 0}</span>
+                                                <span className="text-amber-700 inline-flex items-center gap-0.5"><Star className="w-3 h-3 fill-amber-600" /> {Number(s.rating_avg || 0).toFixed(1)} ({s.rating_count || 0})</span>
+                                            </div>
+                                        </div>
+                                    ),
                                 },
                                 {
                                     key: 'status',
@@ -1194,6 +1222,11 @@ export default function AdminDashboard() {
                                                 <div>
                                                     <div className="font-bold text-slate-900 text-xs">{p.name}</div>
                                                     <div className="text-slate-500 font-mono text-[11px]">{p.sku}</div>
+                                                    <div className="flex items-center gap-2 text-[10px] font-semibold mt-0.5">
+                                                        <span className="text-[#10271D] inline-flex items-center gap-0.5"><Eye className="w-3 h-3" /> {p.views_count || 0}</span>
+                                                        <span className="text-[#BA1A1A] inline-flex items-center gap-0.5"><Heart className="w-3 h-3" /> {p.likes_count || 0}</span>
+                                                        <span className="text-amber-700 inline-flex items-center gap-0.5"><Star className="w-3 h-3 fill-amber-600" /> {Number(p.rating_avg || 0).toFixed(1)} ({p.rating_count || 0})</span>
+                                                    </div>
                                                 </div>
                                             </div>
                                         ),

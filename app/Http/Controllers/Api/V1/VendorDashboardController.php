@@ -12,6 +12,7 @@ use App\Models\PlatformSetting;
 use App\Models\Product;
 use App\Models\ProductImage;
 use App\Models\ProductVariant;
+use App\Models\Review;
 use App\Models\Shipment;
 use App\Models\Shop;
 use App\Models\ShopSetting;
@@ -24,6 +25,7 @@ use App\Models\VendorProfile;
 use App\Notifications\MarketplaceAlertNotification;
 use App\Services\CourierLabelPdfService;
 use App\Services\CourierService;
+use App\Services\EngagementService;
 use App\Services\ExcelXlsxService;
 use App\Services\MediaStorageService;
 use App\Services\OrderService;
@@ -46,7 +48,8 @@ class VendorDashboardController extends Controller
         protected CourierService $courierService,
         protected OrderService $orderService,
         protected CourierLabelPdfService $labelPdfService,
-        protected ExcelXlsxService $xlsxService
+        protected ExcelXlsxService $xlsxService,
+        protected EngagementService $engagement
     ) {}
 
     public function overview(Request $request): JsonResponse
@@ -79,6 +82,14 @@ class VendorDashboardController extends Controller
             ? 'Gold Artisan'
             : (($deliveredCount >= 3 && $returnRate <= 15.0) ? 'Trusted Maker' : 'Rising Studio');
 
+        $productViews = (int) Product::where('vendor_profile_id', $vendor->id)->sum('views_count');
+        $productLikes = (int) Product::where('vendor_profile_id', $vendor->id)->sum('likes_count');
+        $shopViews = (int) ($vendor->shop?->views_count ?? 0);
+        $shopLikes = (int) ($vendor->shop?->likes_count ?? 0);
+        $reviewsCount = $vendor->shop
+            ? Review::where('shop_id', $vendor->shop->id)->where('is_approved', true)->count()
+            : 0;
+
         return response()->json([
             'vendor' => $vendor,
             'shop' => $vendor->shop,
@@ -91,6 +102,14 @@ class VendorDashboardController extends Controller
                 'platform_price_flat' => (float) ($pricingRule['flat'] ?? 0),
                 'platform_price_percent' => (float) ($pricingRule['percent'] ?? 0),
                 'unread_notifications' => $request->user()->unreadNotifications()->count(),
+                'total_views' => $productViews + $shopViews,
+                'product_views' => $productViews,
+                'shop_views' => $shopViews,
+                'total_likes' => $productLikes + $shopLikes,
+                'product_likes' => $productLikes,
+                'shop_likes' => $shopLikes,
+                'total_reviews' => $reviewsCount,
+                'avg_rating' => (float) ($vendor->shop?->rating_avg ?? 0),
             ],
             'scorecard' => [
                 'tier_badge' => $tierBadge,
@@ -101,11 +120,84 @@ class VendorDashboardController extends Controller
                 'avg_rating' => (float) ($vendor->shop?->rating_avg ?? 0),
                 'low_stock_skus' => $lowStockCount,
             ],
+            'engagement_series' => $this->engagement->buildDailySeries((int) $vendor->id, 14),
             'recent_orders' => VendorOrder::with(['order:id,order_number,payment_status,shipping_address_snapshot,created_at', 'items'])
                 ->where('vendor_profile_id', $vendor->id)
                 ->latest()
                 ->limit(5)
                 ->get(),
+        ]);
+    }
+
+    public function analytics(Request $request): JsonResponse
+    {
+        $vendor = $request->user()->vendorProfile()->with('shop')->firstOrFail();
+        $days = (int) $request->query('days', 14);
+        $days = in_array($days, [7, 14, 30], true) ? $days : 14;
+
+        $productViews = (int) Product::where('vendor_profile_id', $vendor->id)->sum('views_count');
+        $productLikes = (int) Product::where('vendor_profile_id', $vendor->id)->sum('likes_count');
+        $shopViews = (int) ($vendor->shop?->views_count ?? 0);
+        $shopLikes = (int) ($vendor->shop?->likes_count ?? 0);
+
+        $reviewsQuery = $vendor->shop
+            ? Review::with(['user:id,name', 'product:id,name,slug'])
+                ->where('shop_id', $vendor->shop->id)
+            : Review::whereRaw('1 = 0');
+
+        $totalReviews = (clone $reviewsQuery)->count();
+        $approvedReviews = (clone $reviewsQuery)->where('is_approved', true)->count();
+
+        $topProducts = Product::with(['images' => fn ($q) => $q->orderByDesc('is_primary')->orderBy('sort_order')])
+            ->where('vendor_profile_id', $vendor->id)
+            ->orderByDesc('views_count')
+            ->orderByDesc('likes_count')
+            ->orderByDesc('rating_count')
+            ->limit(10)
+            ->get(['id', 'name', 'slug', 'sku', 'views_count', 'likes_count', 'rating_avg', 'rating_count', 'status']);
+
+        $reviews = (clone $reviewsQuery)->latest()->limit(40)->get();
+
+        return response()->json([
+            'summary' => [
+                'total_views' => $productViews + $shopViews,
+                'product_views' => $productViews,
+                'shop_views' => $shopViews,
+                'total_likes' => $productLikes + $shopLikes,
+                'product_likes' => $productLikes,
+                'shop_likes' => $shopLikes,
+                'total_reviews' => $totalReviews,
+                'approved_reviews' => $approvedReviews,
+                'avg_rating' => (float) ($vendor->shop?->rating_avg ?? 0),
+                'timestamp_ist' => Carbon::now('Asia/Kolkata')->toIso8601String(),
+            ],
+            'daily_series' => $this->engagement->buildDailySeries((int) $vendor->id, $days),
+            'top_products' => $topProducts,
+            'reviews' => $reviews,
+        ]);
+    }
+
+    public function replyToReview(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'vendor_reply' => ['required', 'string', 'max:1000'],
+        ]);
+
+        $vendor = $request->user()->vendorProfile()->with('shop')->firstOrFail();
+        $review = Review::with('shop')->findOrFail($id);
+
+        if (! $vendor->shop || (int) $review->shop_id !== (int) $vendor->shop->id) {
+            return response()->json(['message' => 'You can only reply to reviews for your own atelier.'], 403);
+        }
+
+        $review->update([
+            'vendor_reply' => trim($validated['vendor_reply']),
+            'vendor_replied_at' => Carbon::now('Asia/Kolkata'),
+        ]);
+
+        return response()->json([
+            'message' => 'Artisan reply published.',
+            'review' => $review->load(['user:id,name', 'product:id,name,slug']),
         ]);
     }
 

@@ -100,9 +100,15 @@ export default function ProductCard({ product }) {
                 <div>
                     <div className="flex items-center justify-between text-[10px] text-[#765438] font-semibold uppercase tracking-[0.08em] mb-1.5">
                         <span className="truncate pr-2">{product.category?.name || 'Handcrafted'}</span>
-                        <span className="inline-flex items-center gap-1 text-[#10271D] shrink-0">
-                            <Star className="w-3 h-3 fill-[#765438] text-[#765438]" />
-                            {Number(product.rating_avg || 0).toFixed(1)}
+                        <span className="inline-flex items-center gap-2 text-[#10271D] shrink-0">
+                            <span className="inline-flex items-center gap-0.5 text-[#BA1A1A]">
+                                <Heart className="w-3 h-3 fill-[#BA1A1A]/15" />
+                                {Number(product.likes_count || 0)}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5">
+                                <Star className="w-3 h-3 fill-[#765438] text-[#765438]" />
+                                {Number(product.rating_avg || 0).toFixed(1)}
+                            </span>
                         </span>
                     </div>
                     <Link to={`/products/${product.slug}`} className="font-serif font-medium text-base text-[#1B1C1C] hover:text-[#263D32] line-clamp-2 min-h-[2.75rem] leading-snug block">

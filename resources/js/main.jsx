@@ -20,6 +20,7 @@ const VendorDashboard = lazy(() => import('./pages/VendorDashboard'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const CmsPage = lazy(() => import('./pages/CmsPage'));
 const HelpDeskPage = lazy(() => import('./pages/HelpDeskPage'));
+const DownloadAppPage = lazy(() => import('./pages/DownloadAppPage'));
 
 function PageLoader() {
     return (
@@ -82,6 +83,7 @@ function StorefrontRoutes() {
                     <Route path="/support" element={<HelpDeskPage />} />
                     <Route path="/faq" element={<HelpDeskPage />} />
                     <Route path="/how-it-works" element={<CmsPage forcedSlug="how-it-works" />} />
+                    <Route path="/download-app" element={<DownloadAppPage />} />
                     <Route path="/pages/:slug" element={<CmsPage />} />
                     <Route path="*" element={<NotFoundPage />} />
                 </Routes>

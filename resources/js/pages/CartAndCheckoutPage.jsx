@@ -595,8 +595,8 @@ export default function CartAndCheckoutPage() {
                                     />
                                     <span>
                                         I confirm that I am <strong>18+ years old</strong> and agree to the{' '}
-                                        <Link to="/pages/terms-conditions" className="underline text-[#10271D]">Terms &amp; Conditions</Link> and{' '}
-                                        <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link>.
+                                        <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link> and{' '}
+                                        <Link to="/pages/grievance-compliance" className="underline text-[#10271D]">Marketplace Guidelines</Link>.
                                     </span>
                                 </label>
                             </div>

@@ -9,10 +9,13 @@ use App\Models\CustomerAddress;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\Review;
+use App\Models\Shop;
+use App\Models\ShopLike;
 use App\Models\SupportTicket;
 use App\Models\VendorOrder;
 use App\Models\Wishlist;
 use App\Services\CourierService;
+use App\Services\EngagementService;
 use App\Services\OrderService;
 use App\Services\ShopAccessService;
 use Carbon\Carbon;
@@ -26,7 +29,8 @@ class CustomerController extends Controller
     public function __construct(
         protected ShopAccessService $shopAccess,
         protected OrderService $orderService,
-        protected CourierService $courierService
+        protected CourierService $courierService,
+        protected EngagementService $engagement
     ) {}
 
     public function getCart(Request $request): JsonResponse
@@ -190,21 +194,83 @@ class CustomerController extends Controller
             'product_id' => ['required', 'integer', 'exists:products,id'],
         ]);
 
+        $product = Product::findOrFail($validated['product_id']);
         $existing = Wishlist::where('user_id', $request->user()->id)
-            ->where('product_id', $validated['product_id'])
+            ->where('product_id', $product->id)
             ->first();
 
         if ($existing) {
             $existing->delete();
-            return response()->json(['wishlisted' => false, 'message' => 'Removed from wishlist.']);
+            $likesCount = Wishlist::where('product_id', $product->id)->count();
+            $product->update(['likes_count' => $likesCount]);
+
+            return response()->json([
+                'wishlisted' => false,
+                'likes_count' => $likesCount,
+                'message' => 'Removed from wishlist.',
+            ]);
         }
 
         Wishlist::create([
             'user_id' => $request->user()->id,
-            'product_id' => $validated['product_id'],
+            'product_id' => $product->id,
         ]);
 
-        return response()->json(['wishlisted' => true, 'message' => 'Saved to wishlist.']);
+        $likesCount = Wishlist::where('product_id', $product->id)->count();
+        $product->update(['likes_count' => $likesCount]);
+        $this->engagement->incrementDailyMetric(
+            (int) $product->vendor_profile_id,
+            (int) $product->shop_id,
+            'product',
+            (int) $product->id,
+            'likes_count'
+        );
+
+        return response()->json([
+            'wishlisted' => true,
+            'likes_count' => $likesCount,
+            'message' => 'Saved to wishlist.',
+        ]);
+    }
+
+    public function toggleShopLike(Request $request, int $shopId): JsonResponse
+    {
+        $shop = Shop::findOrFail($shopId);
+        $existing = ShopLike::where('user_id', $request->user()->id)
+            ->where('shop_id', $shop->id)
+            ->first();
+
+        if ($existing) {
+            $existing->delete();
+            $likesCount = ShopLike::where('shop_id', $shop->id)->count();
+            $shop->update(['likes_count' => $likesCount]);
+
+            return response()->json([
+                'liked' => false,
+                'likes_count' => $likesCount,
+                'message' => "Unliked {$shop->name}.",
+            ]);
+        }
+
+        ShopLike::create([
+            'user_id' => $request->user()->id,
+            'shop_id' => $shop->id,
+        ]);
+        $likesCount = ShopLike::where('shop_id', $shop->id)->count();
+        $shop->update(['likes_count' => $likesCount]);
+        $this->engagement->incrementDailyMetric(
+            (int) $shop->vendor_profile_id,
+            (int) $shop->id,
+            'shop',
+            (int) $shop->id,
+            'likes_count'
+        );
+
+        return response()->json([
+            'liked' => true,
+            'likes_count' => $likesCount,
+            'message' => "Liked {$shop->name}.",
+        ]);
     }
 
     public function addresses(Request $request): JsonResponse
@@ -640,17 +706,76 @@ class CustomerController extends Controller
             ]
         );
 
-        $product->update([
-            'rating_avg' => round((float) $product->reviews()->where('is_approved', true)->avg('rating'), 2),
-            'rating_count' => $product->reviews()->where('is_approved', true)->count(),
+        if ($review->wasRecentlyCreated) {
+            $this->engagement->incrementDailyMetric(
+                (int) $product->vendor_profile_id,
+                (int) $product->shop_id,
+                'product',
+                (int) $product->id,
+                'reviews_count'
+            );
+        }
+
+        $this->engagement->recalculateRatings($product->id, $product->shop_id);
+        $product->refresh();
+
+        return response()->json([
+            'message' => 'Review saved.',
+            'review' => $review->load('user:id,name'),
+            'product_rating_avg' => (float) $product->rating_avg,
+            'product_rating_count' => (int) $product->rating_count,
+        ], 201);
+    }
+
+    public function submitShopReview(Request $request, int $shopId): JsonResponse
+    {
+        $validated = $request->validate([
+            'rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'title' => ['nullable', 'string', 'max:160'],
+            'comment' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $product->shop->update([
-            'rating_avg' => round((float) $product->shop->reviews()->where('is_approved', true)->avg('rating'), 2),
-            'rating_count' => $product->shop->reviews()->where('is_approved', true)->count(),
-        ]);
+        $shop = Shop::findOrFail($shopId);
 
-        return response()->json(['message' => 'Review saved.', 'review' => $review], 201);
+        $verifiedOrder = VendorOrder::where('shop_id', $shop->id)
+            ->whereHas('order', fn ($q) => $q->where('user_id', $request->user()->id))
+            ->first();
+
+        $review = Review::updateOrCreate(
+            [
+                'user_id' => $request->user()->id,
+                'shop_id' => $shop->id,
+                'product_id' => null,
+            ],
+            [
+                'vendor_order_id' => $verifiedOrder?->id,
+                'rating' => $validated['rating'],
+                'title' => $validated['title'] ?? null,
+                'comment' => $validated['comment'] ?? null,
+                'is_verified_purchase' => $verifiedOrder !== null,
+                'is_approved' => true,
+            ]
+        );
+
+        if ($review->wasRecentlyCreated) {
+            $this->engagement->incrementDailyMetric(
+                (int) $shop->vendor_profile_id,
+                (int) $shop->id,
+                'shop',
+                (int) $shop->id,
+                'reviews_count'
+            );
+        }
+
+        $this->engagement->recalculateRatings(null, $shop->id);
+        $shop->refresh();
+
+        return response()->json([
+            'message' => 'Vendor review saved.',
+            'review' => $review->load('user:id,name'),
+            'rating_avg' => (float) $shop->rating_avg,
+            'rating_count' => (int) $shop->rating_count,
+        ], 201);
     }
 
     public function supportTickets(Request $request): JsonResponse

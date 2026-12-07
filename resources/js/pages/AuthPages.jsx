@@ -324,7 +324,8 @@ export function CustomerRegisterPage() {
                     <label className="sm:col-span-2 flex items-start gap-2 text-xs text-[#424844]">
                         <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 accent-[#10271D]" />
                         <span>
-                            I agree to the <Link to="/pages/terms-conditions" className="underline text-[#10271D]">Terms &amp; Conditions</Link> and <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link>.
+                            I agree to the <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link> and{' '}
+                            <Link to="/pages/grievance-compliance" className="underline text-[#10271D]">Marketplace Guidelines</Link>.
                         </span>
                     </label>
                     <button type="submit" disabled={busy} className="sm:col-span-2 rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32]">
@@ -557,7 +558,8 @@ export function VendorRegisterPage() {
                     <label className="sm:col-span-2 flex items-start gap-2 text-xs text-[#424844]">
                         <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 accent-[#10271D]" />
                         <span>
-                            I confirm that I am <strong>18+ years old</strong> and agree to the <Link to="/pages/terms-conditions" className="underline text-[#10271D]">Terms &amp; Conditions</Link> and <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link>.
+                            I confirm that I am <strong>18+ years old</strong> and agree to the <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link> and{' '}
+                            <Link to="/pages/grievance-compliance" className="underline text-[#10271D]">Marketplace Guidelines</Link>.
                         </span>
                     </label>
 
