@@ -60,12 +60,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     setState(() => _busy = true);
     try {
       final res = await AppScope.of(context).authRepo.forgotPassword(_idCtrl.text);
+      if (!mounted) return;
+      _codeCtrl.clear();
       setState(() {
         _step = 2;
         _devHint = res.devResetCode;
       });
       _startCooldown();
-      if (mounted) showAppSnack(context, res.message);
+      showAppSnack(context, res.message);
     } catch (e) {
       if (mounted) showAppSnack(context, e.toString(), isError: true);
     } finally {
@@ -84,8 +86,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             identifier: _idCtrl.text,
             token: _codeCtrl.text,
           );
+      if (!mounted) return;
       setState(() => _step = 3);
-      if (mounted) showAppSnack(context, msg);
+      showAppSnack(context, msg);
     } catch (e) {
       if (mounted) showAppSnack(context, e.toString(), isError: true);
     } finally {
@@ -140,12 +143,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
                   decoration: BoxDecoration(
                     color: done
-                        ? RiyanshTheme.emerald
+                        ? RiyanshTheme.forestGreen
                         : active
                             ? RiyanshTheme.terracotta
                             : RiyanshTheme.warmSurface,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: RiyanshTheme.border),
+                    border: Border.all(color: RiyanshTheme.linenBorder),
                   ),
                   child: Text(
                     stepTitles[i],
@@ -153,7 +156,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
-                      color: (active || done) ? Colors.white : RiyanshTheme.ink,
+                      color: (active || done) ? Colors.white : RiyanshTheme.textPrimary,
                     ),
                   ),
                 ),
@@ -236,12 +239,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       ),
                       child: const Row(
                         children: [
-                          Icon(Icons.verified_user, size: 18, color: RiyanshTheme.emerald),
+                          Icon(Icons.verified_user, size: 18, color: RiyanshTheme.forestGreen),
                           SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Email OTP Verified • Set New Password',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: RiyanshTheme.emerald),
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: RiyanshTheme.forestGreen),
                             ),
                           ),
                         ],
@@ -268,6 +271,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     ElevatedButton(
                       onPressed: _busy ? null : _resetPassword,
                       child: Text(_busy ? 'Updating...' : 'Reset Password →'),
+                    ),
+                    TextButton(
+                      onPressed: (_busy || _resendCooldown > 0) ? null : _sendCode,
+                      child: Text(_resendCooldown > 0
+                          ? 'Resend in ${_resendCooldown}s'
+                          : 'Send a new email code'),
                     ),
                   ],
                 ],

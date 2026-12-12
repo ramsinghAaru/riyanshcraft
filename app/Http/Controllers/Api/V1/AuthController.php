@@ -607,32 +607,29 @@ class AuthController extends Controller
             ->orWhere('phone', $raw)
             ->first();
 
-        if (! $user) {
-            return response()->json([
-                'message' => 'If an account matches that email or mobile number, a 6-digit Email OTP has been sent to the registered email address.',
-            ]);
-        }
-
-        RateLimiter::clear('reset_otp_fail:' . sha1(strtolower($raw)));
-        RateLimiter::clear('reset_otp_fail:' . sha1(strtolower($user->email)));
-
-        $code = (string) random_int(100000, 999999);
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $user->email],
-            [
-                'token' => Hash::make($code),
-                'created_at' => Carbon::now('Asia/Kolkata'),
-            ]
-        );
-
-        $this->emailOtpService->sendPasswordResetOtpMail($user->email, $user->name, $code, 30);
-
-        ActivityLog::record($user->id, 'auth.password_reset_requested', $user, 'Requested 6-digit Email OTP for password reset');
-
         $payload = [
-            'message' => 'A 6-digit Email OTP has been sent to your registered email address.',
+            'message' => 'If an account matches these details, a 6-digit code has been sent to its registered email address.',
             'expires_in_minutes' => 30,
         ];
+
+        if (! $user) {
+            return response()->json($payload);
+        }
+
+        $code = (string) random_int(100000, 999999);
+        DB::transaction(function () use ($user, $code) {
+            DB::table('password_reset_tokens')->upsert([[
+                'email' => $user->email,
+                'token' => Hash::make($code),
+                'created_at' => Carbon::now('Asia/Kolkata'),
+            ]], ['email'], ['token', 'created_at']);
+
+            $this->emailOtpService->sendPasswordResetOtpMail($user->email, $user->name, $code, 30);
+        });
+
+        RateLimiter::clear('reset_otp_fail:'.sha1(strtolower($raw)));
+        RateLimiter::clear('reset_otp_fail:'.sha1(strtolower($user->email)));
+        ActivityLog::record($user->id, 'auth.password_reset_requested', $user, 'Requested 6-digit Email OTP for password reset');
 
         // Expose reset code ONLY when running tests or using non-production log/array mail driver
         if (app()->environment('local', 'testing') && in_array(config('mail.default'), ['log', 'array'], true)) {

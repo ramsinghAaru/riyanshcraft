@@ -7,6 +7,7 @@ use App\Models\User;
 use Database\Seeders\PlatformSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
+use Symfony\Component\Mailer\Exception\TransportException;
 use Tests\TestCase;
 
 class AuthEmailOtpTest extends TestCase
@@ -47,6 +48,7 @@ class AuthEmailOtpTest extends TestCase
 
         Mail::assertSent(AuthOtpMail::class, function (AuthOtpMail $mail) use ($custOtp) {
             $html = $mail->render();
+
             return $mail->hasTo('aarti.otp@example.com')
                 && $mail->purpose === 'customer_signup'
                 && str_contains($html, $custOtp)
@@ -150,6 +152,7 @@ class AuthEmailOtpTest extends TestCase
 
         Mail::assertSent(AuthOtpMail::class, function (AuthOtpMail $mail) use ($customer, $code) {
             $html = $mail->render();
+
             return $mail->hasTo($customer->email)
                 && $mail->purpose === 'forgot_password'
                 && str_contains($html, $code)
@@ -159,7 +162,7 @@ class AuthEmailOtpTest extends TestCase
         // Wrong OTP fails verify-otp step
         $this->postJson('/api/v1/auth/forgot-password/verify-otp', [
             'identifier' => $customer->email,
-            'token' => '999999',
+            'token' => '000000',
         ])->assertStatus(422);
 
         // Valid OTP verifies cleanly in Step 2
@@ -180,5 +183,40 @@ class AuthEmailOtpTest extends TestCase
             'email' => $customer->email,
             'password' => 'ResetPass#2026',
         ])->assertOk();
+    }
+
+    public function test_signup_reports_a_delivery_failure_without_issuing_an_otp(): void
+    {
+        Mail::shouldReceive('to')->with('signup@example.com')
+            ->once()->andThrow(new TransportException('Mail server unavailable'));
+
+        $this->postJson('/api/v1/auth/signup/send-otp', [
+            'email' => 'signup@example.com',
+            'purpose' => 'customer_signup',
+        ])->assertServiceUnavailable()
+            ->assertJsonPath('message', 'We could not send your email verification code. Please try again.');
+
+        $this->assertDatabaseMissing('email_otps', ['email' => 'signup@example.com']);
+    }
+
+    public function test_password_reset_resend_failure_preserves_the_previous_code(): void
+    {
+        Mail::fake();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $identifier = ['identifier' => $customer->phone];
+
+        $code = $this->postJson('/api/v1/auth/forgot-password', $identifier)
+            ->assertOk()->json('dev_reset_code');
+        Mail::assertSent(AuthOtpMail::class, fn (AuthOtpMail $mail) => $mail->hasTo($customer->email));
+
+        Mail::shouldReceive('to')->with($customer->email)
+            ->once()->andThrow(new TransportException('Mail server unavailable'));
+
+        $this->postJson('/api/v1/auth/forgot-password', $identifier)
+            ->assertServiceUnavailable()
+            ->assertJsonPath('message', 'We could not send your email verification code. Please try again.');
+
+        $this->postJson('/api/v1/auth/forgot-password/verify-otp', $identifier + ['token' => $code])
+            ->assertOk()->assertJsonPath('verified', true);
     }
 }

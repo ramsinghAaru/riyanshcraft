@@ -249,6 +249,7 @@ export function CustomerRegisterPage() {
                 name: form.name.trim(),
                 purpose: 'customer_signup',
             });
+            setEmailOtp('');
             setDevHint(data.dev_otp || '');
             setStep(2);
             triggerCooldown();
@@ -499,6 +500,7 @@ export function VendorRegisterPage() {
                 name: form.full_name.trim(),
                 purpose: 'vendor_signup',
             });
+            setEmailOtp('');
             setDevHint(data.dev_otp || '');
             setStep(2);
             triggerCooldown();
@@ -715,6 +717,7 @@ export function ForgotPasswordPage() {
     const [passwordConfirmation, setPasswordConfirmation] = useState('');
     const [showPwd, setShowPwd] = useState(false);
     const [devHint, setDevHint] = useState('');
+    const [expiresInMinutes, setExpiresInMinutes] = useState(30);
     const [cooldown, triggerCooldown] = useOtpCooldown(0);
     const [busy, setBusy] = useState(false);
 
@@ -724,7 +727,9 @@ export function ForgotPasswordPage() {
         try {
             const { data } = await api.post('/auth/forgot-password', { identifier: identifier.trim() });
             notify(data.message || '6-digit Email OTP sent to your registered email address!');
+            setToken('');
             setDevHint(data.dev_reset_code || '');
+            setExpiresInMinutes(data.expires_in_minutes ?? 30);
             setStep(2);
             triggerCooldown();
         } catch (err) {
@@ -827,8 +832,7 @@ export function ForgotPasswordPage() {
                 {step === 2 && (
                     <form onSubmit={verifyOtp}>
                         <EmailOtpStepBox
-                            emailLabel="Registered Account"
-                            email={identifier.trim()}
+                            expiresInMinutes={expiresInMinutes}
                             otp={token}
                             onOtpChange={setToken}
                             devHint={devHint}
@@ -890,6 +894,14 @@ export function ForgotPasswordPage() {
                             className="w-full rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] disabled:opacity-60"
                         >
                             {busy ? 'Updating...' : 'Reset Password →'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={requestCode}
+                            disabled={busy || cooldown > 0}
+                            className="text-xs font-semibold text-[#765438] underline disabled:opacity-50"
+                        >
+                            {cooldown > 0 ? `Resend OTP in ${cooldown}s` : 'Send a new email code'}
                         </button>
                     </form>
                 )}

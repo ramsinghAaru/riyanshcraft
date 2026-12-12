@@ -106,7 +106,7 @@ class _VendorStudioScreenState extends State<VendorStudioScreen> {
                           StatusChip(label: 'Application: ${vendor.approvalStatus}'),
                           const SizedBox(height: 8),
                           const Text(
-                            'Your shop unlocks product uploads once Super Admin approves your KYC registration (no email OTP required; ₹0 subscription fee).',
+                            'After email verification, your shop unlocks product uploads once Super Admin approves your KYC registration (₹0 subscription fee).',
                             style: TextStyle(fontSize: 12.5),
                           ),
                         ],

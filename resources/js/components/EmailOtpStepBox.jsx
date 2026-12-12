@@ -2,8 +2,8 @@ import React from 'react';
 import { MailCheck } from 'lucide-react';
 
 export default function EmailOtpStepBox({
-    emailLabel = 'Email Address',
     email,
+    expiresInMinutes = 15,
     otp,
     onOtpChange,
     devHint,
@@ -22,7 +22,7 @@ export default function EmailOtpStepBox({
                 <div>
                     <div className="font-semibold text-[#10271D]">6-Digit Email OTP Verification</div>
                     <p className="mt-0.5">
-                        Enter the 6-digit verification code sent to <strong>{email}</strong> ({emailLabel}). Valid for 15 minutes.
+                        Enter the 6-digit code sent to {email ? <strong>{email}</strong> : 'your registered email address'}. Valid for {expiresInMinutes} minutes.
                     </p>
                 </div>
             </div>
@@ -50,6 +50,7 @@ export default function EmailOtpStepBox({
                 <input
                     type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={6}
                     required
                     value={otp}

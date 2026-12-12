@@ -5,17 +5,21 @@ namespace App\Services;
 use App\Mail\AuthOtpMail;
 use App\Models\EmailOtp;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 class EmailOtpService
 {
     public const PURPOSE_CUSTOMER_SIGNUP = 'customer_signup';
+
     public const PURPOSE_VENDOR_SIGNUP = 'vendor_signup';
+
     public const PURPOSE_FORGOT_PASSWORD = 'forgot_password';
 
     public function normalizeEmail(string $email): string
@@ -36,38 +40,26 @@ class EmailOtpService
     ): string {
         $normalized = $this->normalizeEmail($email);
         $failKey = $this->failRateKey($purpose, $normalized);
-        RateLimiter::clear($failKey);
-
         $code = $fixedCode ?? (string) random_int(100000, 999999);
-        $now = Carbon::now('Asia/Kolkata');
 
-        EmailOtp::updateOrCreate(
-            ['email' => $normalized, 'purpose' => $purpose],
-            [
-                'otp_hash' => Hash::make($code),
-                'verification_token' => null,
-                'attempts' => 0,
-                'verified_at' => null,
-                'consumed_at' => null,
-                'expires_at' => $now->copy()->addMinutes($ttlMinutes),
-                'ip_address' => $ip,
-            ]
-        );
+        DB::transaction(function () use ($normalized, $purpose, $code, $recipientName, $ttlMinutes, $ip) {
+            EmailOtp::updateOrCreate(
+                ['email' => $normalized, 'purpose' => $purpose],
+                [
+                    'otp_hash' => Hash::make($code),
+                    'verification_token' => null,
+                    'attempts' => 0,
+                    'verified_at' => null,
+                    'consumed_at' => null,
+                    'expires_at' => Carbon::now('Asia/Kolkata')->addMinutes($ttlMinutes),
+                    'ip_address' => $ip,
+                ]
+            );
 
-        try {
-            Mail::to($normalized)->send(new AuthOtpMail(
-                recipientName: trim($recipientName) !== '' ? trim($recipientName) : 'Valued Patron',
-                otpCode: $code,
-                purpose: $purpose,
-                expiryMinutes: $ttlMinutes
-            ));
-        } catch (\Throwable $e) {
-            Log::warning('Auth OTP email delivery failed', [
-                'email' => $normalized,
-                'purpose' => $purpose,
-                'error' => $e->getMessage(),
-            ]);
-        }
+            $this->sendOtpMail($normalized, $recipientName, $code, $purpose, $ttlMinutes);
+        });
+
+        RateLimiter::clear($failKey);
 
         return $code;
     }
@@ -176,24 +168,30 @@ class EmailOtpService
 
     public function sendPasswordResetOtpMail(string $email, string $recipientName, string $code, int $ttlMinutes = 30): void
     {
-        $normalized = $this->normalizeEmail($email);
+        $this->sendOtpMail($email, $recipientName, $code, self::PURPOSE_FORGOT_PASSWORD, $ttlMinutes);
+    }
+
+    protected function sendOtpMail(string $email, string $recipientName, string $code, string $purpose, int $ttlMinutes): void
+    {
         try {
-            Mail::to($normalized)->send(new AuthOtpMail(
-                recipientName: trim($recipientName) !== '' ? trim($recipientName) : 'Valued Member',
+            Mail::to($this->normalizeEmail($email))->send(new AuthOtpMail(
+                recipientName: trim($recipientName) ?: 'Valued Member',
                 otpCode: $code,
-                purpose: self::PURPOSE_FORGOT_PASSWORD,
+                purpose: $purpose,
                 expiryMinutes: $ttlMinutes
             ));
-        } catch (\Throwable $e) {
-            Log::warning('Password reset OTP email failed', [
-                'email' => $normalized,
-                'error' => $e->getMessage(),
+        } catch (TransportExceptionInterface $exception) {
+            Log::warning('Auth OTP email delivery failed', [
+                'purpose' => $purpose,
+                'error' => $exception->getMessage(),
             ]);
+
+            abort(503, 'We could not send your email verification code. Please try again.');
         }
     }
 
     protected function failRateKey(string $purpose, string $normalizedEmail): string
     {
-        return "email_otp_fail:{$purpose}:" . sha1($normalizedEmail);
+        return "email_otp_fail:{$purpose}:".sha1($normalizedEmail);
     }
 }

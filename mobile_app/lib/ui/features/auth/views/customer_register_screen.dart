@@ -127,12 +127,14 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
         name: _nameCtrl.text,
         purpose: 'customer_signup',
       );
+      if (!mounted) return;
+      _otpCtrl.clear();
       setState(() {
         _step = 2;
         _devOtpHint = res.devOtp;
       });
       _startCooldown();
-      if (mounted) showAppSnack(context, res.message);
+      showAppSnack(context, res.message);
     } catch (e) {
       if (mounted) showAppSnack(context, e.toString(), isError: true);
     } finally {
@@ -254,7 +256,7 @@ class _CustomerRegisterScreenState extends State<CustomerRegisterScreen> {
                           decoration: BoxDecoration(
                             color: RiyanshTheme.warmSurface,
                             borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: RiyanshTheme.border),
+                            border: Border.all(color: RiyanshTheme.linenBorder),
                           ),
                           child: Text(
                             'Enter the 6-digit verification OTP sent to ${_emailCtrl.text.trim()}',
