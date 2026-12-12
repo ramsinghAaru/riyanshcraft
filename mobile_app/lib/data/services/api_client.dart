@@ -32,8 +32,8 @@ class ApiClient {
   final TokenStorageService _tokenStorage;
   final http.Client _http;
 
-  Future<Map<String, String>> _buildHeaders({bool jsonBody = true}) async {
-    final token = await _tokenStorage.readToken();
+  Future<Map<String, String>> _buildHeaders({bool jsonBody = true, String? authToken}) async {
+    final token = authToken ?? await _tokenStorage.readToken();
     return {
       HttpHeaders.acceptHeader: 'application/json',
       if (jsonBody) HttpHeaders.contentTypeHeader: 'application/json; charset=UTF-8',
@@ -138,11 +138,12 @@ class ApiClient {
   Future<Map<String, dynamic>> put(
     String path, {
     Map<String, dynamic>? body,
+    String? authToken,
   }) async {
     return _send(() async {
       return _http.put(
         _uri(path),
-        headers: await _buildHeaders(),
+        headers: await _buildHeaders(authToken: authToken),
         body: jsonEncode(body ?? const <String, dynamic>{}),
       );
     });
@@ -161,11 +162,11 @@ class ApiClient {
     });
   }
 
-  Future<Map<String, dynamic>> delete(String path) async {
+  Future<Map<String, dynamic>> delete(String path, {String? authToken}) async {
     return _send(() async {
       return _http.delete(
         _uri(path),
-        headers: await _buildHeaders(jsonBody: false),
+        headers: await _buildHeaders(jsonBody: false, authToken: authToken),
       );
     });
   }

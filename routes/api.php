@@ -6,18 +6,20 @@ use App\Http\Controllers\Api\V1\AdminSocialController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CrmController;
 use App\Http\Controllers\Api\V1\CustomerController;
+use App\Http\Controllers\Api\V1\FirebasePushController;
 use App\Http\Controllers\Api\V1\MarketplaceController;
 use App\Http\Controllers\Api\V1\VendorDashboardController;
 use App\Http\Controllers\Api\V1\WebhookController;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
-    Route::get('/health', function (\Illuminate\Http\Request $request) {
+    Route::get('/health', function (Request $request) {
         $dbOk = true;
         try {
             DB::select('SELECT 1');
-        } catch (\Throwable) {
+        } catch (Throwable) {
             $dbOk = false;
         }
 
@@ -41,6 +43,7 @@ Route::prefix('v1')->group(function () {
 
     // Public Marketplace & Storefronts (read/browse hit limit)
     Route::middleware('throttle:api-public-browse')->group(function () {
+        Route::get('/push/firebase-config', [FirebasePushController::class, 'config']);
         Route::get('/marketplace/home', [MarketplaceController::class, 'home']);
         Route::get('/marketplace/categories', [MarketplaceController::class, 'categories']);
         Route::get('/marketplace/products', [MarketplaceController::class, 'products']);
@@ -84,6 +87,8 @@ Route::prefix('v1')->group(function () {
     Route::middleware('auth:sanctum')->group(function () {
         Route::middleware('throttle:api-customer')->group(function () {
             Route::get('/auth/me', [AuthController::class, 'me']);
+            Route::put('/auth/push-device', [FirebasePushController::class, 'registerDevice']);
+            Route::delete('/auth/push-device', [FirebasePushController::class, 'unregisterDevice']);
             Route::get('/auth/sessions', [AuthController::class, 'sessions']);
             Route::post('/auth/logout', [AuthController::class, 'logout']);
             Route::post('/auth/logout-all', [AuthController::class, 'logoutAll']);
@@ -280,6 +285,7 @@ Route::prefix('v1')->group(function () {
             Route::put('/settings', [AdminController::class, 'updateSettings']);
             Route::post('/brand-logo', [AdminController::class, 'uploadBrandLogo']);
             Route::get('/integration-settings', [AdminController::class, 'integrationSettings']);
+            Route::get('/firebase-push', [FirebasePushController::class, 'settings']);
             Route::get('/storage-settings', [AdminController::class, 'storageSettings']);
             Route::get('/courier-settings', [AdminController::class, 'courierSettings']);
             Route::post('/courier-settings/quote', [AdminController::class, 'simulateCourierRate']);
@@ -302,6 +308,8 @@ Route::prefix('v1')->group(function () {
                 Route::put('/integration-settings', [AdminController::class, 'updateIntegrationSettings']);
                 Route::post('/integration-settings/test-cashfree', [AdminController::class, 'testCashfreeSettings']);
                 Route::post('/integration-settings/test-smtp', [AdminController::class, 'testSmtpSettings']);
+                Route::post('/firebase-push', [FirebasePushController::class, 'saveSettings']);
+                Route::post('/firebase-push/test', [FirebasePushController::class, 'test']);
                 Route::put('/courier-settings', [AdminController::class, 'updateCourierSettings']);
                 Route::post('/courier-settings/test', [AdminController::class, 'testCourierSettings']);
                 Route::post('/payouts/{id}/process', [AdminController::class, 'processPayout']);

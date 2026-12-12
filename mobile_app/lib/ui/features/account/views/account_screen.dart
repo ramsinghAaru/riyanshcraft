@@ -152,6 +152,7 @@ class _AccountScreenState extends State<AccountScreen> {
     }
 
     final vm = _vm!;
+    final push = AppScope.of(context).push;
     return Scaffold(
       appBar: BrandAppBar(title: user.isVendor ? 'Vendor Account' : 'My Account'),
       body: AnimatedBuilder(
@@ -209,6 +210,25 @@ class _AccountScreenState extends State<AccountScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+
+                ListenableBuilder(
+                  listenable: push,
+                  builder: (context, _) {
+                    if (!push.available) return const SizedBox.shrink();
+                    return SwitchListTile(
+                      title: const Text('Push notifications'),
+                      subtitle: const Text('Order updates and marketplace alerts'),
+                      value: push.enabled,
+                      onChanged: push.busy ? null : (enabled) async {
+                        try {
+                          await push.setEnabled(enabled);
+                        } catch (error) {
+                          if (context.mounted) showAppSnack(context, error.toString(), isError: true);
+                        }
+                      },
+                    );
+                  },
+                ),
 
                 if (user.isVendor) ...[
                   ElevatedButton.icon(

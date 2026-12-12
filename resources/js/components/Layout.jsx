@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import BrowserPushToggle from './BrowserPushToggle';
 import PngIcon from './PngIcon';
 
 export default function Layout({ children }) {
@@ -490,6 +491,7 @@ export default function Layout({ children }) {
 
                 <div className="border-t border-[#E9DFD0] py-4 px-4 lg:px-10">
                     <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#727974]">
+                        <BrowserPushToggle />
                         <span>© {new Date().getFullYear()} {platform.marketplace_name || 'RIYANSH LIVING'} • Powered by {platform.owner_company || 'RIYANSH TECH SOLUTIONS'}. All rights reserved.</span>
                         <span>{platform.footer_legal_badge || 'Consumer Protection (E-Commerce) Rules, 2020 • DPDP Act, 2023 • Made in India • IST'}</span>
                     </div>

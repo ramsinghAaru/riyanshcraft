@@ -5,6 +5,7 @@ import '../../data/repositories/customer_repository.dart';
 import '../../data/repositories/marketplace_repository.dart';
 import '../../data/repositories/vendor_repository.dart';
 import '../../data/services/api_client.dart';
+import '../../data/services/firebase_push_registration.dart';
 import '../../data/services/token_storage_service.dart';
 import '../../domain/models/app_user.dart';
 import '../../domain/models/commerce_models.dart';
@@ -21,12 +22,14 @@ class AppState extends ChangeNotifier {
     marketplaceRepo = MarketplaceRepository(apiClient: client);
     customerRepo = CustomerRepository(apiClient: client);
     vendorRepo = VendorRepository(apiClient: client);
+    push = FirebasePushRegistration(client, storage);
   }
 
   late final AuthRepository authRepo;
   late final MarketplaceRepository marketplaceRepo;
   late final CustomerRepository customerRepo;
   late final VendorRepository vendorRepo;
+  late final FirebasePushRegistration push;
 
   AppUser? _user;
   AppUser? get user => _user;
@@ -205,6 +208,12 @@ class AppState extends ChangeNotifier {
     _wishlistItems = const [];
     _wishlistIds = <int>{};
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    push.dispose();
+    super.dispose();
   }
 }
 

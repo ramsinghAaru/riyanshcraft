@@ -49,8 +49,8 @@ class SecurityHeadersMiddleware
                 "media-src 'self' blob: https:",
                 "font-src 'self' data: https://fonts.gstatic.com",
                 "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com{$devViteOrigins}",
-                "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com{$devViteOrigins}",
-                "connect-src 'self' https://riyanshliving.in https://www.riyanshliving.in https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com{$devViteOrigins}",
+                "script-src 'self' 'unsafe-inline' https://sdk.cashfree.com https://www.gstatic.com{$devViteOrigins}",
+                "connect-src 'self' https://riyanshliving.in https://www.riyanshliving.in https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com https://fcm.googleapis.com{$devViteOrigins}",
                 "frame-src 'self' https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
             ]);
 

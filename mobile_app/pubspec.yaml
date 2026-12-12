@@ -1,7 +1,7 @@
 name: riyansh_living_app
 description: RIYANSH LIVING official Android & iOS multi-vendor handmade craft marketplace app (riyanshliving.in).
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.2+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -15,6 +15,8 @@ dependencies:
   shared_preferences: ^2.3.3
   image_picker: ^1.1.2
   flutter_cashfree_pg_sdk: ^2.7.0+55
+  firebase_core: ^5.2.0
+  firebase_messaging: ^17.1.0
 
 dev_dependencies:
   flutter_test:

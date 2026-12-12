@@ -17,6 +17,7 @@ import AdminReviewsPanel from '../components/AdminReviewsPanel';
 import EngagementAnalyticsChart from '../components/EngagementAnalyticsChart';
 import SellerOutreachHub from '../components/outreach/SellerOutreachHub';
 import AdminSocialLinksPanel from '../components/AdminSocialLinksPanel';
+import FirebasePushSettings from '../components/FirebasePushSettings';
 
 const NAV_GROUPS = [
     {
@@ -50,6 +51,7 @@ const NAV_GROUPS = [
         items: [
             ['payments', 'Revenue & Payments', '/images/icons/payments.png'],
             ['integrations', 'Cashfree & SMTP Settings', '/images/icons/settings.png'],
+            ['firebase_push', 'Firebase Push', '/images/icons/settings.png'],
             ['settings', 'Site Content & Settings', '/images/icons/settings.png'],
             ['courier', 'Courier APIs (Shiprocket & XpressBees)', '/images/icons/orders.png'],
             ['storage', 'Cloud Storage (S3)', '/images/icons/settings.png'],
@@ -2441,6 +2443,8 @@ export default function AdminDashboard() {
                             </div>
                         </form>
                     )}
+
+                    {tab === 'firebase_push' && <FirebasePushSettings />}
 
                     {tab === 'integrations' && (
                         <form

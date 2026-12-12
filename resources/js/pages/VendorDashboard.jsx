@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 import api, { calcPlatformAddon, calcPlatformDeductionBreakdown, formatINR, formatIST, getWebsitePrices } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import BrowserPushToggle from '../components/BrowserPushToggle';
 import CrmPanel from '../components/CrmPanel';
 import ServerDataTable from '../components/ServerDataTable';
 import HelpDeskPanel from '../components/HelpDeskPanel';
@@ -2409,6 +2410,9 @@ export default function VendorDashboard() {
                             <ExternalLink className="w-3.5 h-3.5" /> Live Storefront
                         </Link>
                     )}
+                    <div className="hidden lg:block">
+                        <BrowserPushToggle />
+                    </div>
                     <button
                         type="button"
                         onClick={() => setTab('notifications')}
