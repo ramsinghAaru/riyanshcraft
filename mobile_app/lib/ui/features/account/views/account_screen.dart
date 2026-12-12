@@ -202,17 +202,6 @@ class _AccountScreenState extends State<AccountScreen> {
                                 ),
                               ],
                             ),
-                            if (user.referralCode.isNotEmpty)
-                              ActionChip(
-                                backgroundColor: Colors.white12,
-                                labelStyle: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
-                                avatar: const Icon(Icons.copy, size: 14, color: Colors.white),
-                                label: Text('Ref: ${user.referralCode}'),
-                                onPressed: () {
-                                  Clipboard.setData(ClipboardData(text: user.referralCode));
-                                  showAppSnack(context, 'Referral code copied! Share for ₹${vm.wallet.referralBonusAmount.toStringAsFixed(0)} bonus.');
-                                },
-                              ),
                           ],
                         ),
                       ],
@@ -473,7 +462,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
-                    leading: const Icon(Icons.favorite_rounded, color: RiyanshTheme.danger, size: 26),
+                    leading: const ThemePngIcon('wishlist-active', size: 26, radius: 7),
                     title: Text(
                       'Curated Wishlist (${appState.wishlistCount} saved)',
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),

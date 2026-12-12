@@ -209,12 +209,8 @@ class MarketplaceController extends Controller
             }
         }
 
-        $rule = PlatformSetting::websitePricingRule();
-        $pct = (float) ($rule['percent'] ?? 0.0) + (float) ($rule['commission_percent'] ?? 0.0);
-        $flat = (float) ($rule['flat'] ?? 0.0) + (float) ($rule['shipping_included_amount'] ?? 0.0);
         $baseSql = '(CASE WHEN sale_price IS NOT NULL AND sale_price > 0 AND sale_price < regular_price THEN sale_price ELSE regular_price END)';
-        $rawPriceSql = "({$baseSql} + COALESCE(platform_price, ({$baseSql} * {$pct} / 100.0) + {$flat}))";
-        $websitePriceSql = "(CASE WHEN regular_price > 0 AND {$rawPriceSql} > regular_price THEN regular_price ELSE {$rawPriceSql} END)";
+        $websitePriceSql = $baseSql;
 
         if ($min = $request->query('min_price')) {
             $query->whereRaw("{$websitePriceSql} >= ?", [(float) $min]);
@@ -931,7 +927,8 @@ class MarketplaceController extends Controller
             'phone' => ['required', 'string', 'max:20'],
             'dob' => ['required', 'date', 'before_or_equal:' . $maxAdultDob],
             'accepted_terms' => ['accepted'],
-            'address_line_1' => ['required', 'string', 'max:255'],
+            'address_line_1' => ['required', 'string', 'max:200'],
+            'address_line_2' => ['nullable', 'string', 'max:100'],
             'city' => ['required', 'string', 'max:100'],
             'state' => ['required', 'string', 'max:100'],
             'pincode' => ['required', 'string', 'max:15'],
@@ -966,6 +963,16 @@ class MarketplaceController extends Controller
 
             $result = DB::transaction(function () use ($validated, $email, $phone, $items) {
                 $now = Carbon::now('Asia/Kolkata');
+                $normalizedLines = CustomerAddress::normalizeAddressLines(
+                    $validated['address_line_1'],
+                    $validated['address_line_2'] ?? null,
+                    100
+                );
+                $fullAddress = trim(implode(', ', array_filter([
+                    $normalizedLines['address_line_1'],
+                    $normalizedLines['address_line_2'],
+                ])));
+
                 $user = User::create([
                     'name' => trim($validated['name']),
                     'email' => $email,
@@ -974,7 +981,7 @@ class MarketplaceController extends Controller
                     'terms_accepted_at' => $now,
                     'password' => Hash::make(Str::random(24)),
                     'status' => 'active',
-                    'address' => trim($validated['address_line_1']),
+                    'address' => $fullAddress,
                     'city' => trim($validated['city']),
                     'state' => trim($validated['state']),
                     'pincode' => trim($validated['pincode']),
@@ -990,7 +997,8 @@ class MarketplaceController extends Controller
                     'label' => 'Home',
                     'recipient_name' => trim($validated['name']),
                     'phone' => $phone,
-                    'address_line_1' => trim($validated['address_line_1']),
+                    'address_line_1' => $normalizedLines['address_line_1'],
+                    'address_line_2' => $normalizedLines['address_line_2'],
                     'city' => trim($validated['city']),
                     'state' => trim($validated['state']),
                     'pincode' => trim($validated['pincode']),

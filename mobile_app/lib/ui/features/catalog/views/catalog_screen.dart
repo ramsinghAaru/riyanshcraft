@@ -7,6 +7,7 @@ import '../../../core/app_state.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/brand_app_bar.dart';
 import '../../../core/widgets/product_card.dart';
+import '../../../core/widgets/theme_png_icon.dart';
 import '../view_models/catalog_view_model.dart';
 
 class CatalogScreen extends StatefulWidget {
@@ -157,7 +158,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                               isDense: true,
                               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               hintText: 'Search SKU, craft, decor...',
-                              prefixIcon: const Icon(Icons.search, size: 19),
+                              prefixIcon: const Padding(
+                                padding: EdgeInsets.all(10),
+                                child: ThemePngIcon('search', size: 20, radius: 5),
+                              ),
                               suffixIcon: _searchController.text.isNotEmpty
                                   ? IconButton(
                                       icon: const Icon(Icons.clear, size: 18),
@@ -444,14 +448,14 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                                   children: [
                                                     IconButton(
                                                       onPressed: () => _handleToggleWishlist(context, appState, p),
-                                                      icon: Icon(
-                                                        wishlisted ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                                        color: wishlisted ? RiyanshTheme.danger : RiyanshTheme.textSecondary,
+                                                      icon: ThemePngIcon(
+                                                        wishlisted ? 'wishlist-active' : 'wishlist',
+                                                        size: 22,
                                                       ),
                                                     ),
                                                     IconButton(
                                                       onPressed: p.stockQuantity <= 0 ? null : () => _handleAddToBag(context, appState, p),
-                                                      icon: const Icon(Icons.add_shopping_cart_rounded, color: RiyanshTheme.forestGreen),
+                                                      icon: const ThemePngIcon('bag', size: 22),
                                                     ),
                                                   ],
                                                 ),

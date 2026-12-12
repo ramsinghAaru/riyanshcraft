@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../app_state.dart';
 import '../theme.dart';
+import 'india_state_city_fields.dart';
 
 Future<void> showEditProfileDialog(BuildContext context) async {
   final appState = AppScope.of(context);
@@ -11,8 +12,8 @@ Future<void> showEditProfileDialog(BuildContext context) async {
 
   final nameCtrl = TextEditingController(text: user.name);
   final phoneCtrl = TextEditingController(text: user.phone);
-  final cityCtrl = TextEditingController(text: user.city ?? '');
-  final stateCtrl = TextEditingController(text: user.state ?? '');
+  String cityValue = user.city ?? '';
+  String stateValue = user.state ?? '';
   final pinCtrl = TextEditingController(text: user.pincode ?? '');
   bool busy = false;
 
@@ -33,9 +34,12 @@ Future<void> showEditProfileDialog(BuildContext context) async {
                 decoration: const InputDecoration(labelText: 'Mobile Number *'),
               ),
               const SizedBox(height: 10),
-              TextField(controller: cityCtrl, decoration: const InputDecoration(labelText: 'City')),
-              const SizedBox(height: 10),
-              TextField(controller: stateCtrl, decoration: const InputDecoration(labelText: 'State')),
+              IndiaStateCityFields(
+                stateValue: stateValue,
+                cityValue: cityValue,
+                onStateChanged: (st) => setModalState(() => stateValue = st),
+                onCityChanged: (c) => setModalState(() => cityValue = c),
+              ),
               const SizedBox(height: 10),
               TextField(
                 controller: pinCtrl,
@@ -60,8 +64,8 @@ Future<void> showEditProfileDialog(BuildContext context) async {
                       await appState.updateProfile(
                         name: nameCtrl.text,
                         phone: phoneCtrl.text,
-                        city: cityCtrl.text,
-                        state: stateCtrl.text,
+                        city: cityValue,
+                        state: stateValue,
                         pincode: pinCtrl.text,
                       );
                       if (ctx.mounted) Navigator.pop(ctx);

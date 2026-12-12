@@ -8,7 +8,7 @@ class VendorRepository {
 
   final ApiClient _api;
 
-  Future<({VendorDashboardStats stats, List<VendorOrderSummary> recentOrders})> fetchOverview() async {
+  Future<({VendorDashboardStats stats, List<VendorOrderSummary> recentOrders, List<EngagementPoint> engagementSeries})> fetchOverview() async {
     final json = await _api.get('/vendor/dashboard');
     final stats = VendorDashboardStats.fromJson(
       (json['stats'] as Map<String, dynamic>?) ?? const <String, dynamic>{},
@@ -17,7 +17,26 @@ class VendorRepository {
         .whereType<Map<String, dynamic>>()
         .map(VendorOrderSummary.fromJson)
         .toList();
-    return (stats: stats, recentOrders: recent);
+    final series = ((json['engagement_series'] as List<dynamic>?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(EngagementPoint.fromJson)
+        .toList();
+    return (stats: stats, recentOrders: recent, engagementSeries: series);
+  }
+
+  Future<VendorAnalyticsBundle> fetchAnalytics({int days = 14}) async {
+    final json = await _api.get('/vendor/analytics', query: {'days': days.toString()});
+    return VendorAnalyticsBundle.fromJson(json);
+  }
+
+  Future<ReviewItem> replyToReview({
+    required int reviewId,
+    required String vendorReply,
+  }) async {
+    final json = await _api.post('/vendor/reviews/$reviewId/reply', body: {
+      'vendor_reply': vendorReply.trim(),
+    });
+    return ReviewItem.fromJson((json['review'] as Map<String, dynamic>?) ?? const {});
   }
 
   Future<List<ProductItem>> fetchProducts() async {

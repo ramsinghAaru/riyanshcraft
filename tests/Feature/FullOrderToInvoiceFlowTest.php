@@ -127,6 +127,7 @@ class FullOrderToInvoiceFlowTest extends TestCase
             'sku' => 'E2E-SHEESHAM-01',
             'hsn_code' => '4420',
             'regular_price' => 1000.00,
+            'prepaid_discount_amount' => 50.00,
             'stock_quantity' => 12,
             'weight_grams' => 800,
             'status' => 'active',
@@ -144,7 +145,7 @@ class FullOrderToInvoiceFlowTest extends TestCase
             'is_default' => true,
         ]);
 
-        // 3. Customer adds item -> checks shipping quote -> places Cashfree prepaid order (₹2000 - 5% = ₹1900)
+        // 3. Customer adds item -> checks shipping quote -> places Cashfree prepaid order (₹2000 - ₹100 fixed discount = ₹1900)
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
             'product_id' => $product->id,
             'quantity' => 2,

@@ -286,8 +286,8 @@ class CustomerController extends Controller
             'label' => ['nullable', 'string', 'max:50'],
             'recipient_name' => ['required', 'string', 'max:150'],
             'phone' => ['required', 'string', 'max:20'],
-            'address_line_1' => ['required', 'string', 'max:255'],
-            'address_line_2' => ['nullable', 'string', 'max:255'],
+            'address_line_1' => ['required', 'string', 'max:200'],
+            'address_line_2' => ['nullable', 'string', 'max:100'],
             'landmark' => ['nullable', 'string', 'max:150'],
             'city' => ['required', 'string', 'max:100'],
             'state' => ['required', 'string', 'max:100'],
@@ -295,12 +295,20 @@ class CustomerController extends Controller
             'is_default' => ['boolean'],
         ]);
 
+        $normalizedLines = CustomerAddress::normalizeAddressLines(
+            $validated['address_line_1'],
+            $validated['address_line_2'] ?? null,
+            100
+        );
+
         if (! empty($validated['is_default'])) {
             CustomerAddress::where('user_id', $request->user()->id)->update(['is_default' => false]);
         }
 
         $address = CustomerAddress::create([
             ...$validated,
+            'address_line_1' => $normalizedLines['address_line_1'],
+            'address_line_2' => $normalizedLines['address_line_2'],
             'user_id' => $request->user()->id,
             'label' => $validated['label'] ?? 'Home',
         ]);
@@ -398,6 +406,45 @@ class CustomerController extends Controller
             );
 
             return response()->json(['message' => 'Order payment verified via Cashfree.', 'order' => $updated]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function verifyOrderPaymentByCfOrder(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'cashfree_order_id' => ['required', 'string'],
+            'cashfree_payment_id' => ['nullable', 'string'],
+            'cashfree_signature' => ['nullable', 'string'],
+        ]);
+
+        $order = Order::where('user_id', $request->user()->id)
+            ->where('cashfree_order_id', trim($validated['cashfree_order_id']))
+            ->firstOrFail();
+
+        try {
+            $updated = $this->orderService->verifyOrderPayment(
+                $order,
+                $validated['cashfree_order_id'],
+                $validated['cashfree_payment_id'] ?? null,
+                $validated['cashfree_signature'] ?? null
+            );
+
+            return response()->json(['message' => 'Order payment verified via Cashfree.', 'order' => $updated]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function retryCashfreePayment(Request $request, int $orderId): JsonResponse
+    {
+        $order = Order::where('user_id', $request->user()->id)->where('id', $orderId)->firstOrFail();
+
+        try {
+            $result = $this->orderService->retryCashfreePaymentSession($order);
+
+            return response()->json($result);
         } catch (Throwable $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

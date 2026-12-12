@@ -42,9 +42,9 @@ void main() {
     expect(find.text('4mm Cotton Macrame Wall Hanging'), findsOneWidget);
     expect(find.text('₹720.00'), findsOneWidget);
     expect(find.text('Free Shipping (₹0)'), findsOneWidget);
-    expect(find.byIcon(Icons.shopping_bag_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.flash_on_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.favorite_border_rounded), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is ThemePngIcon && w.name == 'bag'), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is ThemePngIcon && w.name == 'buy'), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is ThemePngIcon && w.name == 'wishlist'), findsOneWidget);
   });
 
   testWidgets('ThemePngIcon renders themed asset icon image', (tester) async {

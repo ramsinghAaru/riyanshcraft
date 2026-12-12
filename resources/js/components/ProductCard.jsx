@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Heart, ShoppingBag, Star, Store, Zap } from 'lucide-react';
 import api, { formatINR, getWebsitePrices } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import PngIcon from './PngIcon';
 
 export default function ProductCard({ product }) {
     const navigate = useNavigate();
@@ -92,7 +93,7 @@ export default function ProductCard({ product }) {
                             : 'bg-white/95 text-[#1B1C1C] border-[#E9DFD0] hover:bg-[#10271D] hover:text-white hover:border-[#10271D]'
                     }`}
                 >
-                    <Heart className={`w-3.5 h-3.5 ${isWishlisted ? 'fill-[#BA1A1A]' : ''}`} />
+                    <PngIcon name={isWishlisted ? 'wishlist-active' : 'wishlist'} size={18} />
                 </button>
             </Link>
 
@@ -101,12 +102,12 @@ export default function ProductCard({ product }) {
                     <div className="flex items-center justify-between text-[10px] text-[#765438] font-semibold uppercase tracking-[0.08em] mb-1.5">
                         <span className="truncate pr-2">{product.category?.name || 'Handcrafted'}</span>
                         <span className="inline-flex items-center gap-2 text-[#10271D] shrink-0">
-                            <span className="inline-flex items-center gap-0.5 text-[#BA1A1A]">
-                                <Heart className="w-3 h-3 fill-[#BA1A1A]/15" />
+                            <span className="inline-flex items-center gap-1 text-[#BA1A1A]">
+                                <PngIcon name={isWishlisted ? 'wishlist-active' : 'like'} size={14} />
                                 {Number(product.likes_count || 0)}
                             </span>
-                            <span className="inline-flex items-center gap-0.5">
-                                <Star className="w-3 h-3 fill-[#765438] text-[#765438]" />
+                            <span className="inline-flex items-center gap-1">
+                                <PngIcon name="star" size={14} />
                                 {Number(product.rating_avg || 0).toFixed(1)}
                             </span>
                         </span>
@@ -119,7 +120,7 @@ export default function ProductCard({ product }) {
                             to={`/shop/${product.shop.slug}`}
                             className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[#424844] hover:text-[#10271D]"
                         >
-                            <Store className="w-3 h-3 text-[#765438] shrink-0" />
+                            <PngIcon name="shops" size={14} />
                             <span className="truncate">{product.shop.name}</span>
                         </Link>
                     )}
@@ -148,7 +149,7 @@ export default function ProductCard({ product }) {
                                 className="inline-flex items-center gap-1 rounded bg-[#10271D] text-white px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider hover:bg-[#263D32] transition"
                                 title="Add to Bag"
                             >
-                                <ShoppingBag className="w-3.5 h-3.5" />
+                                <PngIcon name="bag" size={14} />
                                 <span>Add</span>
                             </button>
                             <button
@@ -156,7 +157,7 @@ export default function ProductCard({ product }) {
                                 className="inline-flex items-center gap-1 rounded bg-[#765438] text-white px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider hover:bg-[#5F4026] transition"
                                 title="Buy Now"
                             >
-                                <Zap className="w-3 h-3" />
+                                <PngIcon name="buy" size={14} />
                                 <span>Buy</span>
                             </button>
                         </div>

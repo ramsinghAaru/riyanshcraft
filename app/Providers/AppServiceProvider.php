@@ -2,9 +2,14 @@
 
 namespace App\Providers;
 
+use App\Events\SellerLeadConverted;
+use App\Listeners\RecordSellerConversionListener;
+use App\Policies\SellerOutreachPolicy;
 use App\Services\IntegrationSettingsService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
@@ -104,5 +109,14 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('api-webhooks', fn (Request $request) =>
             Limit::perMinute(120)->by('wh:' . $request->ip())->response($limitResponse('webhook delivery'))
         );
+
+        RateLimiter::for('api-seller-discovery', fn (Request $request) =>
+            Limit::perMinute(15)->by($userOrIpKey($request, 'seller-disc'))->response($limitResponse('seller discovery search'))
+        );
+
+        Gate::define('manage-outreach', [SellerOutreachPolicy::class, 'manageOutreach']);
+        Gate::define('approve-outreach-campaigns', [SellerOutreachPolicy::class, 'approveCampaigns']);
+
+        Event::listen(SellerLeadConverted::class, RecordSellerConversionListener::class);
     }
 }

@@ -33,6 +33,7 @@ import api, { formatINR, getWebsitePrices } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import SocialShareBar from '../components/SocialShareBar';
 import { applySeoMeta } from '../utils/seo';
+import PngIcon from '../components/PngIcon';
 
 export default function ShopPage() {
     const { slug } = useParams();
@@ -109,10 +110,11 @@ export default function ShopPage() {
                 }
                 if (data.shop) {
                     applySeoMeta({
-                        title: `${data.shop.name} — Artisan Atelier on RIYANSH LIVING`,
-                        description: data.shop.tagline || data.shop.description || `Explore handcrafted creations by ${data.shop.name} in ${data.shop.city}, ${data.shop.state}.`,
+                        title: data.shop.meta_title || `${data.shop.name} — Artisan Atelier on RIYANSH LIVING`,
+                        description: data.shop.meta_description || data.shop.tagline || data.shop.description || `Explore handcrafted creations by ${data.shop.name} in ${data.shop.city}, ${data.shop.state}.`,
+                        keywords: data.shop.meta_keywords || `${data.shop.name}, ${data.shop.city} craft shop, handmade decor India, Riyansh Living`,
                         canonicalPath: `/shop/${data.shop.slug}`,
-                        image: data.shop.banner_path || data.shop.logo_path,
+                        image: data.shop.og_image || `/og/render.png?type=shop&slug=${encodeURIComponent(data.shop.slug)}`,
                     });
                 }
             })
@@ -327,24 +329,24 @@ export default function ShopPage() {
 
                                 {/* Atelier Metrics */}
                                 <div className="flex flex-wrap items-center gap-y-1.5 gap-x-4 mt-3 text-xs text-[#424844]">
-                                    <div className="flex items-center gap-1">
-                                        <Star className="w-3.5 h-3.5 fill-amber-600 text-amber-600" />
+                                    <div className="flex items-center gap-1.5">
+                                        <PngIcon name="star" size={15} />
                                         <span className="font-semibold text-[#1B1C1C]">{Number(shop.rating_avg || 0).toFixed(2)}</span>
                                         <span>({shop.rating_count || reviews.length} Patron Reviews)</span>
                                     </div>
                                     <span className="w-1 h-1 rounded-full bg-[#C2C8C3]" />
-                                    <div className="flex items-center gap-1">
-                                        <Store className="w-3.5 h-3.5 text-[#10271D]" />
+                                    <div className="flex items-center gap-1.5">
+                                        <PngIcon name="shops" size={15} />
                                         <span className="font-semibold text-[#1B1C1C]">{totalCount}</span> Active Creations
                                     </div>
                                     <span className="w-1 h-1 rounded-full bg-[#C2C8C3]" />
-                                    <div className="flex items-center gap-1 text-[#10271D]">
-                                        <Eye className="w-3.5 h-3.5" />
+                                    <div className="flex items-center gap-1.5 text-[#10271D]">
+                                        <PngIcon name="view" size={15} />
                                         <span className="font-semibold">{Number(shop.views_count || 0)}</span> Views
                                     </div>
                                     <span className="w-1 h-1 rounded-full bg-[#C2C8C3]" />
-                                    <div className="flex items-center gap-1 text-[#BA1A1A]">
-                                        <Heart className="w-3.5 h-3.5 fill-[#BA1A1A]/20" />
+                                    <div className="flex items-center gap-1.5 text-[#BA1A1A]">
+                                        <PngIcon name={following ? 'wishlist-active' : 'like'} size={15} />
                                         <span className="font-semibold">{Number(shop.likes_count || 0)}</span> Likes
                                     </div>
                                     <span className="w-1 h-1 rounded-full bg-[#C2C8C3]" />
@@ -368,7 +370,7 @@ export default function ShopPage() {
                                             : 'bg-[#10271D] text-white hover:bg-[#263D32]'
                                     }`}
                                 >
-                                    <Heart className={`w-4 h-4 ${following ? 'fill-white' : ''}`} />
+                                    <PngIcon name={following ? 'wishlist-active' : 'wishlist'} size={18} />
                                     <span>{following ? `Liked (${Number(shop.likes_count || 0)})` : `Like Atelier (${Number(shop.likes_count || 0)})`}</span>
                                 </button>
                                 <button
@@ -497,13 +499,13 @@ export default function ShopPage() {
                                                 }}
                                                 className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/90 text-[#1B1C1C] hover:text-[#765438] flex items-center justify-center shadow-xs"
                                             >
-                                                <Heart className="w-4 h-4" />
+                                                <PngIcon name="wishlist" size={16} />
                                             </button>
                                         </Link>
                                         <div className="pt-4">
                                             <div className="flex items-center justify-between text-[11px] font-semibold">
                                                 <span className="flex items-center gap-1 text-amber-700">
-                                                    <Star className="w-3.5 h-3.5 fill-amber-600 text-amber-600" />
+                                                    <PngIcon name="star" size={14} />
                                                     {Number(fp.rating_avg || 0).toFixed(1)} ({fp.rating_count || 0})
                                                 </span>
                                                 <span className="text-[#765438]">
@@ -736,12 +738,12 @@ export default function ShopPage() {
                                                     }}
                                                     className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-white/90 text-[#1B1C1C] hover:text-[#765438] flex items-center justify-center shadow-xs"
                                                 >
-                                                    <Heart className="w-3.5 h-3.5" />
+                                                    <PngIcon name="wishlist" size={16} />
                                                 </button>
                                             </Link>
                                             <div className="pt-3">
-                                                <div className="flex items-center gap-1 text-amber-700 text-xs font-semibold">
-                                                    <Star className="w-3 h-3 fill-amber-600 text-amber-600" />
+                                                <div className="flex items-center gap-1.5 text-amber-700 text-xs font-semibold">
+                                                    <PngIcon name="star" size={14} />
                                                     <span>{Number(product.rating_avg || 0).toFixed(1)} ({product.rating_count || 0})</span>
                                                 </div>
                                                 <Link to={`/products/${product.slug}`} className="block font-medium text-sm sm:text-base text-[#10271D] mt-1 truncate hover:underline">

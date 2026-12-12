@@ -23,6 +23,9 @@ import {
 import api, { formatINR, formatIST, getWebsitePrices } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import HelpDeskPanel from '../components/HelpDeskPanel';
+import IndiaStateCitySelect from '../components/IndiaStateCitySelect';
+import AddressLinesInput from '../components/AddressLinesInput';
+import PngIcon from '../components/PngIcon';
 import { applySeoMeta } from '../utils/seo';
 
 const CUSTOMER_TABS = new Set(['orders', 'wallet', 'wishlist', 'profile', 'support']);
@@ -130,7 +133,7 @@ export default function CustomerPortalPage() {
     const [wishlist, setWishlist] = useState([]);
     const [tickets, setTickets] = useState([]);
     const [addresses, setAddresses] = useState([]);
-    const [newAddr, setNewAddr] = useState({ label: 'Home', recipient_name: '', phone: '', address_line_1: '', city: '', state: '', pincode: '', is_default: true });
+    const [newAddr, setNewAddr] = useState({ label: 'Home', recipient_name: '', phone: '', address_line_1: '', address_line_2: '', city: '', state: '', pincode: '', is_default: true });
     const [profileForm, setProfileForm] = useState({ name: '', phone: '', city: '', state: '', pincode: '' });
     const [pwdForm, setPwdForm] = useState({ current_password: '', password: '', password_confirmation: '' });
     const [deleteForm, setDeleteForm] = useState({ current_password: '', reason: '' });
@@ -307,7 +310,7 @@ export default function CustomerPortalPage() {
     const tabLabelMap = {
         orders: 'Order History & Tracking',
         wishlist: 'Curated Wishlist',
-        wallet: 'Wallet & Referrals',
+        wallet: 'Store Wallet',
         support: 'Help Desk',
     };
 
@@ -375,8 +378,8 @@ export default function CustomerPortalPage() {
                         <div className="text-[10px] uppercase tracking-[0.12em] text-[#765438] font-semibold">Saved Wishlist</div>
                         <div className="font-serif text-2xl font-semibold text-[#1B1C1C] mt-1">{wishlist.length}</div>
                     </div>
-                    <div className="w-10 h-10 rounded-lg bg-[#FFDCC2]/60 text-[#765438] flex items-center justify-center shrink-0">
-                        <Heart className="w-5 h-5" />
+                    <div className="w-10 h-10 rounded-lg bg-[#FFDCC2]/60 flex items-center justify-center shrink-0">
+                        <PngIcon name="wishlist-active" size={24} />
                     </div>
                 </div>
 
@@ -660,7 +663,9 @@ export default function CustomerPortalPage() {
                         <div className="space-y-4">
                             {wishlist.length === 0 ? (
                                 <div className="artisanal-card rounded-xl p-12 text-center space-y-3">
-                                    <Heart className="w-8 h-8 text-[#765438] mx-auto opacity-75" />
+                                    <div className="flex justify-center">
+                                        <PngIcon name="wishlist" size={44} />
+                                    </div>
                                     <div className="font-serif text-xl font-semibold text-[#1B1C1C]">Your Curated Wishlist is Empty</div>
                                     <p className="text-xs text-[#424844]">Save your favourite handcrafted wooden &amp; macrame creations while browsing ateliers.</p>
                                     <Link to="/marketplace" className="inline-block rounded-lg bg-[#10271D] text-white px-5 py-2 text-xs font-semibold">
@@ -695,25 +700,25 @@ export default function CustomerPortalPage() {
                                                         type="button"
                                                         onClick={() => addWishlistToBag(prod)}
                                                         title="Add to Bag"
-                                                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#10271D] text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-[#263D32]"
+                                                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#10271D] text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-[#263D32]"
                                                     >
-                                                        <ShoppingBag className="w-3.5 h-3.5" /> Add
+                                                        <PngIcon name="bag" size={14} /> Add
                                                     </button>
                                                     <button
                                                         type="button"
                                                         onClick={() => buyWishlistItemNow(prod)}
                                                         title="Buy Now"
-                                                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#765438] text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-[#5F4026]"
+                                                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#765438] text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-[#5F4026]"
                                                     >
-                                                        Buy Now
+                                                        <PngIcon name="buy" size={14} /> Buy Now
                                                     </button>
                                                     <button
                                                         type="button"
                                                         onClick={() => removeWishlistItem(prod.id)}
                                                         title="Remove from Wishlist"
-                                                        className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] text-[#BA1A1A] px-3 py-1.5 text-[11px] font-semibold hover:bg-[#FFDAD6]/40"
+                                                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] text-[#BA1A1A] px-3 py-1.5 text-[11px] font-semibold hover:bg-[#FFDAD6]/40"
                                                     >
-                                                        <Trash2 className="w-3.5 h-3.5" /> Remove
+                                                        <PngIcon name="trash" size={14} /> Remove
                                                     </button>
                                                 </div>
                                             </div>
@@ -726,40 +731,12 @@ export default function CustomerPortalPage() {
 
                     {tab === 'wallet' && (
                         <div className="space-y-6">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="rounded-2xl bg-[#10271D] text-white p-6 space-y-2">
-                                    <div className="text-[10px] uppercase tracking-[0.16em] text-[#CEE9D9] font-semibold">Available Store Credit</div>
-                                    <div className="font-serif text-3xl font-bold">{formatINR(walletData.wallet_balance)}</div>
-                                    <p className="text-xs text-white/80">
-                                        Use directly during checkout or receive instant return refunds without waiting 5–7 bank days.
-                                    </p>
-                                </div>
-
-                                <div className="artisanal-card rounded-2xl p-6 space-y-2.5">
-                                    <div className="text-[10px] uppercase tracking-[0.16em] text-[#765438] font-semibold">
-                                        Refer Friends • Earn {formatINR(walletData.referral_bonus_amount || 100)} Each
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <code className="flex-1 rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2 text-xs font-bold font-mono text-[#10271D]">
-                                            {walletData.referral_code || user.referral_code || 'RL-INVITE'}
-                                        </code>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const code = walletData.referral_code || user.referral_code;
-                                                const link = `${window.location.origin}/register/customer?ref=${encodeURIComponent(code || '')}`;
-                                                navigator.clipboard?.writeText(link);
-                                                notify('Referral signup link copied!');
-                                            }}
-                                            className="rounded bg-[#765438] text-white px-3.5 py-2 text-xs font-semibold hover:bg-[#5F4026]"
-                                        >
-                                            Copy Invite Link
-                                        </button>
-                                    </div>
-                                    <p className="text-[11px] text-[#5C4D40]">
-                                        Share your code with friends — both get {formatINR(walletData.referral_bonus_amount || 100)} wallet credit upon signup!
-                                    </p>
-                                </div>
+                            <div className="rounded-2xl bg-[#10271D] text-white p-6 space-y-2">
+                                <div className="text-[10px] uppercase tracking-[0.16em] text-[#CEE9D9] font-semibold">Available Store Credit</div>
+                                <div className="font-serif text-3xl font-bold">{formatINR(walletData.wallet_balance)}</div>
+                                <p className="text-xs text-white/80">
+                                    Use directly during checkout or receive instant return refunds without waiting 5–7 bank days.
+                                </p>
                             </div>
 
                             <div className="artisanal-card rounded-2xl p-5 sm:p-6 space-y-4">
@@ -826,8 +803,17 @@ export default function CustomerPortalPage() {
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                                     <input required placeholder="Full Name" value={profileForm.name} onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] px-3.5 py-2" />
                                     <input required placeholder="Mobile Number" value={profileForm.phone} onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] px-3.5 py-2" />
-                                    <input placeholder="City" value={profileForm.city} onChange={(e) => setProfileForm({ ...profileForm, city: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] px-3.5 py-2" />
-                                    <input placeholder="State" value={profileForm.state} onChange={(e) => setProfileForm({ ...profileForm, state: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] px-3.5 py-2" />
+                                    <IndiaStateCitySelect
+                                        compact
+                                        showLabels={false}
+                                        stateValue={profileForm.state}
+                                        cityValue={profileForm.city}
+                                        onBothChange={(st, ct) => setProfileForm({ ...profileForm, state: st, city: ct })}
+                                        onStateChange={(st) => setProfileForm({ ...profileForm, state: st })}
+                                        onCityChange={(ct) => setProfileForm({ ...profileForm, city: ct })}
+                                        inputClassName="w-full rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] px-3.5 py-2 text-sm"
+                                        containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                    />
                                     <input maxLength={6} placeholder="PIN Code" value={profileForm.pincode} onChange={(e) => setProfileForm({ ...profileForm, pincode: e.target.value.replace(/\D/g, '') })} className="sm:col-span-2 rounded-lg border border-[#E9DFD0] bg-[#FCF9F8] px-3.5 py-2 font-mono" />
                                 </div>
                                 <button type="submit" className="rounded-lg bg-[#10271D] text-white px-5 py-2 text-xs font-semibold uppercase tracking-wider">Save Profile</button>
@@ -842,7 +828,9 @@ export default function CustomerPortalPage() {
                                         <div key={addr.id} className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[#FCF9F8] border border-[#E9DFD0] text-xs">
                                             <div>
                                                 <div className="font-semibold text-[#1B1C1C]">{addr.recipient_name} • {addr.phone}</div>
-                                                <div className="text-[#424844]">{addr.address_line_1}, {addr.city}, {addr.state} - {addr.pincode}</div>
+                                                <div className="text-[#424844]">
+                                                    {[addr.address_line_1, addr.address_line_2, addr.city, addr.state].filter(Boolean).join(', ')} - {addr.pincode}
+                                                </div>
                                             </div>
                                             <button
                                                 type="button"
@@ -864,7 +852,7 @@ export default function CustomerPortalPage() {
                                         try {
                                             await api.post('/customer/addresses', newAddr);
                                             notify('Delivery address saved.');
-                                            setNewAddr({ label: 'Home', recipient_name: '', phone: '', address_line_1: '', city: '', state: '', pincode: '', is_default: true });
+                                            setNewAddr({ label: 'Home', recipient_name: '', phone: '', address_line_1: '', address_line_2: '', city: '', state: '', pincode: '', is_default: true });
                                             loadAddresses();
                                         } catch (err) {
                                             notify(err.response?.data?.message || 'Unable to save address', 'error');
@@ -874,9 +862,26 @@ export default function CustomerPortalPage() {
                                 >
                                     <input required placeholder="Recipient Name" value={newAddr.recipient_name} onChange={(e) => setNewAddr({ ...newAddr, recipient_name: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-white px-3 py-2" />
                                     <input required placeholder="Phone" value={newAddr.phone} onChange={(e) => setNewAddr({ ...newAddr, phone: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-white px-3 py-2" />
-                                    <input required placeholder="Street / House Address" value={newAddr.address_line_1} onChange={(e) => setNewAddr({ ...newAddr, address_line_1: e.target.value })} className="sm:col-span-2 rounded-lg border border-[#E9DFD0] bg-white px-3 py-2" />
-                                    <input required placeholder="City" value={newAddr.city} onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-white px-3 py-2" />
-                                    <input required placeholder="State" value={newAddr.state} onChange={(e) => setNewAddr({ ...newAddr, state: e.target.value })} className="rounded-lg border border-[#E9DFD0] bg-white px-3 py-2" />
+                                    <AddressLinesInput
+                                        required
+                                        line1Value={newAddr.address_line_1}
+                                        line2Value={newAddr.address_line_2 || ''}
+                                        onChange={({ address_line_1, address_line_2 }) => setNewAddr({ ...newAddr, address_line_1, address_line_2 })}
+                                        inputClassName="w-full rounded-lg border border-[#E9DFD0] bg-white px-3 py-2 text-xs"
+                                        containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                    />
+                                    <IndiaStateCitySelect
+                                        required
+                                        compact
+                                        showLabels={false}
+                                        stateValue={newAddr.state}
+                                        cityValue={newAddr.city}
+                                        onBothChange={(st, ct) => setNewAddr({ ...newAddr, state: st, city: ct })}
+                                        onStateChange={(st) => setNewAddr({ ...newAddr, state: st })}
+                                        onCityChange={(ct) => setNewAddr({ ...newAddr, city: ct })}
+                                        inputClassName="w-full rounded-lg border border-[#E9DFD0] bg-white px-3 py-2 text-xs"
+                                        containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                    />
                                     <input required maxLength={6} placeholder="PIN Code" value={newAddr.pincode} onChange={(e) => setNewAddr({ ...newAddr, pincode: e.target.value.replace(/\D/g, '') })} className="rounded-lg border border-[#E9DFD0] bg-white px-3 py-2 font-mono" />
                                     <button type="submit" className="rounded-lg bg-[#765438] text-white py-2 font-semibold uppercase tracking-wider">Add Address</button>
                                 </form>
@@ -989,7 +994,7 @@ export default function CustomerPortalPage() {
                             {[
                                 ['orders', 'Order History & Tracking', '/images/icons/orders.png'],
                                 ['wallet', `Wallet (${formatINR(walletData.wallet_balance || 0)})`, '/images/icons/wallet.png'],
-                                ['wishlist', `Curated Wishlist (${wishlist.length})`, '/images/icons/coupons.png'],
+                                ['wishlist', `Curated Wishlist (${wishlist.length})`, '/images/icons/wishlist-active.png'],
                                 ['profile', 'Profile, Addresses & Password', '/images/icons/account.png'],
                                 ['support', `Help Desk (${tickets.length})`, '/images/icons/support.png'],
                             ].map(([id, label, iconPng]) => (

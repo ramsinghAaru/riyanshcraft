@@ -6,7 +6,9 @@ import '../../../../domain/models/marketplace_models.dart';
 import '../../../core/app_state.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/product_card.dart';
+import '../../../core/widgets/quantity_stepper.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../../core/widgets/theme_png_icon.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   const ProductDetailScreen({super.key, required this.slug});
@@ -26,6 +28,16 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   int _activeImageIndex = 0;
   int _qty = 1;
   bool _adding = false;
+  int? _viewedProductId;
+  int _liveViewsCount = 0;
+  int _liveLikesCount = 0;
+  double _liveRatingAvg = 0.0;
+  int _liveRatingCount = 0;
+  List<ReviewItem> _reviews = const [];
+  int _reviewRating = 5;
+  final _reviewTitleCtrl = TextEditingController();
+  final _reviewCommentCtrl = TextEditingController();
+  bool _submittingReview = false;
   late final PageController _galleryController;
 
   @override
@@ -44,23 +56,38 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   @override
   void dispose() {
+    _reviewTitleCtrl.dispose();
+    _reviewCommentCtrl.dispose();
     _galleryController.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     try {
-      final bundle = await AppScope.of(context).marketplaceRepo.fetchProductDetailBundle(widget.slug);
+      final repo = AppScope.of(context).marketplaceRepo;
+      final bundle = await repo.fetchProductDetailBundle(widget.slug);
       final prod = bundle.product;
       setState(() {
         _product = prod;
         _relatedProducts = bundle.relatedProducts;
         _activeImageIndex = 0;
+        _liveViewsCount = prod.viewsCount;
+        _liveLikesCount = prod.likesCount;
+        _liveRatingAvg = prod.ratingAvg;
+        _liveRatingCount = prod.ratingCount;
+        _reviews = prod.reviews;
         if (prod.variants.isNotEmpty) {
           _selectedVariantId = prod.variants.first.id;
         }
         _loading = false;
       });
+      if (_viewedProductId != prod.id) {
+        _viewedProductId = prod.id;
+        final updatedViews = await repo.recordProductView(prod.id);
+        if (updatedViews != null && mounted) {
+          setState(() => _liveViewsCount = updatedViews);
+        }
+      }
     } catch (e) {
       setState(() {
         _error = e.toString();
@@ -120,9 +147,46 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     try {
       final added = await appState.toggleWishlist(productId);
       if (!mounted || added == null) return;
+      if (_product != null && _product!.id == productId) {
+        setState(() {
+          _liveLikesCount = (_liveLikesCount + (added ? 1 : -1)).clamp(0, 1 << 30);
+        });
+      }
       showAppSnack(context, added ? 'Saved to wishlist.' : 'Removed from wishlist.');
     } catch (e) {
       if (mounted) showAppSnack(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _submitReview() async {
+    final appState = AppScope.of(context);
+    if (appState.user == null) {
+      context.push('/login');
+      return;
+    }
+    if (_product == null) return;
+    setState(() => _submittingReview = true);
+    try {
+      final res = await appState.customerRepo.submitProductReview(
+        productId: _product!.id,
+        rating: _reviewRating,
+        title: _reviewTitleCtrl.text,
+        comment: _reviewCommentCtrl.text,
+      );
+      _reviewTitleCtrl.clear();
+      _reviewCommentCtrl.clear();
+      if (mounted) {
+        setState(() {
+          _reviews = [res.review, ..._reviews.where((r) => r.id != res.review.id)];
+          _liveRatingAvg = res.ratingAvg > 0 ? res.ratingAvg : _liveRatingAvg;
+          _liveRatingCount = res.ratingCount > 0 ? res.ratingCount : _reviews.length;
+        });
+        showAppSnack(context, 'Thank you! Your review has been published.');
+      }
+    } catch (e) {
+      if (mounted) showAppSnack(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _submittingReview = false);
     }
   }
 
@@ -154,9 +218,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             IconButton(
               tooltip: 'Save to Wishlist',
               onPressed: () => _toggleWishlist(product.id),
-              icon: Icon(
-                appState.isWishlisted(product.id) ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                color: appState.isWishlisted(product.id) ? RiyanshTheme.danger : RiyanshTheme.textPrimary,
+              icon: ThemePngIcon(
+                appState.isWishlisted(product.id) ? 'wishlist-active' : 'wishlist',
+                size: 22,
               ),
             ),
           IconButton(
@@ -166,7 +230,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               count: appState.cartCount,
               isLabelVisible: appState.cartCount > 0,
               backgroundColor: RiyanshTheme.terracottaClay,
-              child: const Icon(Icons.shopping_bag_outlined),
+              child: const ThemePngIcon('bag', size: 22),
             ),
           ),
         ],
@@ -182,28 +246,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                 ),
                 child: Row(
                   children: [
-                    Container(
-                      decoration: BoxDecoration(
-                        color: RiyanshTheme.warmSurface,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: RiyanshTheme.linenBorder),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _qty > 1 ? () => setState(() => _qty--) : null,
-                            icon: const Icon(Icons.remove, size: 18),
-                          ),
-                          Text('$_qty', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _qty < product.stockQuantity ? () => setState(() => _qty++) : null,
-                            icon: const Icon(Icons.add, size: 18),
-                          ),
-                        ],
-                      ),
+                    QuantityStepper(
+                      quantity: _qty,
+                      min: 1,
+                      max: product.stockQuantity > 0 ? product.stockQuantity : 1,
+                      onDecrement: _qty > 1 ? () => setState(() => _qty--) : null,
+                      onIncrement: _qty < product.stockQuantity ? () => setState(() => _qty++) : null,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -368,6 +416,51 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: RiyanshTheme.forestGreen,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _liveRatingAvg.toStringAsFixed(1),
+                                style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800),
+                              ),
+                              const SizedBox(width: 4),
+                              const ThemePngIcon('star', size: 14, radius: 4),
+                            ],
+                          ),
+                        ),
+                        Text('$_liveRatingCount Ratings', style: const TextStyle(fontSize: 12, color: RiyanshTheme.textSecondary)),
+                        StatusChip(
+                          leading: const ThemePngIcon('view', size: 14, radius: 4),
+                          label: '$_liveViewsCount Views',
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () => _toggleWishlist(product.id),
+                          child: StatusChip(
+                            leading: ThemePngIcon(
+                              appState.isWishlisted(product.id) ? 'wishlist-active' : 'like',
+                              size: 14,
+                              radius: 4,
+                            ),
+                            label: '$_liveLikesCount Likes',
+                            background: appState.isWishlisted(product.id) ? const Color(0xFFFFE4E6) : RiyanshTheme.warmSurface,
+                            foreground: appState.isWishlisted(product.id) ? RiyanshTheme.danger : RiyanshTheme.woodDark,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
                         Text(
                           RiyanshTheme.formatInr(_effectiveUnitPrice(product)),
                           style: const TextStyle(
@@ -400,24 +493,35 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                           : 'Standard Shipping ₹${platform.standardShippingFee.toStringAsFixed(0)} • Inclusive of GST',
                       style: const TextStyle(fontSize: 12, color: RiyanshTheme.textSecondary),
                     ),
-                    if (product.effectivePrepaidDiscountPercent > 0) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.all(11),
-                        decoration: BoxDecoration(
-                          color: const Color(0xA6C6ECD2),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          'Pay Online (UPI / Cards / NetBanking) & save ${product.effectivePrepaidDiscountPercent.toStringAsFixed(0)}%: ${RiyanshTheme.formatInr(product.onlineNetPrice)}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: RiyanshTheme.forestGreen,
-                          ),
-                        ),
-                      ),
-                    ],
+                    Builder(
+                      builder: (_) {
+                        final unitPrice = _effectiveUnitPrice(product);
+                        final onlineSave = product.resolvedOnlineDiscountForPrice(unitPrice);
+                        if (onlineSave <= 0) return const SizedBox.shrink();
+                        final netPrice = (unitPrice - onlineSave).clamp(1.0, unitPrice);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.all(11),
+                              decoration: BoxDecoration(
+                                color: const Color(0xA6C6ECD2),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                'Pay Online Only & Save ${RiyanshTheme.formatInr(onlineSave)}: ${RiyanshTheme.formatInr(netPrice)} (on UPI / Cards)',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: RiyanshTheme.forestGreen,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                     if (product.variants.isNotEmpty) ...[
                       const SizedBox(height: 16),
                       const Text(
@@ -472,6 +576,112 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                         _integrityTile(Icons.verified_user_outlined, 'Verified Studio', 'SKU ${product.sku} • KYC-vetted atelier'),
                       ],
                     ),
+                    const SizedBox(height: 20),
+                    Text('Patron Reviews (${_reviews.length})', style: RiyanshTheme.serifHeading(18)),
+                    const SizedBox(height: 8),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Write a Product Review', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 6,
+                              children: [
+                                for (final star in [5, 4, 3, 2, 1])
+                                  ChoiceChip(
+                                    visualDensity: VisualDensity.compact,
+                                    label: Text('$star ★', style: const TextStyle(fontSize: 11)),
+                                    selected: _reviewRating == star,
+                                    selectedColor: RiyanshTheme.forestGreen,
+                                    labelStyle: TextStyle(
+                                      color: _reviewRating == star ? Colors.white : RiyanshTheme.textPrimary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                    onSelected: (_) => setState(() => _reviewRating = star),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _reviewTitleCtrl,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                labelText: 'Headline (optional)',
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _reviewCommentCtrl,
+                              maxLines: 2,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                labelText: 'Share your experience...',
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: ElevatedButton(
+                                onPressed: _submittingReview ? null : _submitReview,
+                                child: Text(_submittingReview ? 'Submitting...' : 'Post Review'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_reviews.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      for (final rev in _reviews)
+                        Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(rev.userName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                                    StatusChip(
+                                      leading: const ThemePngIcon('star', size: 13, radius: 3),
+                                      label: '${rev.rating} / 5',
+                                    ),
+                                  ],
+                                ),
+                                if (rev.title != null && rev.title!.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(rev.title!, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                ],
+                                if (rev.comment != null && rev.comment!.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(rev.comment!, style: const TextStyle(fontSize: 12.5, color: RiyanshTheme.textSecondary)),
+                                ],
+                                if (rev.vendorReply != null && rev.vendorReply!.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color: RiyanshTheme.creamSurface,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: RiyanshTheme.linenBorder),
+                                    ),
+                                    child: Text(
+                                      'Artisan Reply: ${rev.vendorReply}',
+                                      style: const TextStyle(fontSize: 12, color: RiyanshTheme.forestGreen),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                     if (_relatedProducts.isNotEmpty) ...[
                       const SizedBox(height: 24),
                       Row(

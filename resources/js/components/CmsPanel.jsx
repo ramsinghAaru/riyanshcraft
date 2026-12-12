@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { generatePageSeoFromFields } from '../utils/seo';
 
 const PageBuilderStudio = lazy(() => import('./PageBuilderStudio'));
 
@@ -38,6 +39,8 @@ const EMPTY_FORM = {
     cta_url: '',
     meta_title: '',
     meta_description: '',
+    meta_keywords: '',
+    og_image: '',
     placement: 'home_hero',
     sort_order: '1',
     is_active: true,
@@ -93,6 +96,8 @@ export default function CmsPanel({ initialFilter = 'all', builderFocused = false
             cta_url: b.cta_url || '',
             meta_title: b.meta_title || '',
             meta_description: b.meta_description || '',
+            meta_keywords: b.meta_keywords || '',
+            og_image: b.og_image || '',
             placement: b.placement || 'home_hero',
             sort_order: String(b.sort_order ?? 1),
             is_active: Boolean(b.is_active),
@@ -105,8 +110,21 @@ export default function CmsPanel({ initialFilter = 'all', builderFocused = false
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        const autoSeo = generatePageSeoFromFields({
+            title: form.title,
+            slug: form.slug,
+            subtitle: form.subtitle,
+            content: form.content,
+        });
+        const payloadForm = {
+            ...form,
+            meta_title: String(form.meta_title || '').trim() || autoSeo.meta_title,
+            meta_description: String(form.meta_description || '').trim() || autoSeo.meta_description,
+            meta_keywords: String(form.meta_keywords || '').trim() || autoSeo.meta_keywords,
+            og_image: String(form.og_image || '').trim() || autoSeo.og_image,
+        };
         const fd = new FormData();
-        Object.entries(form).forEach(([k, v]) => {
+        Object.entries(payloadForm).forEach(([k, v]) => {
             if (typeof v === 'boolean') fd.append(k, v ? '1' : '0');
             else if (v !== '' && v !== null) fd.append(k, v);
         });
@@ -284,8 +302,28 @@ export default function CmsPanel({ initialFilter = 'all', builderFocused = false
                     <input placeholder="CTA Button Label (optional)" value={form.cta_label} onChange={(e) => setForm({ ...form, cta_label: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                     <input placeholder="CTA Link URL (e.g. /marketplace)" value={form.cta_url} onChange={(e) => setForm({ ...form, cta_url: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
 
-                    <input placeholder="SEO Meta Title" value={form.meta_title} onChange={(e) => setForm({ ...form, meta_title: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                    <input placeholder="SEO Meta Description" value={form.meta_description} onChange={(e) => setForm({ ...form, meta_description: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    <div className="sm:col-span-2 flex items-center justify-between gap-2 pt-1">
+                        <span className="text-xs font-semibold text-slate-600">SEO Metadata &amp; Dynamic 1200×630 OG Image (auto-generated if blank)</span>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const auto = generatePageSeoFromFields({
+                                    title: form.title,
+                                    slug: form.slug,
+                                    subtitle: form.subtitle,
+                                    content: form.content,
+                                });
+                                setForm({ ...form, ...auto });
+                            }}
+                            className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                            Auto-Generate Page SEO
+                        </button>
+                    </div>
+                    <input placeholder="SEO Meta Title (auto-generated)" value={form.meta_title} onChange={(e) => setForm({ ...form, meta_title: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    <input placeholder="SEO Keywords (comma-separated, auto)" value={form.meta_keywords} onChange={(e) => setForm({ ...form, meta_keywords: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    <input placeholder="SEO Meta Description (auto-generated)" value={form.meta_description} onChange={(e) => setForm({ ...form, meta_description: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                    <input placeholder="OG Image URL (auto /og/render.png)" value={form.og_image} onChange={(e) => setForm({ ...form, og_image: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
 
                     <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">Banner / Page Image (optional)</label>

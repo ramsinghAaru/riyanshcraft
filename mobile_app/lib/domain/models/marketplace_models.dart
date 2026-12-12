@@ -144,6 +144,9 @@ class ShopItem {
     this.ratingAvg = 0.0,
     this.ratingCount = 0,
     this.productsCount = 0,
+    this.viewsCount = 0,
+    this.likesCount = 0,
+    this.isLiked = false,
   });
 
   final int id;
@@ -158,6 +161,9 @@ class ShopItem {
   final double ratingAvg;
   final int ratingCount;
   final int productsCount;
+  final int viewsCount;
+  final int likesCount;
+  final bool isLiked;
 
   String get locationLabel =>
       [city, state].where((e) => e != null && e.trim().isNotEmpty).join(', ');
@@ -176,6 +182,9 @@ class ShopItem {
       ratingAvg: parseDouble(json['rating_avg']),
       ratingCount: parseInt(json['rating_count']),
       productsCount: parseInt(json['products_count']),
+      viewsCount: parseInt(json['views_count']),
+      likesCount: parseInt(json['likes_count']),
+      isLiked: parseBool(json['is_liked']),
     );
   }
 }
@@ -221,7 +230,8 @@ class ProductItem {
     this.salePrice,
     required this.websiteSalePrice,
     required this.websiteRegularPrice,
-    this.effectivePrepaidDiscountPercent = 5.0,
+    this.prepaidDiscountAmount,
+    this.effectivePrepaidDiscountAmount = 0.0,
     this.stockQuantity = 0,
     this.weightGrams = 0.0,
     this.packageWeightGrams,
@@ -230,9 +240,12 @@ class ProductItem {
     this.status = 'active',
     this.ratingAvg = 0.0,
     this.ratingCount = 0,
+    this.viewsCount = 0,
+    this.likesCount = 0,
     this.images = const [],
     this.variants = const [],
     this.highlights = const [],
+    this.reviews = const [],
     this.category,
     this.shop,
   });
@@ -250,7 +263,8 @@ class ProductItem {
   final double? salePrice;
   final double websiteSalePrice;
   final double websiteRegularPrice;
-  final double effectivePrepaidDiscountPercent;
+  final double? prepaidDiscountAmount;
+  final double effectivePrepaidDiscountAmount;
   final int stockQuantity;
   final double weightGrams;
   final double? packageWeightGrams;
@@ -259,9 +273,12 @@ class ProductItem {
   final String status;
   final double ratingAvg;
   final int ratingCount;
+  final int viewsCount;
+  final int likesCount;
   final List<String> images;
   final List<ProductVariant> variants;
   final List<String> highlights;
+  final List<ReviewItem> reviews;
   final CategoryItem? category;
   final ShopItem? shop;
 
@@ -273,9 +290,21 @@ class ProductItem {
 
   double get displayMrp => websiteRegularPrice > 0 ? websiteRegularPrice : regularPrice;
 
-  double get onlineNetPrice => effectivePrepaidDiscountPercent > 0
-      ? (displayPrice * (1 - effectivePrepaidDiscountPercent / 100))
-      : displayPrice;
+  double resolvedOnlineDiscountForPrice(double unitPrice) {
+    final fixed = effectivePrepaidDiscountAmount > 0
+        ? effectivePrepaidDiscountAmount
+        : (prepaidDiscountAmount ?? 0.0);
+    if (fixed <= 0 || unitPrice <= 1.0) return 0.0;
+    final cap = unitPrice - 1.0;
+    return fixed > cap ? cap : fixed;
+  }
+
+  double get resolvedOnlineDiscount => resolvedOnlineDiscountForPrice(displayPrice);
+
+  double get onlineNetPrice {
+    final disc = resolvedOnlineDiscount;
+    return disc > 0 ? (displayPrice - disc).clamp(1.0, displayPrice) : displayPrice;
+  }
 
   factory ProductItem.fromJson(Map<String, dynamic> json) {
     final rawImages = (json['images'] as List<dynamic>?) ?? const [];
@@ -291,6 +320,7 @@ class ProductItem {
 
     final rawVariants = (json['variants'] as List<dynamic>?) ?? const [];
     final rawHighlights = (json['highlights'] as List<dynamic>?) ?? const [];
+    final rawReviews = (json['reviews'] as List<dynamic>?) ?? const [];
 
     return ProductItem(
       id: parseInt(json['id']),
@@ -306,7 +336,10 @@ class ProductItem {
       salePrice: json['sale_price'] != null ? parseDouble(json['sale_price']) : null,
       websiteSalePrice: parseDouble(json['website_sale_price']),
       websiteRegularPrice: parseDouble(json['website_regular_price']),
-      effectivePrepaidDiscountPercent: parseDouble(json['effective_prepaid_discount_percent'], 5.0),
+      prepaidDiscountAmount: json['prepaid_discount_amount'] != null
+          ? parseDouble(json['prepaid_discount_amount'])
+          : null,
+      effectivePrepaidDiscountAmount: parseDouble(json['effective_prepaid_discount_amount'], 0.0),
       stockQuantity: parseInt(json['stock_quantity']),
       weightGrams: parseDouble(json['weight_grams']),
       packageWeightGrams: json['package_weight_grams'] != null
@@ -317,12 +350,18 @@ class ProductItem {
       status: (json['status'] ?? 'active').toString(),
       ratingAvg: parseDouble(json['rating_avg']),
       ratingCount: parseInt(json['rating_count']),
+      viewsCount: parseInt(json['views_count']),
+      likesCount: parseInt(json['likes_count']),
       images: imagePaths,
       variants: rawVariants
           .whereType<Map<String, dynamic>>()
           .map(ProductVariant.fromJson)
           .toList(),
       highlights: rawHighlights.map((e) => e.toString()).toList(),
+      reviews: rawReviews
+          .whereType<Map<String, dynamic>>()
+          .map(ReviewItem.fromJson)
+          .toList(),
       category: json['category'] is Map<String, dynamic>
           ? CategoryItem.fromJson(json['category'] as Map<String, dynamic>)
           : null,
@@ -396,6 +435,81 @@ class CmsBlockItem {
       content: (json['content'] ?? '').toString(),
       ctaLabel: json['cta_label']?.toString(),
       ctaUrl: json['cta_url']?.toString(),
+    );
+  }
+}
+
+class ReviewItem {
+  const ReviewItem({
+    required this.id,
+    required this.userName,
+    this.productId,
+    this.productName,
+    this.shopId,
+    this.rating = 5,
+    this.title,
+    this.comment,
+    this.isVerifiedPurchase = false,
+    this.isApproved = true,
+    this.vendorReply,
+    this.createdAt,
+  });
+
+  final int id;
+  final String userName;
+  final int? productId;
+  final String? productName;
+  final int? shopId;
+  final int rating;
+  final String? title;
+  final String? comment;
+  final bool isVerifiedPurchase;
+  final bool isApproved;
+  final String? vendorReply;
+  final String? createdAt;
+
+  factory ReviewItem.fromJson(Map<String, dynamic> json) {
+    final userMap = json['user'] as Map<String, dynamic>?;
+    final productMap = json['product'] as Map<String, dynamic>?;
+    return ReviewItem(
+      id: parseInt(json['id']),
+      userName: (userMap?['name'] ?? json['user_name'] ?? 'Patron').toString(),
+      productId: json['product_id'] != null ? parseInt(json['product_id']) : null,
+      productName: productMap?['name']?.toString(),
+      shopId: json['shop_id'] != null ? parseInt(json['shop_id']) : null,
+      rating: parseInt(json['rating'], 5),
+      title: json['title']?.toString(),
+      comment: json['comment']?.toString(),
+      isVerifiedPurchase: parseBool(json['is_verified_purchase']),
+      isApproved: parseBool(json['is_approved'], true),
+      vendorReply: json['vendor_reply']?.toString(),
+      createdAt: json['created_at']?.toString(),
+    );
+  }
+}
+
+class EngagementPoint {
+  const EngagementPoint({
+    required this.date,
+    required this.label,
+    this.views = 0,
+    this.likes = 0,
+    this.reviews = 0,
+  });
+
+  final String date;
+  final String label;
+  final int views;
+  final int likes;
+  final int reviews;
+
+  factory EngagementPoint.fromJson(Map<String, dynamic> json) {
+    return EngagementPoint(
+      date: (json['date'] ?? '').toString(),
+      label: (json['label'] ?? '').toString(),
+      views: parseInt(json['views']),
+      likes: parseInt(json['likes']),
+      reviews: parseInt(json['reviews']),
     );
   }
 }

@@ -55,14 +55,22 @@ class PlatformSetting extends Model
             }
 
             $schema = static::siteContentSchema();
-            return $schema[$key]['default'] ?? null;
+            $fallback = $schema[$key]['default'] ?? null;
+            if ($fallback !== null && ($schema[$key]['type'] ?? 'string') === 'json') {
+                return json_decode((string) $fallback, true) ?? [];
+            }
+            if ($fallback !== null && ($schema[$key]['type'] ?? 'string') === 'boolean') {
+                return filter_var($fallback, FILTER_VALIDATE_BOOL);
+            }
+
+            return $fallback;
         }
 
         return match ($setting->type) {
             'boolean' => filter_var($setting->value, FILTER_VALIDATE_BOOL),
             'integer' => (int) $setting->value,
             'float' => (float) $setting->value,
-            'json' => json_decode((string) $setting->value, true) ?? $default,
+            'json' => json_decode((string) $setting->value, true) ?? ($default ?? []),
             default => $setting->value ?? $default,
         };
     }
@@ -135,9 +143,128 @@ class PlatformSetting extends Model
         ];
     }
 
-    public static function siteContentSchema(): array
+    /**
+     * Built-in social platforms supported in Admin Settings & website footer with crisp PNG icons.
+     *
+     * @return array<string, array{label:string, icon:string, placeholder:string}>
+     */
+    public static function socialPlatformsCatalog(): array
     {
         return [
+            'instagram' => ['label' => 'Instagram', 'icon' => 'social-instagram', 'placeholder' => 'https://instagram.com/riyanshliving'],
+            'facebook' => ['label' => 'Facebook', 'icon' => 'social-facebook', 'placeholder' => 'https://facebook.com/riyanshliving'],
+            'pinterest' => ['label' => 'Pinterest', 'icon' => 'social-pinterest', 'placeholder' => 'https://pinterest.com/riyanshliving'],
+            'youtube' => ['label' => 'YouTube', 'icon' => 'social-youtube', 'placeholder' => 'https://youtube.com/@riyanshliving'],
+            'whatsapp' => ['label' => 'WhatsApp', 'icon' => 'social-whatsapp', 'placeholder' => 'https://wa.me/919203861341'],
+            'x' => ['label' => 'X (Twitter)', 'icon' => 'social-x', 'placeholder' => 'https://x.com/riyanshliving'],
+            'linkedin' => ['label' => 'LinkedIn', 'icon' => 'social-linkedin', 'placeholder' => 'https://linkedin.com/company/riyanshliving'],
+            'threads' => ['label' => 'Threads', 'icon' => 'social-threads', 'placeholder' => 'https://threads.net/@riyanshliving'],
+            'telegram' => ['label' => 'Telegram', 'icon' => 'social-telegram', 'placeholder' => 'https://t.me/riyanshliving'],
+        ];
+    }
+
+    public static function sanitizeSocialUrl(?string $raw): string
+    {
+        $url = trim((string) $raw);
+        if ($url === '') {
+            return '';
+        }
+
+        if (! preg_match('#^[a-z][a-z0-9+.-]*:#i', $url)) {
+            $url = 'https://' . ltrim($url, '/');
+        }
+
+        if (! filter_var($url, FILTER_VALIDATE_URL)) {
+            return '';
+        }
+
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        return in_array($scheme, ['http', 'https'], true) ? $url : '';
+    }
+
+    public static function sanitizeSocialIcon(?string $icon): string
+    {
+        $allowed = array_merge(
+            array_column(static::socialPlatformsCatalog(), 'icon'),
+            ['social-website']
+        );
+        $clean = trim((string) $icon);
+
+        return in_array($clean, $allowed, true) ? $clean : 'social-website';
+    }
+
+    public static function sanitizeCustomSocialLinks(mixed $raw): array
+    {
+        $items = is_array($raw) ? $raw : (json_decode((string) $raw, true) ?: []);
+        if (! is_array($items)) {
+            return [];
+        }
+
+        $clean = [];
+        foreach (array_slice($items, 0, 20) as $idx => $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $label = mb_substr(trim((string) ($row['label'] ?? '')), 0, 60);
+            $url = static::sanitizeSocialUrl((string) ($row['url'] ?? ''));
+            $enabled = filter_var($row['enabled'] ?? false, FILTER_VALIDATE_BOOL);
+            if ($label === '' && $url === '') {
+                continue;
+            }
+            $clean[] = [
+                'key' => 'custom_' . ($idx + 1),
+                'label' => $label !== '' ? $label : 'Social Link',
+                'url' => $url,
+                'icon' => static::sanitizeSocialIcon($row['icon'] ?? 'social-website'),
+                'enabled' => $enabled,
+            ];
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Resolve currently enabled and valid footer social media links from platform setting map.
+     *
+     * @return array<int, array{key:string, label:string, icon:string, url:string}>
+     */
+    public static function resolveSocialLinksFromMap(array $map): array
+    {
+        if (array_key_exists('footer_social_enabled', $map) && ! filter_var($map['footer_social_enabled'], FILTER_VALIDATE_BOOL)) {
+            return [];
+        }
+
+        $links = [];
+        foreach (static::socialPlatformsCatalog() as $slug => $meta) {
+            $enabled = filter_var($map["social_{$slug}_enabled"] ?? false, FILTER_VALIDATE_BOOL);
+            $url = static::sanitizeSocialUrl((string) ($map["social_{$slug}_url"] ?? ''));
+            if ($enabled && $url !== '') {
+                $links[] = [
+                    'key' => $slug,
+                    'label' => $meta['label'],
+                    'icon' => $meta['icon'],
+                    'url' => $url,
+                ];
+            }
+        }
+
+        foreach (static::sanitizeCustomSocialLinks($map['social_custom_links'] ?? []) as $custom) {
+            if ($custom['enabled'] && $custom['url'] !== '') {
+                $links[] = [
+                    'key' => $custom['key'],
+                    'label' => $custom['label'],
+                    'icon' => $custom['icon'],
+                    'url' => $custom['url'],
+                ];
+            }
+        }
+
+        return $links;
+    }
+
+    public static function siteContentSchema(): array
+    {
+        $schema = [
             // Brand, Logo, Design Theme & Header
             'marketplace_name' => ['group' => 'brand', 'type' => 'string', 'label' => 'Website Brand Name', 'default' => 'RIYANSH LIVING'],
             'header_brand_subtitle' => ['group' => 'brand', 'type' => 'string', 'label' => 'Header Brand Subtitle', 'default' => 'Curated Premium Living & Craft Marketplace'],
@@ -178,8 +305,35 @@ class PlatformSetting extends Model
             'footer_about' => ['group' => 'footer', 'type' => 'textarea', 'label' => 'Footer About Marketplace Copy', 'default' => 'A curated multi-category marketplace showcasing premium home decor, heirloom woodcraft, brassware, ceramics, textiles, and boutique lifestyle essentials from verified Indian sellers.'],
             'footer_legal_badge' => ['group' => 'footer', 'type' => 'string', 'label' => 'Bottom Legal Compliance Badge Line', 'default' => 'Consumer Protection (E-Commerce) Rules, 2020 • DPDP Act, 2023 • Made in India • IST'],
 
+            // Social Media Links & Footer Toggle
+            'footer_social_enabled' => ['group' => 'social', 'type' => 'boolean', 'label' => 'Show Social Media Icons in Website Footer', 'default' => '1'],
+        ];
+
+        foreach (static::socialPlatformsCatalog() as $slug => $meta) {
+            $schema["social_{$slug}_enabled"] = [
+                'group' => 'social',
+                'type' => 'boolean',
+                'label' => "Show {$meta['label']} on Web Footer",
+                'default' => '0',
+            ];
+            $schema["social_{$slug}_url"] = [
+                'group' => 'social',
+                'type' => 'string',
+                'label' => "{$meta['label']} Profile URL",
+                'default' => '',
+            ];
+        }
+
+        $schema['social_custom_links'] = [
+            'group' => 'social',
+            'type' => 'json',
+            'label' => 'Custom Social Media Links',
+            'default' => '[]',
+        ];
+
+        return array_merge($schema, [
             // Shipping & Commerce
-            'include_shipping_in_website_price' => ['group' => 'commerce', 'type' => 'boolean', 'label' => 'Add Shipping + Admin Commission to Website Sale Price (Show FREE ₹0 Checkout Shipping)', 'default' => '1'],
+            'include_shipping_in_website_price' => ['group' => 'commerce', 'type' => 'boolean', 'label' => 'Deduct Shipping + Commission from Vendor Sale Price (Show FREE ₹0 Checkout Shipping)', 'default' => '1'],
             'fixed_courier_charge_enabled' => ['group' => 'commerce', 'type' => 'boolean', 'label' => 'Enable Fixed Courier Shipping Charge (Override dynamic courier quotes)', 'default' => '0'],
             'standard_shipping_fee' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Standard Shipping Fee (₹ per studio)', 'default' => '70'],
             'express_shipping_fee' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Express Shipping Fee (₹ per studio)', 'default' => '120'],
@@ -187,8 +341,8 @@ class PlatformSetting extends Model
             'return_fixed_payout_deduction' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Fixed Vendor Payout Deduction on Customer Return (₹)', 'default' => '157'],
             'return_courier_gst_sac_code' => ['group' => 'commerce', 'type' => 'string', 'label' => 'Shipped Order Return Courier GST SAC Code', 'default' => '996511'],
             'return_courier_gst_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Shipped Order Return Shipping GST (%)', 'default' => '18'],
-            'platform_price_flat' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Website Platform Price Add-on (₹ flat added per unit on website)', 'default' => '0'],
-            'platform_price_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Website Platform Markup (% added to product price on website)', 'default' => '0'],
+            'platform_price_flat' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Platform Fee Deduction (₹ flat deducted per unit)', 'default' => '0'],
+            'platform_price_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Platform Fee Deduction (% deducted from product sale price)', 'default' => '0'],
             'platform_commission_percent' => ['group' => 'finance', 'type' => 'float', 'label' => 'Admin Order Commission (% deducted on vendor settlement)', 'default' => '0'],
             'payouts_enabled' => ['group' => 'finance', 'type' => 'boolean', 'label' => 'Enable Vendor Payout Requests', 'default' => '1'],
             'online_payment_discount_percent' => ['group' => 'commerce', 'type' => 'float', 'label' => 'Online Payment Discount (% on Product Total)', 'default' => '5'],
@@ -208,7 +362,7 @@ class PlatformSetting extends Model
             'admin_phone' => ['group' => 'compliance', 'type' => 'string', 'label' => 'Support & Grievance Helpline', 'default' => '9203861341'],
             'support_email' => ['group' => 'compliance', 'type' => 'string', 'label' => 'Official Support Email', 'default' => 'support@anubhavorbit.co.in'],
             'grievance_sla_text' => ['group' => 'compliance', 'type' => 'string', 'label' => 'Statutory Grievance SLA Disclosure', 'default' => 'Ack: 48 hrs • Resolution: 30 days (IT & E-Commerce Rules)'],
-        ];
+        ]);
     }
 
     /**
@@ -277,6 +431,7 @@ class PlatformSetting extends Model
                 'boolean' => filter_var($row['value'], FILTER_VALIDATE_BOOL),
                 'integer' => (int) $row['value'],
                 'float' => (float) $row['value'],
+                'json' => is_array($row['value']) ? $row['value'] : (json_decode((string) $row['value'], true) ?: []),
                 default => $row['value'],
             };
         }
@@ -307,9 +462,12 @@ class PlatformSetting extends Model
                 'boolean' => filter_var($raw, FILTER_VALIDATE_BOOL),
                 'integer' => (int) $raw,
                 'float' => (float) $raw,
+                'json' => is_array($raw) ? $raw : (json_decode((string) $raw, true) ?: []),
                 default => $raw,
             };
         }
+        $map['social_links'] = static::resolveSocialLinksFromMap($map);
+        $map['social_catalog'] = static::socialPlatformsCatalog();
         $map['timezone'] = 'Asia/Kolkata';
 
         return $map;

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../config/app_config.dart';
 import '../../../../domain/models/marketplace_models.dart';
 import '../../../core/app_state.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/brand_app_bar.dart';
+import '../../../core/widgets/theme_png_icon.dart';
 
 class WishlistScreen extends StatefulWidget {
   const WishlistScreen({super.key});
@@ -78,7 +78,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.favorite_border_rounded, size: 52, color: RiyanshTheme.terracotta),
+                    const ThemePngIcon('wishlist', size: 52, radius: 14),
                     const SizedBox(height: 12),
                     Text(
                       'Sign in to Save Handmade Favorites',
@@ -113,7 +113,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
                                 padding: const EdgeInsets.all(24),
                                 child: Column(
                                   children: [
-                                    const Icon(Icons.favorite_border_rounded, size: 48, color: RiyanshTheme.terracotta),
+                                    const ThemePngIcon('wishlist', size: 48, radius: 12),
                                     const SizedBox(height: 10),
                                     Text('Your Curated Wishlist is Empty', style: RiyanshTheme.serifHeading(19), textAlign: TextAlign.center),
                                     const SizedBox(height: 6),
@@ -201,7 +201,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
                                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                                 ),
                                                 onPressed: prod.stockQuantity > 0 ? () => _addToBag(prod, buyNow: false) : null,
-                                                icon: const Icon(Icons.shopping_bag_outlined, size: 15),
+                                                icon: const ThemePngIcon('bag', size: 16, radius: 4),
                                                 label: const Text('Add', style: TextStyle(fontSize: 11.5)),
                                               ),
                                               ElevatedButton.icon(
@@ -211,13 +211,13 @@ class _WishlistScreenState extends State<WishlistScreen> {
                                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                                 ),
                                                 onPressed: prod.stockQuantity > 0 ? () => _addToBag(prod, buyNow: true) : null,
-                                                icon: const Icon(Icons.flash_on_rounded, size: 15),
+                                                icon: const ThemePngIcon('buy', size: 16, radius: 4),
                                                 label: const Text('Buy', style: TextStyle(fontSize: 11.5)),
                                               ),
                                               IconButton(
                                                 tooltip: 'Remove from Wishlist',
                                                 onPressed: () => _remove(prod),
-                                                icon: const Icon(Icons.delete_outline_rounded, color: RiyanshTheme.danger, size: 20),
+                                                icon: const ThemePngIcon('trash', size: 22, radius: 6),
                                               ),
                                             ],
                                           ),

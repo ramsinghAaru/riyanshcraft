@@ -18,10 +18,10 @@ class SeoService
     ];
 
     /**
-     * Auto-generate meta_title, meta_description, and meta_keywords from Product Title & Short Summary
+     * Auto-generate meta_title, meta_description, meta_keywords, and og_image from Product fields
      * whenever explicit values are omitted or blank.
      *
-     * @return array{meta_title: ?string, meta_description: ?string, meta_keywords: ?string}
+     * @return array{meta_title: ?string, meta_description: ?string, meta_keywords: ?string, og_image: ?string}
      */
     public static function buildProductSeoMetadata(array $data): array
     {
@@ -30,6 +30,8 @@ class SeoService
         $cleanBody = self::plainText((string) ($data['description'] ?? ''), 400);
         $cleanBrand = self::plainText((string) ($data['brand_name'] ?? ''), 80) ?: 'RIYANSH LIVING';
         $cleanCat = self::plainText((string) ($data['category_name'] ?? ''), 80);
+        $cleanCity = self::plainText((string) ($data['city'] ?? ''), 60);
+        $slug = trim((string) ($data['slug'] ?? ''));
 
         $metaTitle = trim((string) ($data['meta_title'] ?? ''));
         if ($metaTitle === '' && $cleanName !== '') {
@@ -59,46 +61,204 @@ class SeoService
 
         $metaKeywords = trim((string) ($data['meta_keywords'] ?? ''));
         if ($metaKeywords === '') {
-            $rawWords = preg_split('/\s+/', preg_replace('/[^a-z0-9\s-]/', ' ', strtolower("{$cleanName} {$cleanCat} {$cleanShort}")) ?? '') ?: [];
             $candidates = [];
             if ($cleanName !== '') {
                 $candidates[] = $cleanName;
             }
             if ($cleanCat !== '') {
                 $candidates[] = $cleanCat;
+                $candidates[] = "buy {$cleanCat} online";
             }
-            foreach ($rawWords as $w) {
-                $w = trim($w);
-                if (strlen($w) >= 3 && ! in_array($w, self::STOP_WORDS, true)) {
-                    $candidates[] = $w;
-                }
+            if ($cleanCity !== '') {
+                $candidates[] = "{$cleanCity} craft";
             }
-            if ($cleanBrand !== '' && strcasecmp($cleanBrand, 'RIYANSH LIVING') !== 0) {
-                $candidates[] = $cleanBrand;
-            }
-            $candidates[] = 'handmade India craft';
-            $candidates[] = 'Riyansh Living';
+            $metaKeywords = self::extractKeywords(
+                "{$cleanName} {$cleanCat} {$cleanShort} {$cleanCity}",
+                $candidates,
+                array_filter([
+                    $cleanBrand !== '' && strcasecmp($cleanBrand, 'RIYANSH LIVING') !== 0 ? $cleanBrand : null,
+                    'handmade India craft',
+                    'artisan home decor',
+                    'Riyansh Living',
+                ])
+            );
+        }
 
-            $seen = [];
-            $unique = [];
-            foreach ($candidates as $item) {
-                $key = strtolower($item);
-                if ($item !== '' && ! isset($seen[$key])) {
-                    $seen[$key] = true;
-                    $unique[] = $item;
-                }
-                if (count($unique) >= 12) {
-                    break;
-                }
-            }
-            $metaKeywords = mb_substr(implode(', ', $unique), 0, 240);
+        $ogImage = trim((string) ($data['og_image'] ?? ''));
+        if ($ogImage === '' && $slug !== '') {
+            $ogImage = self::buildOgImageUrl('product', ['slug' => $slug]);
         }
 
         return [
             'meta_title' => $metaTitle !== '' ? mb_substr($metaTitle, 0, 180) : null,
             'meta_description' => $metaDesc !== '' ? mb_substr($metaDesc, 0, 320) : null,
             'meta_keywords' => $metaKeywords !== '' ? mb_substr($metaKeywords, 0, 255) : null,
+            'og_image' => $ogImage !== '' ? mb_substr($ogImage, 0, 500) : null,
         ];
+    }
+
+    /**
+     * Auto-generate meta_title, meta_description, meta_keywords, and og_image for a Vendor Atelier / Shop.
+     *
+     * @return array{meta_title: ?string, meta_description: ?string, meta_keywords: ?string, og_image: ?string}
+     */
+    public static function buildVendorSeoMetadata(array $data): array
+    {
+        $name = self::plainText((string) ($data['name'] ?? ''), 120);
+        $tagline = self::plainText((string) ($data['tagline'] ?? ''), 200);
+        $desc = self::plainText((string) ($data['description'] ?? ''), 320);
+        $city = self::plainText((string) ($data['city'] ?? ''), 60);
+        $state = self::plainText((string) ($data['state'] ?? ''), 60);
+        $slug = trim((string) ($data['slug'] ?? ''));
+        $loc = trim(implode(', ', array_filter([$city, $state])));
+
+        $metaTitle = trim((string) ($data['meta_title'] ?? ''));
+        if ($metaTitle === '' && $name !== '') {
+            $candidate = $city !== ''
+                ? "{$name} — {$city} Artisan Studio | RIYANSH LIVING"
+                : "{$name} — Artisan Atelier | RIYANSH LIVING";
+            $metaTitle = mb_strlen($candidate) <= 70
+                ? $candidate
+                : trim(mb_substr($name, 0, 48)) . ' | RIYANSH LIVING';
+        }
+
+        $metaDesc = trim((string) ($data['meta_description'] ?? ''));
+        if ($metaDesc === '') {
+            $base = trim(($tagline !== '' ? "{$tagline}. " : '') . $desc);
+            if ($base !== '') {
+                $metaDesc = trim(mb_substr($base, 0, 155));
+            } elseif ($name !== '') {
+                $where = $loc !== '' ? " in {$loc}" : ' across India';
+                $metaDesc = trim(mb_substr(
+                    "Explore verified handmade crafts, wooden home decor & artisan creations from {$name}{$where} on RIYANSH LIVING.",
+                    0,
+                    155
+                ));
+            }
+        }
+
+        $metaKeywords = trim((string) ($data['meta_keywords'] ?? ''));
+        if ($metaKeywords === '') {
+            $candidates = array_filter([
+                $name,
+                $city !== '' ? "{$city} craft shop" : null,
+                $state !== '' ? "{$state} handicrafts" : null,
+            ]);
+            $metaKeywords = self::extractKeywords(
+                "{$name} {$tagline} {$desc} {$city} {$state}",
+                $candidates,
+                ['verified artisan studio', 'handmade home decor India', 'Riyansh Living']
+            );
+        }
+
+        $ogImage = trim((string) ($data['og_image'] ?? ''));
+        if ($ogImage === '' && $slug !== '') {
+            $ogImage = self::buildOgImageUrl('shop', ['slug' => $slug]);
+        }
+
+        return [
+            'meta_title' => $metaTitle !== '' ? mb_substr($metaTitle, 0, 180) : null,
+            'meta_description' => $metaDesc !== '' ? mb_substr($metaDesc, 0, 320) : null,
+            'meta_keywords' => $metaKeywords !== '' ? mb_substr($metaKeywords, 0, 255) : null,
+            'og_image' => $ogImage !== '' ? mb_substr($ogImage, 0, 500) : null,
+        ];
+    }
+
+    /**
+     * Auto-generate meta_title, meta_description, meta_keywords, and og_image for any CMS/Static Page.
+     *
+     * @return array{meta_title: ?string, meta_description: ?string, meta_keywords: ?string, og_image: ?string}
+     */
+    public static function buildPageSeoMetadata(array $data): array
+    {
+        $title = self::plainText((string) ($data['title'] ?? ''), 150);
+        $subtitle = self::plainText((string) ($data['subtitle'] ?? ''), 200);
+        $content = self::plainText((string) ($data['content'] ?? ''), 320);
+        $slug = trim((string) ($data['slug'] ?? ''));
+
+        $metaTitle = trim((string) ($data['meta_title'] ?? ''));
+        if ($metaTitle === '' && $title !== '') {
+            $candidate = "{$title} — RIYANSH LIVING";
+            $metaTitle = mb_strlen($candidate) <= 75
+                ? $candidate
+                : trim(mb_substr($title, 0, 55)) . ' | RIYANSH LIVING';
+        }
+
+        $metaDesc = trim((string) ($data['meta_description'] ?? ''));
+        if ($metaDesc === '') {
+            $source = $subtitle !== '' ? "{$subtitle}. {$content}" : $content;
+            $metaDesc = trim(mb_substr($source !== '' ? $source : "{$title} on RIYANSH LIVING — Authentic Indian handcrafted decor marketplace.", 0, 155));
+        }
+
+        $metaKeywords = trim((string) ($data['meta_keywords'] ?? ''));
+        if ($metaKeywords === '') {
+            $metaKeywords = self::extractKeywords(
+                "{$title} {$subtitle} {$content}",
+                array_filter([$title, $subtitle]),
+                ['Riyansh Living', 'handmade home decor India', 'artisan marketplace']
+            );
+        }
+
+        $ogImage = trim((string) ($data['og_image'] ?? ''));
+        if ($ogImage === '') {
+            if ($slug !== '') {
+                $ogImage = self::buildOgImageUrl('page', ['slug' => $slug]);
+            } elseif ($title !== '') {
+                $ogImage = self::buildOgImageUrl('page', [
+                    'title' => mb_substr($title, 0, 90),
+                    'subtitle' => mb_substr($metaDesc, 0, 120),
+                ]);
+            }
+        }
+
+        return [
+            'meta_title' => $metaTitle !== '' ? mb_substr($metaTitle, 0, 180) : null,
+            'meta_description' => $metaDesc !== '' ? mb_substr($metaDesc, 0, 320) : null,
+            'meta_keywords' => $metaKeywords !== '' ? mb_substr($metaKeywords, 0, 255) : null,
+            'og_image' => $ogImage !== '' ? mb_substr($ogImage, 0, 500) : null,
+        ];
+    }
+
+    public static function buildOgImageUrl(string $type, array $params = []): string
+    {
+        return '/og/render.png?' . http_build_query(array_filter(['type' => $type, ...$params], fn ($v) => $v !== null && $v !== ''));
+    }
+
+    protected static function extractKeywords(string $text, array $prefix = [], array $suffix = []): string
+    {
+        $rawWords = preg_split('/\s+/', preg_replace('/[^a-z0-9\s-]/', ' ', strtolower($text)) ?? '') ?: [];
+        $bodyLimit = 10;
+        $candidates = $prefix;
+        $bodyCount = 0;
+        foreach ($rawWords as $w) {
+            $w = trim($w);
+            if (strlen($w) >= 3 && ! in_array($w, self::STOP_WORDS, true)) {
+                $candidates[] = $w;
+                $bodyCount++;
+                if ($bodyCount >= $bodyLimit) {
+                    break;
+                }
+            }
+        }
+        foreach ($suffix as $item) {
+            $candidates[] = $item;
+        }
+
+        $seen = [];
+        $unique = [];
+        foreach ($candidates as $item) {
+            $clean = trim((string) $item);
+            $key = strtolower($clean);
+            if ($clean !== '' && ! isset($seen[$key])) {
+                $seen[$key] = true;
+                $unique[] = $clean;
+            }
+            if (count($unique) >= 16) {
+                break;
+            }
+        }
+
+        return mb_substr(implode(', ', $unique), 0, 240);
     }
 
     protected static function plainText(string $html, int $limit): string
@@ -118,20 +278,30 @@ class SeoService
 
         $baseUrl = rtrim($request->getSchemeAndHttpHost(), '/');
         $canonical = $baseUrl . ($path === '/' ? '' : $path);
-        $defaultImage = $baseUrl . '/images/riyansh-craft-studio-logo.png';
+        $logoFallback = $baseUrl . '/images/riyansh-craft-studio-logo.png';
         $platform = PlatformSetting::publicResolvedMap();
 
+        $defaultTitle = $platform['seo_default_title'] ?? 'RIYANSH LIVING — Handcrafted Indian Wooden Decor & Macrame Marketplace';
+        $defaultDesc = $platform['seo_default_description'] ?? 'Discover authentic solid wood crafts, 4mm cotton macrame decor, and verified independent Indian artisan studios on RIYANSH LIVING.';
+        $defaultKeywords = $platform['seo_default_keywords'] ?? 'handmade wooden crafts, macrame wall hanging, Indian home decor, artisan marketplace, Riyansh Living';
+
         $seo = [
-            'title' => $platform['seo_default_title'] ?? 'RIYANSH LIVING — Handcrafted Indian Wooden Decor & Macrame Marketplace',
-            'description' => $platform['seo_default_description'] ?? 'Discover authentic solid wood crafts, 4mm cotton macrame decor, and verified independent Indian artisan studios on RIYANSH LIVING.',
-            'keywords' => $platform['seo_default_keywords'] ?? 'handmade wooden crafts, macrame wall hanging, Indian home decor, artisan marketplace, Riyansh Living',
+            'title' => $defaultTitle,
+            'description' => $defaultDesc,
+            'keywords' => $defaultKeywords,
             'canonical' => $canonical,
             'robots' => 'index, follow, max-image-preview:large',
             'og_type' => 'website',
-            'image' => $defaultImage,
+            'image' => $baseUrl . self::buildOgImageUrl('page', [
+                'title' => mb_substr($defaultTitle, 0, 90),
+                'subtitle' => mb_substr($defaultDesc, 0, 120),
+            ]),
+            'image_width' => 1200,
+            'image_height' => 630,
+            'image_alt' => $defaultTitle,
             'price_amount' => null,
             'price_currency' => 'INR',
-            'json_ld' => $this->organizationAndWebsiteSchema($baseUrl, $defaultImage, $platform),
+            'json_ld' => $this->organizationAndWebsiteSchema($baseUrl, $logoFallback, $platform),
         ];
 
         // Noindex authenticated / transactional / system panels with accurate per-page title, description & keywords
@@ -180,33 +350,94 @@ class SeoService
                 $seo['keywords'] = 'vendor registration, sell handicrafts online, artisan seller onboarding, KYC, Riyansh Living';
             } else {
                 $seo['title'] = 'Create Customer Account — RIYANSH LIVING';
-                $seo['description'] = 'Create your free 18+ RIYANSH LIVING customer account for Free Checkout Shipping, ₹100 referral Store Wallet rewards, and 6-step order tracking.';
-                $seo['keywords'] = 'customer signup, create account, store wallet referral, handmade home decor India, Riyansh Living';
+                $seo['description'] = 'Create your free 18+ RIYANSH LIVING customer account for Free Checkout Shipping, Store Wallet credits, and 6-step order tracking.';
+                $seo['keywords'] = 'customer signup, create account, store wallet, handmade home decor India, Riyansh Living';
             }
+
+            $seo['image'] = $baseUrl . self::buildOgImageUrl('page', [
+                'title' => mb_substr($seo['title'], 0, 90),
+                'subtitle' => mb_substr($seo['description'], 0, 120),
+            ]);
+            $seo['image_alt'] = $seo['title'];
 
             return $seo;
         }
 
         if ($path === '/marketplace') {
-            $seo['title'] = 'Shop Handcrafted Wooden & Macrame Collection — RIYANSH LIVING';
-            $seo['description'] = 'Browse handmade wooden organizers, planters, diningware, and 4mm cotton macrame art directly from verified Indian artisans.';
-            $seo['keywords'] = 'handmade catalog, wooden crafts India, macrame wall hanging, artisanal home decor, Riyansh Living';
+            $catSlug = trim((string) $request->query('category', ''));
+            $qTerm = trim((string) $request->query('q', ''));
+            $catModel = $catSlug !== '' ? \App\Models\Category::where('slug', $catSlug)->first() : null;
+            if ($catModel) {
+                $seo['title'] = "{$catModel->name} — Handcrafted Collection | RIYANSH LIVING";
+                $seo['description'] = self::plainText((string) ($catModel->description ?: "Shop handmade {$catModel->name} crafts directly from verified Indian artisan ateliers on RIYANSH LIVING."), 155);
+                $seo['keywords'] = "{$catModel->name}, buy {$catModel->name} online India, handmade home decor, artisan studio, Riyansh Living";
+                $seo['canonical'] = "{$baseUrl}/marketplace?category=" . urlencode($catModel->slug);
+            } elseif ($qTerm !== '') {
+                $seo['title'] = "Search '{$qTerm}' — Handcrafted Marketplace | RIYANSH LIVING";
+                $seo['description'] = "Browse handcrafted results for '{$qTerm}' across verified Indian artisans & craft ateliers on RIYANSH LIVING.";
+                $seo['keywords'] = "{$qTerm}, handmade {$qTerm}, Indian crafts, Riyansh Living";
+            } else {
+                $seo['title'] = 'Shop Handcrafted Wooden & Macrame Collection — RIYANSH LIVING';
+                $seo['description'] = 'Browse handmade wooden organizers, planters, diningware, and 4mm cotton macrame art directly from verified Indian artisans.';
+                $seo['keywords'] = 'handmade catalog, wooden crafts India, macrame wall hanging, artisanal home decor, Riyansh Living';
+            }
+            $seo['image'] = $baseUrl . self::buildOgImageUrl('page', [
+                'badge' => $catModel ? strtoupper($catModel->name) : 'HANDCRAFTED CATALOG',
+                'title' => mb_substr($seo['title'], 0, 90),
+                'subtitle' => mb_substr($seo['description'], 0, 120),
+            ]);
         } elseif ($path === '/shops') {
-            $seo['title'] = 'Verified Independent Indian Artisan Shops — RIYANSH LIVING';
-            $seo['description'] = 'Explore verified craft studios and heritage woodworking & textile ateliers across India.';
-            $seo['keywords'] = 'artisan studios India, craft ateliers, verified wooden craft makers, Riyansh Living';
+            $stateQ = trim((string) $request->query('state', ''));
+            if ($stateQ !== '') {
+                $seo['title'] = "Artisan Craft Shops in {$stateQ} — RIYANSH LIVING";
+                $seo['description'] = "Explore verified independent craft studios and woodworking ateliers across {$stateQ}, India on RIYANSH LIVING.";
+                $seo['keywords'] = "{$stateQ} craft shops, {$stateQ} artisans, handmade home decor India, Riyansh Living";
+            } else {
+                $seo['title'] = 'Verified Independent Indian Artisan Shops — RIYANSH LIVING';
+                $seo['description'] = 'Explore verified craft studios and heritage woodworking & textile ateliers across India.';
+                $seo['keywords'] = 'artisan studios India, craft ateliers, verified wooden craft makers, handmade shops, Riyansh Living';
+            }
+            $seo['image'] = $baseUrl . self::buildOgImageUrl('page', [
+                'badge' => 'VERIFIED ARTISAN ATELIERS',
+                'title' => mb_substr($seo['title'], 0, 90),
+                'subtitle' => mb_substr($seo['description'], 0, 120),
+            ]);
         } elseif ($path === '/track-order') {
             $seo['title'] = 'Track Your Order Live (AWB & Delivery Steps) — RIYANSH LIVING';
             $seo['description'] = 'Enter your RIYANSH LIVING order number to check live courier AWB tracking updates from studio packing to doorstep delivery.';
             $seo['keywords'] = 'track order, courier AWB tracking, doorstep delivery tracking, sub-order status, Riyansh Living';
+            $seo['image'] = $baseUrl . self::buildOgImageUrl('page', [
+                'badge' => 'LIVE COURIER TRACKING',
+                'title' => mb_substr($seo['title'], 0, 90),
+                'subtitle' => mb_substr($seo['description'], 0, 120),
+            ]);
         } elseif ($path === '/how-it-works') {
             $seo['title'] = 'How It Works & Vendor / Customer Registration Process — RIYANSH LIVING';
-            $seo['description'] = 'Step-by-step guide to customer signup, vendor KYC onboarding, all-inclusive free shipping pricing, 6 kg weight limit, bank payouts, and 7-day returns.';
-            $seo['keywords'] = 'how it works, vendor registration process, customer registration, free shipping, 6 kg limit, Riyansh Living';
+            $seo['description'] = 'Step-by-step guide to customer signup, vendor KYC onboarding, transparent platform pricing, 6 kg weight limit, bank payouts, and 7-day returns.';
+            $seo['keywords'] = 'how it works, vendor registration process, customer registration, bank transfer payout, 6 kg limit, Riyansh Living';
+            $seo['image'] = $baseUrl . self::buildOgImageUrl('page', [
+                'badge' => 'MARKETPLACE GUIDE',
+                'title' => mb_substr($seo['title'], 0, 90),
+                'subtitle' => mb_substr($seo['description'], 0, 120),
+            ]);
         } elseif ($path === '/help-desk' || $path === '/support' || $path === '/faq') {
             $seo['title'] = 'Web Help Desk, FAQs & Customer Care — RIYANSH LIVING';
             $seo['description'] = 'Search customer & vendor FAQs (free checkout shipping, 6 kg limit, ₹157 return settlement, KYC & DPDP security) or submit a tracked ticket.';
             $seo['keywords'] = 'help desk, FAQ, customer support, vendor support, grievance officer, Riyansh Living';
+            $seo['image'] = $baseUrl . self::buildOgImageUrl('page', [
+                'badge' => 'WEB HELP DESK & CARE',
+                'title' => mb_substr($seo['title'], 0, 90),
+                'subtitle' => mb_substr($seo['description'], 0, 120),
+            ]);
+        } elseif ($path === '/download-app') {
+            $seo['title'] = 'Download Official Mobile App (Android & iOS) — RIYANSH LIVING';
+            $seo['description'] = 'Download the RIYANSH LIVING Android APK & mobile app to shop handcrafted home decor pan-India, track AWB deliveries, and run your vendor studio.';
+            $seo['keywords'] = 'download Riyansh Living app, Android APK craft app, Indian handmade shopping app, Riyansh Living';
+            $seo['image'] = $baseUrl . self::buildOgImageUrl('page', [
+                'badge' => 'OFFICIAL MOBILE APP',
+                'title' => mb_substr($seo['title'], 0, 90),
+                'subtitle' => mb_substr($seo['description'], 0, 120),
+            ]);
         } elseif (preg_match('#^/products/([^/]+)$#', $path, $m)) {
             $product = Product::with(['shop:id,name,slug,city,state', 'category:id,name,slug', 'images'])
                 ->where('slug', $m[1])
@@ -218,43 +449,58 @@ class SeoService
                 $price = $product->effectivePrice();
                 $autoSeo = self::buildProductSeoMetadata([
                     'name' => $product->name,
+                    'slug' => $product->slug,
                     'short_description' => $product->short_description,
                     'description' => $product->description,
                     'brand_name' => $product->brand_name,
                     'category_name' => $product->category?->name,
+                    'city' => $product->shop?->city,
                     'meta_title' => $product->meta_title,
                     'meta_description' => $product->meta_description,
                     'meta_keywords' => $product->meta_keywords,
+                    'og_image' => $product->getRawOriginal('og_image'),
                 ]);
 
+                $ogPath = $autoSeo['og_image'] ?: self::buildOgImageUrl('product', ['slug' => $product->slug]);
                 $seo['title'] = $autoSeo['meta_title'] ?: "{$product->name} — {$product->brand_name} | RIYANSH LIVING";
                 $seo['description'] = $autoSeo['meta_description'] ?: $seo['description'];
                 $seo['keywords'] = $autoSeo['meta_keywords'] ?: $seo['keywords'];
                 $seo['og_type'] = 'product';
-                $seo['image'] = $absImg;
+                $seo['image'] = str_starts_with($ogPath, 'http') ? $ogPath : $baseUrl . $ogPath;
                 $seo['price_amount'] = number_format($price, 2, '.', '');
                 $seo['json_ld'] = $this->productSchema($product, $canonical, $absImg, $price);
             }
         } elseif (preg_match('#^/events/([^/]+)$#', $path, $m)) {
             $event = MarketplaceEvent::where('slug', $m[1])->first();
             if ($event) {
-                $imgPath = $event->banner_image_url ?: $event->poster_image_url ?: '/images/riyansh-craft-studio-logo.png';
-                $absImg = str_starts_with($imgPath, 'http') ? $imgPath : $baseUrl . $imgPath;
                 $seo['title'] = "{$event->title} — Craft Sale Campaign | RIYANSH LIVING";
                 $seo['description'] = self::plainText((string) ($event->description ?: "Explore {$event->title} handcrafted wooden & macrame offers on RIYANSH LIVING."), 160);
-                $seo['keywords'] = "{$event->title}, craft sale campaign, handmade decor offers, Riyansh Living";
-                $seo['image'] = $absImg;
+                $seo['keywords'] = self::extractKeywords($event->title . ' ' . $event->description, [$event->title], ['craft sale campaign', 'handmade decor offers', 'Riyansh Living']);
+                $seo['image'] = $baseUrl . self::buildOgImageUrl('event', ['slug' => $event->slug]);
             }
         } elseif (preg_match('#^/shop/([^/]+)$#', $path, $m)) {
             $shop = Shop::where('slug', $m[1])->first();
             if ($shop) {
                 $imgPath = $shop->banner_path ?: $shop->logo_path ?: '/images/riyansh-craft-studio-logo.png';
                 $absImg = str_starts_with($imgPath, 'http') ? $imgPath : $baseUrl . $imgPath;
+                $autoShop = self::buildVendorSeoMetadata([
+                    'name' => $shop->name,
+                    'slug' => $shop->slug,
+                    'tagline' => $shop->tagline,
+                    'description' => $shop->description,
+                    'city' => $shop->city,
+                    'state' => $shop->state,
+                    'meta_title' => $shop->meta_title,
+                    'meta_description' => $shop->meta_description,
+                    'meta_keywords' => $shop->meta_keywords,
+                    'og_image' => $shop->getRawOriginal('og_image'),
+                ]);
 
-                $seo['title'] = "{$shop->name} — Artisan Atelier on RIYANSH LIVING";
-                $seo['description'] = self::plainText(($shop->tagline ? "{$shop->tagline}. " : '') . ($shop->description ?: "Verified Indian craft shop in {$shop->city}, {$shop->state}."), 160);
-                $seo['keywords'] = "{$shop->name}, {$shop->city} craft shop, handmade home decor, artisan studio India, Riyansh Living";
-                $seo['image'] = $absImg;
+                $ogPath = $autoShop['og_image'] ?: self::buildOgImageUrl('shop', ['slug' => $shop->slug]);
+                $seo['title'] = $autoShop['meta_title'] ?: "{$shop->name} — Artisan Atelier on RIYANSH LIVING";
+                $seo['description'] = $autoShop['meta_description'] ?: $seo['description'];
+                $seo['keywords'] = $autoShop['meta_keywords'] ?: $seo['keywords'];
+                $seo['image'] = str_starts_with($ogPath, 'http') ? $ogPath : $baseUrl . $ogPath;
                 $seo['json_ld'] = [
                     '@context' => 'https://schema.org',
                     '@type' => 'Store',
@@ -274,11 +520,25 @@ class SeoService
         } elseif (preg_match('#^/pages/([^/]+)$#', $path, $m)) {
             $page = CmsBlock::where('slug', $m[1])->where('is_active', true)->first();
             if ($page) {
-                $seo['title'] = $page->meta_title ?: "{$page->title} — RIYANSH LIVING";
-                $seo['description'] = self::plainText((string) ($page->meta_description ?: $page->subtitle ?: $page->content), 160);
-                $seo['keywords'] = "{$page->title}, RIYANSH LIVING, handmade home decor India";
+                $autoPage = self::buildPageSeoMetadata([
+                    'title' => $page->title,
+                    'slug' => $page->slug,
+                    'subtitle' => $page->subtitle,
+                    'content' => $page->content,
+                    'meta_title' => $page->meta_title,
+                    'meta_description' => $page->meta_description,
+                    'meta_keywords' => $page->meta_keywords,
+                    'og_image' => $page->getRawOriginal('og_image'),
+                ]);
+                $ogPath = $autoPage['og_image'] ?: self::buildOgImageUrl('page', ['slug' => $page->slug]);
+                $seo['title'] = $autoPage['meta_title'] ?: "{$page->title} — RIYANSH LIVING";
+                $seo['description'] = $autoPage['meta_description'] ?: $seo['description'];
+                $seo['keywords'] = $autoPage['meta_keywords'] ?: $seo['keywords'];
+                $seo['image'] = str_starts_with($ogPath, 'http') ? $ogPath : $baseUrl . $ogPath;
             }
         }
+
+        $seo['image_alt'] = $seo['title'];
 
         return $seo;
     }
@@ -350,7 +610,7 @@ class SeoService
     {
         $seg = str_replace('-', '_', trim((string) explode('/', ltrim(substr($path, 8), '/'))[0]));
         $map = [
-            'wallet' => ['Store Wallet & Referrals', 'View store wallet credits, instant refund history, and referral invite rewards.'],
+            'wallet' => ['Store Wallet', 'View store wallet credits and instant refund history.'],
             'wishlist' => ['Saved Wishlist Heirlooms', 'Browse your saved handmade wooden crafts and macrame decor pieces.'],
             'profile' => ['Profile, Saved Addresses & Password', 'Update delivery addresses, contact profile, and account password.'],
             'support' => ['Customer Help Desk', 'Raise support tickets and view assistance updates for your orders.'],

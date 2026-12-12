@@ -42,13 +42,6 @@ export default function MarketplacePage() {
     const page = searchParams.get('page') || '1';
 
     useEffect(() => {
-        applySeoMeta({
-            title: category
-                ? `${category.replace(/-/g, ' ')} — Handcrafted Catalog | RIYANSH LIVING`
-                : 'Shop Handcrafted Wooden & Macrame Collection — RIYANSH LIVING',
-            description: 'Browse handmade Sheesham wood decor, laptop stands, and 4mm cotton macrame wall hangings from verified Indian artisans.',
-            canonicalPath: category ? `/marketplace?category=${encodeURIComponent(category)}` : '/marketplace',
-        });
         Promise.all([
             api.get('/marketplace/categories'),
             api.get('/marketplace/events'),
@@ -58,6 +51,41 @@ export default function MarketplacePage() {
             setEvents(evRes.data.events || []);
         });
     }, []);
+
+    useEffect(() => {
+        const cleanCat = category ? category.replace(/-/g, ' ') : '';
+        const catObj = categories.find((c) => c.slug === category);
+        const catLabel = catObj?.name || cleanCat;
+        const pageTitle = catLabel
+            ? `${catLabel} — Handcrafted Collection | RIYANSH LIVING`
+            : q
+                ? `Search '${q}' — Handcrafted Marketplace | RIYANSH LIVING`
+                : 'Shop Handcrafted Wooden & Macrame Collection — RIYANSH LIVING';
+        const pageDesc = catLabel
+            ? `Browse handmade ${catLabel} crafts, decor pieces, and artisan creations directly from verified Indian studios on RIYANSH LIVING.`
+            : 'Browse handmade Sheesham wood decor, laptop stands, and 4mm cotton macrame wall hangings from verified Indian artisans.';
+        const pageKeywords = [
+            catLabel,
+            q,
+            'handmade craft catalog',
+            'wooden decor India',
+            'artisan marketplace',
+            'Riyansh Living',
+        ].filter(Boolean).join(', ');
+
+        applySeoMeta({
+            title: pageTitle,
+            description: pageDesc,
+            keywords: pageKeywords,
+            canonicalPath: category ? `/marketplace?category=${encodeURIComponent(category)}` : '/marketplace',
+            image: `/og/render.png?${new URLSearchParams({
+                type: 'page',
+                badge: catLabel ? catLabel.toUpperCase() : 'HANDCRAFTED CATALOG',
+                title: pageTitle.slice(0, 90),
+                subtitle: pageDesc.slice(0, 120),
+            }).toString()}`,
+        });
+    }, [category, q, categories]);
 
     useEffect(() => {
         setLoading(true);

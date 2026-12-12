@@ -67,16 +67,15 @@ TEXT,
 Welcome to RIYANSH LIVING (https://riyanshliving.in). Here is the complete step-by-step guide to how shopping, selling, registration, pricing, shipping, returns, and payouts work on our marketplace.
 
 1. CUSTOMER REGISTRATION PROCESS (/register/customer)
-• Step 1 — Account & Eligibility Check: Enter your Full Name, Email, 10-digit Indian mobile number, and Date of Birth (minimum 18 years required by law), plus optional delivery address/PIN code.
-• Step 2 — Referral Bonus & Consent: Enter a friend's referral code (optional) to receive an instant ₹100 Store Wallet bonus for both of you upon signup, accept our Terms & Conditions and DPDP Privacy Policy, and verify your password (minimum 8 characters).
-• Step 3 — Shop & Save at Checkout: Enjoy all-inclusive website prices (always at or below MRP) with Free Checkout Shipping (₹0.00), automatic Online Payment Prepaid Discounts (UPI / Cards / NetBanking), promotional coupons, and instant Store Wallet redemption.
-• Step 4 — Track Orders & 7-Day Returns: Each workshop dispatches your parcel in tracked 6-step stages (Order Placed -> Accepted by Seller -> Ready to Pick -> Handed to Courier -> In Transit -> Delivered) visible inside My Account (/account) and Order Tracker (/track-order), alongside downloadable GST Tax Invoices and 7-day replacement requests.
+• Step 1 — Account & Eligibility Check: Enter your Full Name, Email, 10-digit Indian mobile number, Date of Birth (minimum 18 years required), and a password (minimum 8 characters), plus optional delivery address/PIN code.
+• Step 2 — Shop & Save at Checkout: Enjoy all-inclusive website prices (always at or below MRP) with Free Checkout Shipping (₹0.00), vendor online payment discounts, promotional coupons, and Store Wallet refund credits.
+• Step 3 — Track Orders & 7-Day Returns: Each workshop dispatches your parcel in tracked 6-step stages (Order Placed -> Accepted by Seller -> Ready to Pick -> Handed to Courier -> In Transit -> Delivered) visible inside My Account (/account) and Order Tracker (/track-order), alongside downloadable GST Tax Invoices and 7-day replacement requests.
 
 2. VENDOR REGISTRATION PROCESS (/register/vendor)
 • Step 1 — Atelier Application & KYC: Fill in Owner Name, Business/Atelier Name, Business Email, 10-digit mobile number, 18+ Date of Birth, Business Type (Individual Artisan / Proprietorship / Partnership / Private Limited), full workshop address & 6-digit PIN code, optional GSTIN/PAN, and upload KYC proof (PAN / GST / Aadhaar PDF or Image) along with profile photo & studio logo.
 • Step 2 — Instant Onboarding (No Email OTP Required): Accept Seller Terms & DPDP Policy and submit — your vendor account activates immediately without any email OTP while Super Admin reviews your KYC, with ₹0 monthly subscription fee.
 • Step 3 — Catalogue Upload (Max 6 kg Limit): Once approved, publish single listings or category bulk uploads with auto-filled SEO titles/descriptions/keywords. Each craft product must weigh 6 kg (6,000 g) or less.
-• Step 4 — Smart Pricing & Bank Transfer View: You enter Regular MRP and your desired Selling Price. The platform automatically calculates Website Sale Price = Selling Price + Shipping Allocation (₹70 base) + Admin Commission and guarantees it never exceeds MRP. Your Vendor Studio cleanly displays your Selling Price and your net Bank Transfer Amount.
+• Step 4 — Smart Pricing & Bank Transfer View: You enter Regular MRP and your Platform Sale Price (must be < MRP). Admin Commission & Shipping Allocation (₹70 base) are deducted from the Sale Price to calculate your net Bank Transfer Amount in Vendor Studio.
 • Step 5 — Order Dispatch & Return Settlement: Accept new orders, pack securely, mark "Ready to Pick", and download 4×6 shipping labels PDF. Delivered orders settle your Bank Transfer Amount. If a customer returns an order after dispatch, a fixed ₹157 return logistics deduction is recorded transparently against your payout ledger.
 
 3. SECURITY & FAIR USAGE ACROSS EVERY PORTAL
@@ -168,8 +167,8 @@ TEXT,
             [
                 'slug' => 'faq-customer-registration',
                 'block_type' => 'faq',
-                'title' => 'How does Customer Registration work and how do I earn the ₹100 Store Wallet bonus?',
-                'content' => 'Open Customer Sign Up (/register/customer), enter your name, email, 10-digit mobile number, and 18+ Date of Birth, accept Terms & DPDP Privacy Policy, and optionally enter a friend\'s referral code. Both you and your referrer receive ₹100 instant Store Wallet credit usable at checkout.',
+                'title' => 'How does Customer Registration work and how is Store Wallet used?',
+                'content' => 'Open Customer Sign Up (/register/customer), enter your name, email, 10-digit mobile number, 18+ Date of Birth, and password to start shopping immediately. Any eligible return refunds credited to your Store Wallet can be redeemed instantly at checkout.',
                 'placement' => 'faq_section',
                 'sort_order' => 2,
                 'is_active' => true,
@@ -196,7 +195,7 @@ TEXT,
                 'slug' => 'faq-vendor-payout-and-returns',
                 'block_type' => 'faq',
                 'title' => 'How much Bank Transfer Amount does a vendor receive and what happens on customer returns?',
-                'content' => 'In Vendor Studio, you set Regular MRP and your Selling Price (`Selling Price + Shipping + Commission <= MRP`). On successful delivery, your full Selling Price settles to your Bank Transfer balance. If a customer returns an order after dispatch, a fixed ₹157 return logistics deduction is transparently deducted from your payout ledger.',
+                'content' => 'In Vendor Studio, you set Regular MRP and your Platform Sale Price (< MRP). Admin Commission and Shipping Allocation (₹70 base) are deducted from the Sale Price, and your net Bank Transfer Amount settles on delivery. If a customer returns an order after dispatch, a fixed ₹157 return logistics deduction is transparently deducted from your payout ledger.',
                 'placement' => 'faq_section',
                 'sort_order' => 5,
                 'is_active' => true,

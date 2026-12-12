@@ -149,7 +149,7 @@ class VendorCatalogUploadFlowTest extends TestCase
         // 4B. Upload a real .xlsx workbook containing QC errors -> returns 422 QC report + downloadable Error Excel (.xlsx)
         $templateHeaders = $parsedPrefill['headers'];
         $badExcelBinary = $xlsxService->generateWorkbookBinary($templateHeaders, [
-            ['', 'AB', 'RIYANSH LIVING', 1499, 1450, 5, 10, 650, 22, 22, 28, '4420', 2, 'yes', '', 'Ships pan India', 'Broken row', '', $stagedUrls[0], ''],
+            ['', 'AB', 'RIYANSH LIVING', 1499, 1550, 5, 10, 650, 22, 22, 28, '4420', 2, 'yes', '', 'Ships pan India', 'Broken row', '', $stagedUrls[0], ''],
             ['MLW-QC-PASS', 'Handcrafted Terracotta Lantern', 'RIYANSH LIVING', 1499, 899, 5, 12, 650, 22, 22, 28, '4420', 2, 'yes', '', 'Ships pan India', 'Valid craft', '', $stagedUrls[0], ''],
             ['MLW-QC-BADIMG', 'Brass Bowl With Bad Image', 'RIYANSH LIVING', 1299, 799, 0, 8, 500, 20, 20, 10, '8306', 3, 'yes', '', 'Ships pan India', 'Invalid image URL', '', 'not-a-valid-url', ''],
         ]);

@@ -8,6 +8,7 @@ import '../../../core/theme.dart';
 import '../../../core/widgets/brand_app_bar.dart';
 import '../../../core/widgets/product_card.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../../core/widgets/theme_png_icon.dart';
 import '../view_models/home_view_model.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -96,7 +97,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   onSubmitted: (val) => context.go('/catalog?q=${Uri.encodeComponent(val.trim())}'),
                   decoration: InputDecoration(
                     hintText: platform.searchPlaceholder,
-                    prefixIcon: const Icon(Icons.search),
+                    prefixIcon: const Padding(
+                      padding: EdgeInsets.all(10),
+                      child: ThemePngIcon('search', size: 20, radius: 5),
+                    ),
                     suffixIcon: IconButton(
                       icon: const Icon(Icons.arrow_forward),
                       onPressed: () => context.go(
@@ -153,7 +157,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               foregroundColor: RiyanshTheme.terracotta,
                               side: const BorderSide(color: RiyanshTheme.terracotta),
                             ),
-                            icon: const Icon(Icons.store_outlined, size: 16),
+                            icon: const ThemePngIcon('shops', size: 18, radius: 4),
                             label: const Text('Explore Artisan Shops'),
                           ),
                         ],

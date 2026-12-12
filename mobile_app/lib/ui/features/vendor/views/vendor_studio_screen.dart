@@ -1,12 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import '../../../../domain/models/vendor_models.dart';
+import '../../../../domain/models/marketplace_models.dart';
 import '../../../core/app_state.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/account_security_dialogs.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/theme_png_icon.dart';
 import '../view_models/vendor_view_model.dart';
+import 'vendor_engagement_chart.dart';
 
 class VendorStudioScreen extends StatefulWidget {
   const VendorStudioScreen({super.key});
@@ -17,8 +20,10 @@ class VendorStudioScreen extends StatefulWidget {
 
 class _VendorStudioScreenState extends State<VendorStudioScreen> {
   VendorViewModel? _vm;
-  int _activeTab = 0; // 0 = Orders, 1 = Craft Catalog
+  int _activeTab = 0; // 0 = Orders, 1 = Craft Catalog, 2 = Analytics & Reviews
   String _orderStageFilter = 'all';
+  bool _liveSync = true;
+  Timer? _liveTimer;
 
   @override
   void didChangeDependencies() {
@@ -28,13 +33,50 @@ class _VendorStudioScreenState extends State<VendorStudioScreen> {
       final isApproved = appState.user?.vendorProfile?.isApproved ?? false;
       _vm = VendorViewModel(vendorRepository: appState.vendorRepo)
         ..loadAll(isApproved: isApproved);
+      _liveTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (mounted && _liveSync) {
+          _vm?.loadAnalytics();
+        }
+      });
     }
   }
 
   @override
   void dispose() {
+    _liveTimer?.cancel();
     _vm?.dispose();
     super.dispose();
+  }
+
+  Future<void> _showReplyDialog(ReviewItem rev) async {
+    final ctrl = TextEditingController(text: rev.vendorReply ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reply to Customer Review'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Artisan Reply *',
+            hintText: 'Thank you for appreciating our craftsmanship...',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Publish Reply')),
+        ],
+      ),
+    );
+    if (ok == true && mounted && ctrl.text.trim().isNotEmpty) {
+      try {
+        await _vm!.replyToReview(rev.id, ctrl.text.trim());
+        if (mounted) showAppSnack(context, 'Artisan reply published.');
+      } catch (e) {
+        if (mounted) showAppSnack(context, e.toString(), isError: true);
+      }
+    }
+    ctrl.dispose();
   }
 
   @override
@@ -89,22 +131,27 @@ class _VendorStudioScreenState extends State<VendorStudioScreen> {
                     _statCard('Return Deductions', RiyanshTheme.formatInr(vm.stats.returnDeductions), 'logs'),
                   ],
                 ),
-                const SizedBox(height: 16),
-
-                const SizedBox(height: 16),
-
-                // Studio Mode Switch (Incoming Orders vs My Craft Catalog)
+                const SizedBox(height: 10),
                 Row(
                   children: [
-                    Expanded(
-                      child: ChoiceChip(
-                        label: Center(
-                          child: Text(
-                            'Orders (${vm.orders.length})',
-                            style: TextStyle(
-                              color: _activeTab == 0 ? Colors.white : RiyanshTheme.woodMedium,
-                              fontWeight: FontWeight.w700,
-                            ),
+                    _statCard('Views / Likes', '${vm.stats.totalViews} / ${vm.stats.totalLikes}', 'shops'),
+                    const SizedBox(width: 10),
+                    _statCard('Reviews (${vm.stats.totalReviews})', '${vm.stats.avgRating.toStringAsFixed(1)} ★', 'cms'),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                // Studio Mode Switch (Orders vs Craft Catalog vs Live Graph & Reviews)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      ChoiceChip(
+                        label: Text(
+                          'Orders (${vm.orders.length})',
+                          style: TextStyle(
+                            color: _activeTab == 0 ? Colors.white : RiyanshTheme.woodMedium,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                         selected: _activeTab == 0,
@@ -112,17 +159,13 @@ class _VendorStudioScreenState extends State<VendorStudioScreen> {
                         backgroundColor: RiyanshTheme.warmSurface,
                         onSelected: (_) => setState(() => _activeTab = 0),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ChoiceChip(
-                        label: Center(
-                          child: Text(
-                            'Craft Catalog (${vm.products.length})',
-                            style: TextStyle(
-                              color: _activeTab == 1 ? Colors.white : RiyanshTheme.woodMedium,
-                              fontWeight: FontWeight.w700,
-                            ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        label: Text(
+                          'Craft Catalog (${vm.products.length})',
+                          style: TextStyle(
+                            color: _activeTab == 1 ? Colors.white : RiyanshTheme.woodMedium,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                         selected: _activeTab == 1,
@@ -130,8 +173,22 @@ class _VendorStudioScreenState extends State<VendorStudioScreen> {
                         backgroundColor: RiyanshTheme.warmSurface,
                         onSelected: (_) => setState(() => _activeTab = 1),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        label: Text(
+                          'Graph & Reviews (${vm.analytics?.reviews.length ?? vm.stats.totalReviews})',
+                          style: TextStyle(
+                            color: _activeTab == 2 ? Colors.white : RiyanshTheme.woodMedium,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        selected: _activeTab == 2,
+                        selectedColor: RiyanshTheme.forestAccent,
+                        backgroundColor: RiyanshTheme.warmSurface,
+                        onSelected: (_) => setState(() => _activeTab = 2),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 14),
 
@@ -233,7 +290,7 @@ class _VendorStudioScreenState extends State<VendorStudioScreen> {
                             ),
                           ),
                         )),
-                ] else ...[
+                ] else if (_activeTab == 1) ...[
                   Text('My Craft Products', style: RiyanshTheme.serifHeading(18)),
                   const SizedBox(height: 8),
                   if (vm.products.isEmpty)
@@ -248,11 +305,127 @@ class _VendorStudioScreenState extends State<VendorStudioScreen> {
                           margin: const EdgeInsets.only(bottom: 10),
                           child: ListTile(
                             title: Text(prod.name, style: RiyanshTheme.serifHeading(14.5)),
-                            subtitle: Text(
-                              'Stock ID: ${prod.sku}${prod.clientSku != null && prod.clientSku!.isNotEmpty ? ' • Client: ${prod.clientSku}' : ''} • Qty: ${prod.stockQuantity} • Website: ${RiyanshTheme.formatInr(prod.displayPrice)}',
-                              style: const TextStyle(fontSize: 12),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Stock ID: ${prod.sku}${prod.clientSku != null && prod.clientSku!.isNotEmpty ? ' • Client: ${prod.clientSku}' : ''} • Qty: ${prod.stockQuantity} • Website: ${RiyanshTheme.formatInr(prod.displayPrice)}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const ThemePngIcon('view', size: 13, radius: 3),
+                                        const SizedBox(width: 4),
+                                        Text('${prod.viewsCount} Views', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const ThemePngIcon('like', size: 13, radius: 3),
+                                        const SizedBox(width: 4),
+                                        Text('${prod.likesCount} Likes', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const ThemePngIcon('star', size: 13, radius: 3),
+                                        const SizedBox(width: 4),
+                                        Text('${prod.ratingAvg.toStringAsFixed(1)} (${prod.ratingCount})', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                             trailing: StatusChip(label: prod.status),
+                          ),
+                        )),
+                ] else ...[
+                  VendorEngagementChart(
+                    series: vm.engagementSeries,
+                    topProducts: vm.analytics?.topProducts ?? const [],
+                    days: vm.days,
+                    onDaysChanged: (d) => vm.loadAnalytics(days: d),
+                    liveEnabled: _liveSync,
+                    onToggleLive: () => setState(() => _liveSync = !_liveSync),
+                    onRefresh: () => vm.loadAnalytics(),
+                  ),
+                  const SizedBox(height: 14),
+                  Text('Customer Reviews & Replies', style: RiyanshTheme.serifHeading(18)),
+                  const SizedBox(height: 8),
+                  if ((vm.analytics?.reviews ?? const []).isEmpty)
+                    const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(18),
+                        child: Text('No customer reviews yet. Product and shop reviews will appear here in real time.'),
+                      ),
+                    )
+                  else
+                    ...(vm.analytics?.reviews ?? const []).map((rev) => Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${rev.userName} • ${rev.productName ?? 'Atelier Storefront'}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                      ),
+                                    ),
+                                    StatusChip(label: '${rev.rating} ★'),
+                                  ],
+                                ),
+                                if (rev.title != null && rev.title!.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(rev.title!, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                ],
+                                if (rev.comment != null && rev.comment!.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(rev.comment!, style: const TextStyle(fontSize: 12.5, color: RiyanshTheme.textSecondary)),
+                                ],
+                                if (rev.vendorReply != null && rev.vendorReply!.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: RiyanshTheme.creamSurface,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: RiyanshTheme.linenBorder),
+                                    ),
+                                    child: Text(
+                                      'Artisan Reply: ${rev.vendorReply}',
+                                      style: const TextStyle(fontSize: 12, color: RiyanshTheme.forestGreen),
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: OutlinedButton.icon(
+                                    onPressed: () => _showReplyDialog(rev),
+                                    icon: const Icon(Icons.reply_rounded, size: 15),
+                                    label: Text(rev.vendorReply != null && rev.vendorReply!.isNotEmpty ? 'Edit Reply' : 'Reply'),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         )),
                 ],

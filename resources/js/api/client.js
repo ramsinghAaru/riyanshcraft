@@ -43,19 +43,36 @@ export const formatINR = (amount) => {
     }).format(num);
 };
 
-export const calcPlatformAddon = (basePrice, platform, customPlatformPrice = null) => {
-    const base = Number(basePrice || 0);
-    if (!Number.isFinite(base) || base <= 0) return 0;
+export const calcPlatformDeductionBreakdown = (platformSalePrice, platform, customPlatformPrice = null) => {
+    const sale = Math.round(Math.max(0, Number(platformSalePrice || 0)) * 100) / 100;
+    if (!Number.isFinite(sale) || sale <= 0) {
+        return { sale: 0, commission: 0, shipping: 0, deduction: 0, bankTransfer: 0 };
+    }
     if (customPlatformPrice !== null && customPlatformPrice !== undefined && customPlatformPrice !== '') {
-        return Math.round(Math.max(0, Number(customPlatformPrice)) * 100) / 100;
+        const deduction = Math.round(Math.max(0, Number(customPlatformPrice)) * 100) / 100;
+        return {
+            sale,
+            commission: deduction,
+            shipping: 0,
+            deduction,
+            bankTransfer: Math.round(Math.max(0, sale - deduction) * 100) / 100,
+        };
     }
     const includeShipping = platform?.include_shipping_in_website_price !== false;
-    const shipAdd = includeShipping ? Math.max(0, Number(platform?.standard_shipping_fee ?? 70)) : 0;
-    const flat = Math.max(0, Number(platform?.platform_price_flat || 0)) + shipAdd;
+    const shipping = includeShipping
+        ? Math.round(Math.max(0, Number(platform?.standard_shipping_fee ?? 70)) * 100) / 100
+        : 0;
+    const flat = Math.max(0, Number(platform?.platform_price_flat || 0));
     const pct = Math.max(0, Math.min(200, Number(platform?.platform_price_percent || 0)))
         + Math.max(0, Math.min(90, Number(platform?.platform_commission_percent || 0)));
-    return Math.round(((base * (pct / 100)) + flat) * 100) / 100;
+    const commission = Math.round(((sale * (pct / 100)) + flat) * 100) / 100;
+    const deduction = Math.round((commission + shipping) * 100) / 100;
+    const bankTransfer = Math.round(Math.max(0, sale - deduction) * 100) / 100;
+    return { sale, commission, shipping, deduction, bankTransfer };
 };
+
+export const calcPlatformAddon = (basePrice, platform, customPlatformPrice = null) =>
+    calcPlatformDeductionBreakdown(basePrice, platform, customPlatformPrice).deduction;
 
 export const getWebsitePrices = (product) => {
     const mrpRaw = Number(product?.regular_price || 0);

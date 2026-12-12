@@ -1,9 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Award, Eye, EyeOff, ShieldCheck, Store } from 'lucide-react';
+import { Award, CheckCircle2, Eye, EyeOff, ShieldCheck, Store } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { applySeoMeta } from '../utils/seo';
+import IndiaStateCitySelect from '../components/IndiaStateCitySelect';
+import AddressLinesInput from '../components/AddressLinesInput';
+import EmailOtpStepBox from '../components/EmailOtpStepBox';
+
+function useOtpCooldown(initial = 0) {
+    const [cooldown, setCooldown] = useState(initial);
+
+    useEffect(() => {
+        if (cooldown <= 0) return undefined;
+        const t = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+        return () => clearTimeout(t);
+    }, [cooldown]);
+
+    return [cooldown, () => setCooldown(30)];
+}
 
 export function LoginPage() {
     useEffect(() => {
@@ -171,64 +186,100 @@ export function CustomerRegisterPage() {
     useEffect(() => {
         applySeoMeta({
             title: 'Create Customer Account — RIYANSH LIVING',
-            description: 'Create your free RIYANSH LIVING account to track artisan orders, save wishlist crafts, and earn referral wallet rewards.',
-            keywords: 'customer signup, create account, handmade home decor India, Riyansh Living',
+            description: 'Create your free 18+ RIYANSH LIVING account with Email OTP verification to track artisan orders, save wishlist crafts, and shop handcrafted decor.',
+            keywords: 'customer signup, email otp verification, create account, handmade home decor India, Riyansh Living',
             canonicalPath: '/register/customer',
             noindex: true,
         });
     }, []);
-    const { refreshMe, notify, platform } = useAuth();
+    const { refreshMe, notify } = useAuth();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const maxAdultDob = getMaxAdultDob();
-    const referralBonus = Number(platform?.referral_bonus_amount ?? 100);
-    const onlineDiscount = Number(platform?.online_payment_discount_percent ?? 5);
+    const [step, setStep] = useState(1);
     const [form, setForm] = useState({
-        name: '', email: '', phone: '', date_of_birth: '', password: '', password_confirmation: '', address_line_1: '', city: '', state: '', pincode: '', referral_code: searchParams.get('ref') || '',
+        name: '', email: '', phone: '', date_of_birth: '', password: '', password_confirmation: '', address_line_1: '', address_line_2: '', city: '', state: '', pincode: '',
     });
+    const [emailOtp, setEmailOtp] = useState('');
+    const [devHint, setDevHint] = useState('');
+    const [cooldown, triggerCooldown] = useOtpCooldown(0);
     const [showPwd, setShowPwd] = useState(false);
-    const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [busy, setBusy] = useState(false);
 
-    const submit = async (e) => {
-        e.preventDefault();
+    const validateCustomerForm = () => {
         if (form.name.trim().length < 2) {
             notify('Please enter your full name.', 'error');
-            return;
+            return false;
+        }
+        if (!form.email.trim().includes('@')) {
+            notify('Please enter a valid email address.', 'error');
+            return false;
         }
         if (!form.date_of_birth || form.date_of_birth > maxAdultDob) {
             notify('You must be at least 18 years old to create an account.', 'error');
-            return;
+            return false;
         }
         if (!/^[6-9]\d{9}$/.test(form.phone.trim())) {
             notify('Enter a valid 10-digit Indian mobile number.', 'error');
-            return;
+            return false;
         }
         if (form.pincode.trim() && !/^[1-9]\d{5}$/.test(form.pincode.trim())) {
             notify('PIN code must be a valid 6-digit Indian postal code.', 'error');
-            return;
+            return false;
         }
         if (form.password.length < 8) {
             notify('Password must be at least 8 characters.', 'error');
-            return;
+            return false;
         }
         if (form.password !== form.password_confirmation) {
             notify('Password and Confirm Password do not match.', 'error');
-            return;
+            return false;
         }
-        if (!acceptedTerms) {
-            notify('Please accept Terms & Conditions and Privacy Policy to create an account.', 'error');
+        return true;
+    };
+
+    const sendOtp = async (e) => {
+        if (e) e.preventDefault();
+        if (!validateCustomerForm()) return;
+        setBusy(true);
+        try {
+            const { data } = await api.post('/auth/signup/send-otp', {
+                email: form.email.trim(),
+                phone: form.phone.trim(),
+                name: form.name.trim(),
+                purpose: 'customer_signup',
+            });
+            setDevHint(data.dev_otp || '');
+            setStep(2);
+            triggerCooldown();
+            notify(data.message || '6-digit Email OTP sent to your email!');
+        } catch (err) {
+            const errs = err.response?.data?.errors;
+            const firstErr = errs ? Object.values(errs).flat()[0] : null;
+            notify(firstErr || err.response?.data?.message || 'Unable to send Email OTP', 'error');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const verifyAndRegister = async (e) => {
+        e.preventDefault();
+        if (emailOtp.trim().length < 6) {
+            notify('Please enter the 6-digit Email OTP sent to your email.', 'error');
             return;
         }
         setBusy(true);
         try {
             const { data } = await api.post('/auth/register/customer', {
                 ...form,
-                accept_terms: acceptedTerms ? '1' : '',
+                email: form.email.trim(),
+                phone: form.phone.trim(),
+                email_otp: emailOtp.trim(),
+                accept_terms: true,
             });
             localStorage.setItem('rl_token', data.token);
             await refreshMe();
-            notify('Customer account created! Welcome to RIYANSH LIVING.');
+            notify(data.message || 'Email verified! Customer account created cleanly.');
             const nextPath = searchParams.get('redirect');
             navigate(nextPath && nextPath.startsWith('/') ? nextPath : '/marketplace');
         } catch (err) {
@@ -251,87 +302,99 @@ export function CustomerRegisterPage() {
                 </div>
 
                 <div className="text-center space-y-1">
-                    <div className="text-[11px] uppercase tracking-[0.12em] font-semibold text-[#765438]">Patron Registry</div>
+                    <div className="text-[11px] uppercase tracking-[0.12em] font-semibold text-[#765438]">Patron Registry • Step {step} of 2</div>
                     <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C]">Create Customer Account</h1>
                 </div>
 
                 <div className="rounded-xl bg-[#FCF9F8] border border-[#E9DFD0] p-4 space-y-2 text-xs text-[#424844]">
                     <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold text-[#10271D] uppercase tracking-wider text-[10px]">
-                            Customer Registration Process (4 Quick Steps)
+                            Customer Registration Process (Email OTP Verified)
                         </span>
                         <Link to="/pages/how-it-works" className="text-[11px] font-semibold text-[#765438] underline">
                             Full Guide →
                         </Link>
                     </div>
                     <ol className="list-decimal pl-4 space-y-1">
-                        <li>Enter your Name, Email, 10-digit Mobile &amp; <strong>18+ Date of Birth</strong> (plus optional address &amp; PIN).</li>
-                        <li>Add a Referral Code (optional) for <strong>₹{referralBonus} instant Store Wallet</strong> credit &amp; accept DPDP/Terms.</li>
-                        <li>Shop crafts priced strictly <strong>≤ MRP</strong> with <strong>Free (₹0.00) Checkout Shipping</strong>{onlineDiscount > 0 ? ` & ${onlineDiscount}% online prepaid savings` : ''}.</li>
-                        <li>Track orders in 6 live steps, download GST invoices &amp; request 7-day replacements anytime.</li>
+                        <li>Enter your Name, Email, 10-digit Mobile &amp; <strong>18+ Date of Birth</strong> (plus optional delivery state, city &amp; PIN).</li>
+                        <li>Verify your email address with a <strong>6-digit Email OTP</strong> to activate your account securely.</li>
+                        <li>Shop crafts priced strictly <strong>≤ MRP</strong> with <strong>Free (₹0.00) Checkout Shipping</strong> &amp; track orders live.</li>
                     </ol>
                 </div>
-                <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="sm:col-span-2">
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Full Name *</label>
-                        <input required minLength={2} placeholder="e.g. Ananya Sharma" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Email Address *</label>
-                        <input required type="email" placeholder="you@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Mobile Number *</label>
-                        <input required maxLength={10} placeholder="10-digit mobile number" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Date of Birth (18+ Only) *</label>
-                        <input required type="date" max={maxAdultDob} value={form.date_of_birth} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">PIN Code (Optional)</label>
-                        <input maxLength={6} placeholder="6-digit Indian PIN code" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div className="sm:col-span-2">
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Delivery Street Address (Optional)</label>
-                        <input placeholder="House / Flat, Street, Landmark" value={form.address_line_1} onChange={(e) => setForm({ ...form, address_line_1: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">City</label>
-                        <input placeholder="e.g. Jaipur" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">State</label>
-                        <input placeholder="e.g. Rajasthan" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Password (min 8 chars) *</label>
-                        <div className="relative">
-                            <input required minLength={8} type={showPwd ? 'text' : 'password'} placeholder="Create password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] pl-4 pr-10 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                            <button type="button" onClick={() => setShowPwd((v) => !v)} aria-label="Show password" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#727974]">
-                                {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                            </button>
+
+                {step === 1 ? (
+                    <form onSubmit={sendOtp} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="sm:col-span-2">
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Full Name *</label>
+                            <input required minLength={2} placeholder="e.g. Ananya Sharma" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
                         </div>
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Confirm Password *</label>
-                        <input required minLength={8} type={showPwd ? 'text' : 'password'} placeholder="Re-enter password" value={form.password_confirmation} onChange={(e) => setForm({ ...form, password_confirmation: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div className="sm:col-span-2">
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#765438] mb-1">Referral Code (Optional — Get ₹100 Wallet Bonus)</label>
-                        <input placeholder="e.g. RL003A1B2" value={form.referral_code} onChange={(e) => setForm({ ...form, referral_code: e.target.value.toUpperCase() })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2 text-sm font-mono uppercase focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <label className="sm:col-span-2 flex items-start gap-2 text-xs text-[#424844]">
-                        <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 accent-[#10271D]" />
-                        <span>
-                            I agree to the <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link> and{' '}
-                            <Link to="/pages/grievance-compliance" className="underline text-[#10271D]">Marketplace Guidelines</Link>.
-                        </span>
-                    </label>
-                    <button type="submit" disabled={busy} className="sm:col-span-2 rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32]">
-                        {busy ? 'Creating Account...' : 'Sign Up & Start Shopping →'}
-                    </button>
-                </form>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Email Address *</label>
+                            <input required type="email" placeholder="you@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Mobile Number *</label>
+                            <input required maxLength={10} placeholder="10-digit mobile number" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Date of Birth (18+ Only) *</label>
+                            <input required type="date" max={maxAdultDob} value={form.date_of_birth} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">PIN Code (Optional)</label>
+                            <input maxLength={6} placeholder="6-digit Indian PIN code" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <AddressLinesInput
+                            required={false}
+                            showLabels
+                            line1Value={form.address_line_1}
+                            line2Value={form.address_line_2 || ''}
+                            onChange={({ address_line_1, address_line_2 }) => setForm({ ...form, address_line_1, address_line_2 })}
+                            inputClassName="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]"
+                            containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4"
+                        />
+                        <IndiaStateCitySelect
+                            stateValue={form.state}
+                            cityValue={form.city}
+                            onBothChange={(st, ct) => setForm({ ...form, state: st, city: ct })}
+                            onStateChange={(st) => setForm({ ...form, state: st })}
+                            onCityChange={(ct) => setForm({ ...form, city: ct })}
+                            containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4"
+                        />
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Password (min 8 chars) *</label>
+                            <div className="relative">
+                                <input required minLength={8} type={showPwd ? 'text' : 'password'} placeholder="Create password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] pl-4 pr-10 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                                <button type="button" onClick={() => setShowPwd((v) => !v)} aria-label="Show password" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#727974]">
+                                    {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
+                            </div>
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Confirm Password *</label>
+                            <input required minLength={8} type={showPwd ? 'text' : 'password'} placeholder="Re-enter password" value={form.password_confirmation} onChange={(e) => setForm({ ...form, password_confirmation: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <button type="submit" disabled={busy} className="sm:col-span-2 rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32]">
+                            {busy ? 'Sending Email OTP...' : 'Continue & Send Email OTP →'}
+                        </button>
+                    </form>
+                ) : (
+                    <form onSubmit={verifyAndRegister}>
+                        <EmailOtpStepBox
+                            emailLabel="Customer Signup"
+                            email={form.email.trim()}
+                            otp={emailOtp}
+                            onOtpChange={setEmailOtp}
+                            devHint={devHint}
+                            cooldown={cooldown}
+                            busy={busy}
+                            onResend={() => sendOtp()}
+                            onBack={() => setStep(1)}
+                            submitLabel="Verify Email OTP & Sign Up →"
+                        />
+                    </form>
+                )}
+
                 <div className="text-center text-xs text-[#424844] pt-2 border-t border-[#F0EDED]">
                     Already registered? <Link to="/login" className="text-[#10271D] font-semibold underline">Sign In to Account</Link>
                 </div>
@@ -344,8 +407,8 @@ export function VendorRegisterPage() {
     useEffect(() => {
         applySeoMeta({
             title: 'Open Your Digital Craft Studio (Vendor Registration) — RIYANSH LIVING',
-            description: 'Register your Indian craft studio or artisan workshop on RIYANSH LIVING and sell handmade woodwork & macrame pan-India.',
-            keywords: 'vendor registration, sell handicrafts online, artisan seller onboarding, Riyansh Living',
+            description: 'Register your Indian craft studio or artisan workshop on RIYANSH LIVING with Email OTP verification and sell handmade woodwork & macrame pan-India.',
+            keywords: 'vendor registration, email otp verification, sell handicrafts online, artisan seller onboarding, Riyansh Living',
             canonicalPath: '/register/vendor',
             noindex: true,
         });
@@ -356,6 +419,7 @@ export function VendorRegisterPage() {
     const maxWeightKg = Math.max(0.5, Number(platform?.max_vendor_product_weight_kg ?? 6));
     const fixedReturnDeduction = Number(platform?.return_fixed_payout_deduction ?? 157);
     const stdShippingFee = Number(platform?.standard_shipping_fee ?? 70);
+    const [step, setStep] = useState(1);
     const [form, setForm] = useState({
         full_name: '',
         business_name: '',
@@ -375,51 +439,93 @@ export function VendorRegisterPage() {
     });
     const [files, setFiles] = useState({ profile_image: null, business_logo: null, kyc_document: null });
     const [acceptedTerms, setAcceptedTerms] = useState(false);
+    const [emailOtp, setEmailOtp] = useState('');
+    const [devHint, setDevHint] = useState('');
+    const [cooldown, triggerCooldown] = useOtpCooldown(0);
     const [busy, setBusy] = useState(false);
 
-    const submit = async (e) => {
-        e.preventDefault();
+    const validateVendorForm = () => {
         if (form.full_name.trim().length < 2 || form.business_name.trim().length < 2) {
             notify('Full name and Business / Atelier name are required.', 'error');
-            return;
+            return false;
+        }
+        if (!form.email.trim().includes('@')) {
+            notify('Enter a valid business email address.', 'error');
+            return false;
         }
         if (!form.date_of_birth || form.date_of_birth > maxAdultDob) {
             notify('You must be at least 18 years old to register as a vendor.', 'error');
-            return;
+            return false;
         }
         if (!/^[6-9]\d{9}$/.test(form.mobile_number.trim())) {
             notify('Enter a valid 10-digit Indian mobile number.', 'error');
-            return;
+            return false;
         }
         if (!/^[1-9]\d{5}$/.test(form.pincode.trim())) {
             notify('Enter a valid 6-digit Indian workshop PIN code.', 'error');
-            return;
+            return false;
         }
         if (form.password.length < 8) {
             notify('Password must be at least 8 characters.', 'error');
-            return;
+            return false;
         }
         if (form.password !== form.password_confirmation) {
             notify('Password and Confirm Password do not match.', 'error');
-            return;
+            return false;
         }
         if (form.gstin.trim() && form.gstin.trim().length !== 15) {
             notify('GSTIN must be 15 characters when provided.', 'error');
-            return;
+            return false;
         }
         if (form.pan_number.trim() && !/^[A-Z]{5}\d{4}[A-Z]$/i.test(form.pan_number.trim())) {
             notify('PAN Number must match standard 10-character format (e.g. ABCDE1234F).', 'error');
-            return;
+            return false;
         }
         if (!acceptedTerms) {
             notify('Please accept Terms & Conditions and Privacy Policy to register.', 'error');
+            return false;
+        }
+        return true;
+    };
+
+    const sendOtp = async (e) => {
+        if (e) e.preventDefault();
+        if (!validateVendorForm()) return;
+        setBusy(true);
+        try {
+            const { data } = await api.post('/auth/signup/send-otp', {
+                email: form.email.trim(),
+                phone: form.mobile_number.trim(),
+                name: form.full_name.trim(),
+                purpose: 'vendor_signup',
+            });
+            setDevHint(data.dev_otp || '');
+            setStep(2);
+            triggerCooldown();
+            notify(data.message || '6-digit Email OTP sent to your business email!');
+        } catch (err) {
+            const errs = err.response?.data?.errors;
+            const firstErr = errs ? Object.values(errs).flat()[0] : null;
+            notify(firstErr || err.response?.data?.message || 'Unable to send Business Email OTP', 'error');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const verifyAndSubmit = async (e) => {
+        e.preventDefault();
+        if (emailOtp.trim().length < 6) {
+            notify('Enter the 6-digit Email OTP sent to your business email.', 'error');
             return;
         }
         setBusy(true);
+        const leadRef = new URLSearchParams(window.location.search).get('lead_ref') || '';
         const fd = new FormData();
         Object.entries(form).forEach(([k, v]) => {
             if (v !== '') fd.append(k, v);
         });
+        if (leadRef.trim()) fd.append('lead_ref', leadRef.trim());
+        fd.append('email_otp', emailOtp.trim());
         fd.append('accept_terms', acceptedTerms ? '1' : '');
         if (files.profile_image) fd.append('profile_image', files.profile_image);
         if (files.business_logo) fd.append('business_logo', files.business_logo);
@@ -431,7 +537,7 @@ export function VendorRegisterPage() {
             });
             localStorage.setItem('rl_token', data.token);
             await refreshMe();
-            notify('Vendor application submitted! Awaiting Admin KYC review — no email OTP required.');
+            notify('Business email verified & vendor application submitted for Super Admin KYC review.');
             navigate('/vendor/dashboard');
         } catch (err) {
             const errs = err.response?.data?.errors;
@@ -453,10 +559,10 @@ export function VendorRegisterPage() {
                 </div>
                 <div className="border-b border-[#F0EDED] pb-4 space-y-3">
                     <div>
-                        <p className="text-[11px] uppercase tracking-[0.14em] text-[#765438] font-semibold">Partner With RIYANSH LIVING</p>
+                        <p className="text-[11px] uppercase tracking-[0.14em] text-[#765438] font-semibold">Partner With RIYANSH LIVING • Step {step} of 2</p>
                         <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C] mt-1">Vendor Atelier Registration</h1>
                         <p className="text-xs sm:text-sm text-[#424844] mt-1">
-                            Submit your workshop details &amp; KYC proof. Once approved by Super Admin, your storefront goes live immediately with <strong>₹0 monthly subscription</strong> — only transparent platform shipping/commission applies.
+                            Submit your workshop details, verify your business email with a 6-digit OTP, and upload KYC proof with <strong>₹0 monthly subscription</strong>.
                         </p>
                     </div>
                     <div className="rounded-xl bg-[#FCF9F8] border border-[#E9DFD0] p-4 space-y-2 text-xs text-[#424844]">
@@ -470,103 +576,121 @@ export function VendorRegisterPage() {
                         </div>
                         <ol className="list-decimal pl-4 space-y-1">
                             <li><strong>Submit Form &amp; KYC:</strong> Complete 18+ owner details, workshop PIN, optional GSTIN/PAN, and upload PAN/GST/Aadhaar proof.</li>
-                            <li><strong>Instant Onboarding (No Email OTP):</strong> Account creates immediately without email OTP; once Super Admin approves KYC, your live storefront activates free of monthly fees.</li>
-                            <li><strong>Add Products (Max {maxWeightKg} kg):</strong> Enter MRP &amp; your Selling Price (website automatically adds ₹{stdShippingFee} base shipping &amp; commission, capped ≤ MRP); your studio displays your net Bank Transfer Amount.</li>
+                            <li><strong>Email OTP Verification:</strong> Confirm your business email via a 6-digit OTP; once Super Admin approves KYC, your storefront activates free of monthly fees.</li>
+                            <li><strong>Add Products (Max {maxWeightKg} kg):</strong> Enter MRP &amp; Platform Sale Price (&lt; MRP); commission &amp; ₹{stdShippingFee} base shipping are deducted cleanly to show your net Bank Transfer Amount.</li>
                             <li><strong>Dispatch &amp; Settlement:</strong> Accept orders, mark Ready to Pick &amp; print 4×6 labels. Post-dispatch customer returns deduct a fixed <strong>₹{fixedReturnDeduction}</strong> from settlement.</li>
                         </ol>
                     </div>
                 </div>
 
-                <form onSubmit={submit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Full Name *</label>
-                        <input required minLength={2} placeholder="Artisan / Owner Name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business / Atelier Name *</label>
-                        <input required minLength={2} placeholder="e.g. Jaipur Craft Loom" value={form.business_name} onChange={(e) => setForm({ ...form, business_name: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business Email *</label>
-                        <input required type="email" placeholder="studio@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Mobile Number *</label>
-                        <input required maxLength={10} placeholder="10-digit mobile number" value={form.mobile_number} onChange={(e) => setForm({ ...form, mobile_number: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Date of Birth (18+ Only) *</label>
-                        <input required type="date" max={maxAdultDob} value={form.date_of_birth} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business Type *</label>
-                        <select value={form.business_type} onChange={(e) => setForm({ ...form, business_type: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]">
-                            <option value="Individual Artisan">Individual Artisan</option>
-                            <option value="Proprietorship">Proprietorship</option>
-                            <option value="Partnership">Partnership</option>
-                            <option value="Private Limited">Private Limited / LLP</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Password (min 8 chars) *</label>
-                        <input required minLength={8} type="password" placeholder="Create password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Confirm Password *</label>
-                        <input required minLength={8} type="password" placeholder="Re-enter password" value={form.password_confirmation} onChange={(e) => setForm({ ...form, password_confirmation: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div className="sm:col-span-2">
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Workshop PIN Code *</label>
-                        <input required maxLength={6} placeholder="6-digit PIN code" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
-                    </div>
+                {step === 1 ? (
+                    <form onSubmit={sendOtp} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Full Name *</label>
+                            <input required minLength={2} placeholder="Artisan / Owner Name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business / Atelier Name *</label>
+                            <input required minLength={2} placeholder="e.g. Jaipur Craft Loom" value={form.business_name} onChange={(e) => setForm({ ...form, business_name: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business Email *</label>
+                            <input required type="email" placeholder="studio@example.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Mobile Number *</label>
+                            <input required maxLength={10} placeholder="10-digit mobile number" value={form.mobile_number} onChange={(e) => setForm({ ...form, mobile_number: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Date of Birth (18+ Only) *</label>
+                            <input required type="date" max={maxAdultDob} value={form.date_of_birth} onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business Type *</label>
+                            <select value={form.business_type} onChange={(e) => setForm({ ...form, business_type: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]">
+                                <option value="Individual Artisan">Individual Artisan</option>
+                                <option value="Proprietorship">Proprietorship</option>
+                                <option value="Partnership">Partnership</option>
+                                <option value="Private Limited">Private Limited / LLP</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Password (min 8 chars) *</label>
+                            <input required minLength={8} type="password" placeholder="Create password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Confirm Password *</label>
+                            <input required minLength={8} type="password" placeholder="Re-enter password" value={form.password_confirmation} onChange={(e) => setForm({ ...form, password_confirmation: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div className="sm:col-span-2">
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Workshop PIN Code *</label>
+                            <input required maxLength={6} placeholder="6-digit PIN code" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
+                        </div>
 
-                    <div className="sm:col-span-2">
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business Address *</label>
-                        <input required placeholder="Workshop / Studio Full Address" value={form.business_address} onChange={(e) => setForm({ ...form, business_address: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">City *</label>
-                        <input required placeholder="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">State *</label>
-                        <input required placeholder="State" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
-                    </div>
+                        <div className="sm:col-span-2">
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">Business Address *</label>
+                            <input required placeholder="Workshop / Studio Full Address" value={form.business_address} onChange={(e) => setForm({ ...form, business_address: e.target.value })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <IndiaStateCitySelect
+                            required
+                            stateValue={form.state}
+                            cityValue={form.city}
+                            onBothChange={(st, ct) => setForm({ ...form, state: st, city: ct })}
+                            onStateChange={(st) => setForm({ ...form, state: st })}
+                            onCityChange={(ct) => setForm({ ...form, city: ct })}
+                            containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4"
+                        />
 
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">GSTIN (Optional)</label>
-                        <input maxLength={15} placeholder="15-character GSTIN" value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">PAN Number (Optional)</label>
-                        <input maxLength={10} placeholder="ABCDE1234F" value={form.pan_number} onChange={(e) => setForm({ ...form, pan_number: e.target.value.toUpperCase() })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
-                    </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">GSTIN (Optional)</label>
+                            <input maxLength={15} placeholder="15-character GSTIN" value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1">PAN Number (Optional)</label>
+                            <input maxLength={10} placeholder="ABCDE1234F" value={form.pan_number} onChange={(e) => setForm({ ...form, pan_number: e.target.value.toUpperCase() })} className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-[#263D32]" />
+                        </div>
 
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-wider font-semibold text-[#424844] mb-1">Profile Image</label>
-                        <input type="file" accept="image/*" onChange={(e) => setFiles({ ...files, profile_image: e.target.files[0] })} className="text-xs w-full" />
-                    </div>
-                    <div>
-                        <label className="block text-[11px] uppercase tracking-wider font-semibold text-[#424844] mb-1">Business Logo</label>
-                        <input type="file" accept="image/*" onChange={(e) => setFiles({ ...files, business_logo: e.target.files[0] })} className="text-xs w-full" />
-                    </div>
-                    <div className="sm:col-span-2">
-                        <label className="block text-[11px] uppercase tracking-wider font-semibold text-[#424844] mb-1">KYC Proof (PAN / GST / Aadhaar PDF or Image)</label>
-                        <input type="file" accept=".pdf,image/*" onChange={(e) => setFiles({ ...files, kyc_document: e.target.files[0] })} className="text-xs w-full" />
-                    </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-wider font-semibold text-[#424844] mb-1">Profile Image</label>
+                            <input type="file" accept="image/*" onChange={(e) => setFiles({ ...files, profile_image: e.target.files[0] })} className="text-xs w-full" />
+                        </div>
+                        <div>
+                            <label className="block text-[11px] uppercase tracking-wider font-semibold text-[#424844] mb-1">Business Logo</label>
+                            <input type="file" accept="image/*" onChange={(e) => setFiles({ ...files, business_logo: e.target.files[0] })} className="text-xs w-full" />
+                        </div>
+                        <div className="sm:col-span-2">
+                            <label className="block text-[11px] uppercase tracking-wider font-semibold text-[#424844] mb-1">KYC Proof (PAN / GST / Aadhaar PDF or Image)</label>
+                            <input type="file" accept=".pdf,image/*" onChange={(e) => setFiles({ ...files, kyc_document: e.target.files[0] })} className="text-xs w-full" />
+                        </div>
 
-                    <label className="sm:col-span-2 flex items-start gap-2 text-xs text-[#424844]">
-                        <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 accent-[#10271D]" />
-                        <span>
-                            I confirm that I am <strong>18+ years old</strong> and agree to the <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link> and{' '}
-                            <Link to="/pages/grievance-compliance" className="underline text-[#10271D]">Marketplace Guidelines</Link>.
-                        </span>
-                    </label>
+                        <label className="sm:col-span-2 flex items-start gap-2 text-xs text-[#424844]">
+                            <input type="checkbox" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} className="mt-0.5 accent-[#10271D]" />
+                            <span>
+                                I confirm that I am <strong>18+ years old</strong> and agree to the <Link to="/pages/privacy-policy" className="underline text-[#10271D]">DPDP Privacy Policy</Link> and{' '}
+                                <Link to="/pages/grievance-compliance" className="underline text-[#10271D]">Marketplace Guidelines</Link>.
+                            </span>
+                        </label>
 
-                    <button type="submit" disabled={busy} className="sm:col-span-2 rounded bg-[#10271D] text-white py-3.5 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] transition">
-                        {busy ? 'Submitting Application...' : 'Submit Vendor Atelier Registration →'}
-                    </button>
-                </form>
+                        <button type="submit" disabled={busy} className="sm:col-span-2 rounded bg-[#10271D] text-white py-3.5 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] transition">
+                            {busy ? 'Sending Business Email OTP...' : 'Continue & Verify Business Email →'}
+                        </button>
+                    </form>
+                ) : (
+                    <form onSubmit={verifyAndSubmit}>
+                        <EmailOtpStepBox
+                            emailLabel="Business Email"
+                            email={form.email.trim()}
+                            otp={emailOtp}
+                            onOtpChange={setEmailOtp}
+                            devHint={devHint}
+                            cooldown={cooldown}
+                            busy={busy}
+                            onResend={() => sendOtp()}
+                            onBack={() => setStep(1)}
+                            submitLabel="Verify Email OTP & Submit Atelier Registration →"
+                        />
+                    </form>
+                )}
             </div>
         </div>
     );
@@ -576,8 +700,8 @@ export function ForgotPasswordPage() {
     useEffect(() => {
         applySeoMeta({
             title: 'Reset Password — RIYANSH LIVING',
-            description: 'Recover and reset access to your RIYANSH LIVING customer or vendor studio account.',
-            keywords: 'forgot password, reset password, account recovery, Riyansh Living',
+            description: 'Recover and reset access to your RIYANSH LIVING customer or vendor studio account via 6-digit Email OTP.',
+            keywords: 'forgot password, email otp reset password, account recovery, Riyansh Living',
             canonicalPath: '/forgot-password',
             noindex: true,
         });
@@ -591,16 +715,18 @@ export function ForgotPasswordPage() {
     const [passwordConfirmation, setPasswordConfirmation] = useState('');
     const [showPwd, setShowPwd] = useState(false);
     const [devHint, setDevHint] = useState('');
+    const [cooldown, triggerCooldown] = useOtpCooldown(0);
     const [busy, setBusy] = useState(false);
 
     const requestCode = async (e) => {
-        e.preventDefault();
+        if (e) e.preventDefault();
         setBusy(true);
         try {
             const { data } = await api.post('/auth/forgot-password', { identifier: identifier.trim() });
             notify(data.message || '6-digit Email OTP sent to your registered email address!');
             setDevHint(data.dev_reset_code || '');
             setStep(2);
+            triggerCooldown();
         } catch (err) {
             notify(err.response?.data?.message || 'Unable to process reset request.', 'error');
         } finally {
@@ -608,8 +734,33 @@ export function ForgotPasswordPage() {
         }
     };
 
+    const verifyOtp = async (e) => {
+        e.preventDefault();
+        if (token.trim().length < 6) {
+            notify('Please enter the 6-digit Email OTP.', 'error');
+            return;
+        }
+        setBusy(true);
+        try {
+            const { data } = await api.post('/auth/forgot-password/verify-otp', {
+                identifier: identifier.trim(),
+                token: token.trim(),
+            });
+            notify(data.message || 'Email OTP verified!');
+            setStep(3);
+        } catch (err) {
+            notify(err.response?.data?.message || 'Invalid or expired Email OTP.', 'error');
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const submitReset = async (e) => {
         e.preventDefault();
+        if (password.length < 8) {
+            notify('Password must be at least 8 characters.', 'error');
+            return;
+        }
         if (password !== passwordConfirmation) {
             notify('Passwords do not match.', 'error');
             return;
@@ -635,16 +786,20 @@ export function ForgotPasswordPage() {
         <div className="max-w-lg mx-auto px-4 py-12">
             <div className="artisanal-card rounded-lg p-7 sm:p-10 space-y-6">
                 <div className="border-b border-[#F0EDED] pb-4 text-center space-y-1.5">
-                    <div className="text-[11px] uppercase tracking-[0.14em] text-[#765438] font-semibold">Account Recovery</div>
+                    <div className="text-[11px] uppercase tracking-[0.14em] text-[#765438] font-semibold">
+                        Account Recovery • Step {step} of 3
+                    </div>
                     <h1 className="font-serif text-3xl font-semibold text-[#1B1C1C]">Reset Your Password</h1>
                     <p className="text-xs text-[#424844]">
                         {step === 1
-                            ? 'Enter your registered email or mobile number to receive a 6-digit Email OTP on your email.'
-                            : 'Enter the 6-digit Email OTP from your inbox and choose a strong new password.'}
+                            ? 'Enter your registered email or mobile number to receive a 6-digit Email OTP.'
+                            : step === 2
+                                ? 'Verify the 6-digit Email OTP sent to your registered email address.'
+                                : 'Email OTP verified! Set your strong new password below.'}
                     </p>
                 </div>
 
-                {step === 1 ? (
+                {step === 1 && (
                     <form onSubmit={requestCode} className="space-y-4">
                         <div>
                             <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
@@ -667,37 +822,31 @@ export function ForgotPasswordPage() {
                             {busy ? 'Sending Email OTP...' : 'Send 6-Digit Email OTP →'}
                         </button>
                     </form>
-                ) : (
+                )}
+
+                {step === 2 && (
+                    <form onSubmit={verifyOtp}>
+                        <EmailOtpStepBox
+                            emailLabel="Registered Account"
+                            email={identifier.trim()}
+                            otp={token}
+                            onOtpChange={setToken}
+                            devHint={devHint}
+                            cooldown={cooldown}
+                            busy={busy}
+                            onResend={() => requestCode()}
+                            onBack={() => setStep(1)}
+                            backLabel="Change Account"
+                            submitLabel="Verify Email OTP →"
+                        />
+                    </form>
+                )}
+
+                {step === 3 && (
                     <form onSubmit={submitReset} className="space-y-4">
-                        {devHint && (
-                            <div className="rounded border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                                Local Sandbox Email OTP: <strong className="font-mono">{devHint}</strong>
-                            </div>
-                        )}
-                        <div>
-                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
-                                Account Email / Phone
-                            </label>
-                            <input
-                                type="text"
-                                required
-                                value={identifier}
-                                onChange={(e) => setIdentifier(e.target.value)}
-                                className="w-full rounded border border-[#E9DFD0] bg-[#FAF6F0] px-4 py-2.5 text-sm"
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
-                                6-Digit Email OTP *
-                            </label>
-                            <input
-                                type="text"
-                                required
-                                value={token}
-                                onChange={(e) => setToken(e.target.value)}
-                                placeholder="Enter 6-digit Email OTP"
-                                className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm font-mono tracking-widest"
-                            />
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center gap-2 font-semibold">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <span>Email OTP Verified for {identifier.trim()}</span>
                         </div>
                         <div>
                             <label className="block text-[11px] uppercase tracking-[0.08em] font-semibold text-[#424844] mb-1.5">
@@ -727,7 +876,7 @@ export function ForgotPasswordPage() {
                                 Confirm New Password *
                             </label>
                             <input
-                                type="password"
+                                type={showPwd ? 'text' : 'password'}
                                 required
                                 minLength={8}
                                 value={passwordConfirmation}
@@ -735,22 +884,13 @@ export function ForgotPasswordPage() {
                                 className="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-4 py-2.5 text-sm"
                             />
                         </div>
-                        <div className="flex gap-2">
-                            <button
-                                type="submit"
-                                disabled={busy}
-                                className="flex-1 rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] disabled:opacity-60"
-                            >
-                                {busy ? 'Updating...' : 'Reset Password →'}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setStep(1)}
-                                className="px-4 rounded border border-[#E9DFD0] bg-white text-xs font-semibold text-[#424844]"
-                            >
-                                Resend
-                            </button>
-                        </div>
+                        <button
+                            type="submit"
+                            disabled={busy}
+                            className="w-full rounded bg-[#10271D] text-white py-3 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] disabled:opacity-60"
+                        >
+                            {busy ? 'Updating...' : 'Reset Password →'}
+                        </button>
                     </form>
                 )}
 

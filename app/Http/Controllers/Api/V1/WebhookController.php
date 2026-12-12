@@ -4,11 +4,16 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
+use App\Models\EmailCampaignRecipient;
+use App\Models\EmailLog;
+use App\Models\EmailUnsubscribe;
 use App\Models\Order;
 use App\Models\PlatformSetting;
+use App\Models\SellerLead;
 use App\Models\VendorOrder;
 use App\Services\CashfreeService;
 use App\Services\OrderService;
+use App\Services\Outreach\BrevoEmailService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -159,6 +164,101 @@ class WebhookController extends Controller
         return response()->json([
             'message' => "Courier tracking updated to {$status}.",
             'vendor_order' => $vo->fresh('shipment'),
+        ]);
+    }
+
+    public function brevo(Request $request, BrevoEmailService $brevo): JsonResponse
+    {
+        $token = (string) ($request->header('X-Brevo-Webhook-Secret', '') ?: $request->query('secret', ''));
+        if (! $brevo->verifyWebhookRequest($token)) {
+            return response()->json(['message' => 'Unauthorized Brevo webhook signature.'], 401);
+        }
+
+        $payload = $request->all();
+        $eventRaw = strtolower(trim((string) ($payload['event'] ?? '')));
+        $msgId = trim((string) ($payload['message-id'] ?? $payload['message_id'] ?? ''));
+        $email = SellerLead::normalizeEmail($payload['email'] ?? null);
+        $now = Carbon::now('Asia/Kolkata');
+
+        $eventMap = [
+            'delivered' => 'delivered',
+            'soft_bounce' => 'soft_bounce',
+            'hard_bounce' => 'hard_bounce',
+            'invalid_email' => 'hard_bounce',
+            'blocked' => 'hard_bounce',
+            'unsubscribed' => 'unsubscribed',
+            'spam' => 'spam',
+            'complaint' => 'spam',
+            'opened' => 'opened',
+            'unique_opened' => 'opened',
+            'click' => 'clicked',
+            'deferred' => 'deferred',
+        ];
+        $eventType = $eventMap[$eventRaw] ?? ($eventRaw !== '' ? $eventRaw : 'delivered');
+
+        $recipient = $msgId !== ''
+            ? EmailCampaignRecipient::where('brevo_message_id', $msgId)->first()
+            : ($email ? EmailCampaignRecipient::where('recipient_email', $email)->latest()->first() : null);
+
+        $lead = $recipient?->lead ?: ($email ? SellerLead::where('normalized_email', $email)->first() : null);
+
+        EmailLog::create([
+            'email_campaign_recipient_id' => $recipient?->id,
+            'seller_lead_id' => $lead?->id,
+            'provider' => 'brevo',
+            'brevo_message_id' => $msgId !== '' ? $msgId : null,
+            'recipient_email' => $email ?: ($recipient?->recipient_email ?: 'unknown@invalid.local'),
+            'event_type' => $eventType,
+            'payload' => $payload,
+            'occurred_at' => $now,
+        ]);
+
+        if ($eventType === 'delivered') {
+            if ($recipient && $recipient->send_status !== 'delivered') {
+                $recipient->update(['send_status' => 'delivered', 'delivered_at' => $now]);
+                $recipient->campaign?->increment('delivered_count');
+            }
+            $lead?->update(['invitation_status' => 'delivered']);
+        } elseif (in_array($eventType, ['soft_bounce', 'hard_bounce'], true)) {
+            if ($recipient && $recipient->send_status !== 'bounced') {
+                $recipient->update(['send_status' => 'bounced', 'bounced_at' => $now, 'failure_reason' => (string) ($payload['reason'] ?? $eventType)]);
+                $recipient->campaign?->increment('bounced_count');
+            }
+            $lead?->update([
+                'invitation_status' => 'bounced',
+                'email_verification_status' => $eventType === 'hard_bounce' ? 'invalid' : 'risky',
+            ]);
+        } elseif (in_array($eventType, ['unsubscribed', 'spam'], true)) {
+            $normEmail = $email ?: $lead?->normalized_email;
+            if ($normEmail) {
+                EmailUnsubscribe::updateOrCreate(
+                    ['normalized_email' => $normEmail],
+                    [
+                        'email' => $normEmail,
+                        'seller_lead_id' => $lead?->id,
+                        'email_campaign_id' => $recipient?->email_campaign_id,
+                        'source' => 'brevo_webhook',
+                        'reason' => $eventType === 'spam' ? 'Spam complaint via Brevo' : 'Unsubscribed via Brevo webhook',
+                        'unsubscribe_token' => $lead
+                            ? EmailUnsubscribe::generateTokenForLead($lead)
+                            : hash_hmac('sha256', $normEmail, (string) config('app.key', 'riyansh-outreach')),
+                        'unsubscribed_at' => $now,
+                    ]
+                );
+            }
+            if ($recipient) {
+                $recipient->update(['send_status' => 'suppressed']);
+                $recipient->campaign?->increment('unsubscribed_count');
+            }
+            $lead?->update([
+                'contact_permission_status' => 'unsubscribed',
+                'invitation_status' => 'unsubscribed',
+            ]);
+        }
+
+        return response()->json([
+            'status' => 'recorded',
+            'event_type' => $eventType,
         ]);
     }
 }

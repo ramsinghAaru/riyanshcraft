@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import PngIcon from './PngIcon';
 
 export default function Layout({ children }) {
     const { user, cartCount, wishlistCount, logout, platform, notify } = useAuth();
@@ -151,9 +152,9 @@ export default function Layout({ children }) {
                             type="submit"
                             aria-label="Search"
                             style={{ backgroundColor: isDarkHeader ? 'var(--brand-accent, #765438)' : 'var(--brand-primary, #10271D)' }}
-                            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded text-white hover:opacity-90 transition"
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-white hover:opacity-90 transition"
                         >
-                            <Search className="w-3.5 h-3.5" />
+                            <PngIcon name="search" size={18} />
                         </button>
                     </form>
 
@@ -161,12 +162,12 @@ export default function Layout({ children }) {
                     <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                         <Link
                             to="/account?tab=wishlist"
-                            className={`relative p-2 rounded border border-transparent transition ${
+                            className={`relative p-1.5 rounded border border-transparent transition ${
                                 isDarkHeader ? 'text-white hover:bg-white/10' : 'hover:border-[#E9DFD0] hover:bg-white text-[#1B1C1C]'
                             }`}
                             title="Curated Wishlist"
                         >
-                            <Heart className="w-4 h-4 sm:w-5 sm:h-5" />
+                            <PngIcon name={wishlistCount > 0 ? 'wishlist-active' : 'wishlist'} size={24} />
                             {wishlistCount > 0 && (
                                 <span
                                     style={{ backgroundColor: isDarkHeader ? 'var(--brand-accent, #765438)' : 'var(--brand-primary, #10271D)' }}
@@ -178,12 +179,12 @@ export default function Layout({ children }) {
                         </Link>
                         <Link
                             to="/cart"
-                            className={`relative p-2 rounded border border-transparent transition ${
+                            className={`relative p-1.5 rounded border border-transparent transition ${
                                 isDarkHeader ? 'text-white hover:bg-white/10' : 'hover:border-[#E9DFD0] hover:bg-white text-[#1B1C1C]'
                             }`}
                             title="Atelier Bag"
                         >
-                            <ShoppingBag className="w-4 h-4 sm:w-5 sm:h-5" />
+                            <PngIcon name="bag" size={24} />
                             {cartCount > 0 && (
                                 <span
                                     style={{ backgroundColor: 'var(--brand-accent, #765438)' }}
@@ -218,7 +219,7 @@ export default function Layout({ children }) {
                                     to="/login"
                                     className="inline-flex items-center gap-1.5 rounded border border-[#E9DFD0] bg-white text-[#1B1C1C] px-3.5 py-2 text-xs font-semibold hover:border-[#263D32] transition"
                                 >
-                                    <User className="w-3.5 h-3.5 theme-text-accent" />
+                                    <PngIcon name="account" size={16} />
                                     <span>Sign In</span>
                                 </Link>
                                 <Link
@@ -387,6 +388,35 @@ export default function Layout({ children }) {
                         <div className="text-[11px] font-semibold theme-text-primary uppercase tracking-wider pt-1">
                             Powered by {platform.owner_company || 'RIYANSH TECH SOLUTIONS'}
                         </div>
+                        {(() => {
+                            if (platform.footer_social_enabled === false || platform.footer_social_enabled === '0') {
+                                return null;
+                            }
+                            const links = Array.isArray(platform.social_links) ? platform.social_links.filter((s) => s && s.url) : [];
+                            if (links.length === 0) return null;
+                            return (
+                                <div className="pt-2 space-y-2">
+                                    <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#765438]">
+                                        Connect With Us
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {links.map((social) => (
+                                            <a
+                                                key={social.key}
+                                                href={social.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                aria-label={social.label}
+                                                title={social.label}
+                                                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white border border-[#E9DFD0] shadow-xs hover:border-[#765438] hover:-translate-y-0.5 transition"
+                                            >
+                                                <PngIcon name={social.icon || 'social-website'} alt={social.label} size={22} />
+                                            </a>
+                                        ))}
+                                    </div>
+                                </div>
+                            );
+                        })()}
                     </div>
 
                     <div className="space-y-2.5 text-xs">

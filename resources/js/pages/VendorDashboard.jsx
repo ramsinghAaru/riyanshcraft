@@ -46,17 +46,18 @@ import {
     Users,
     X,
 } from 'lucide-react';
-import api, { calcPlatformAddon, formatINR, formatIST, getWebsitePrices } from '../api/client';
+import api, { calcPlatformAddon, calcPlatformDeductionBreakdown, formatINR, formatIST, getWebsitePrices } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import CrmPanel from '../components/CrmPanel';
 import ServerDataTable from '../components/ServerDataTable';
 import HelpDeskPanel from '../components/HelpDeskPanel';
 import RichTextEditor, { sanitizeRichHtml } from '../components/RichTextEditor';
 import VendorInventoryPanel from '../components/operations/VendorInventoryPanel';
+import IndiaStateCitySelect from '../components/IndiaStateCitySelect';
 import VendorReturnsPanel from '../components/operations/VendorReturnsPanel';
 import VendorEngagementPanel from '../components/VendorEngagementPanel';
 import EngagementAnalyticsChart from '../components/EngagementAnalyticsChart';
-import { applySeoMeta, generateProductSeoFromFields, mergeAutoSeoFields } from '../utils/seo';
+import { applySeoMeta, generateProductSeoFromFields, generateVendorSeoFromFields, mergeAutoSeoFields } from '../utils/seo';
 
 const MENU_ICON_PNG = {
     overview: '/images/icons/overview.png',
@@ -430,7 +431,7 @@ export default function VendorDashboard() {
         category_id: '', name: '', brand_name: 'RIYANSH LIVING', country_of_origin: 'India', hsn_code: '', sku: '', short_description: '', description: '',
         meta_title: '', meta_description: '', meta_keywords: '',
         highlights_text: '', specs_text: '', video_title: '',
-        regular_price: '', sale_price: '', prepaid_discount_percent: '', stock_quantity: '10', weight_grams: '500', length_cm: '25', breadth_cm: '20', height_cm: '12', shipping_info: 'Ships across India', courier_enabled: true, courier_note: '', estimated_dispatch_days: '3', return_days: '7', is_customizable: false, variants: [],
+        regular_price: '', sale_price: '', prepaid_discount_amount: '', stock_quantity: '10', weight_grams: '500', length_cm: '25', breadth_cm: '20', height_cm: '12', shipping_info: 'Ships across India', courier_enabled: true, courier_note: '', estimated_dispatch_days: '3', return_days: '7', is_customizable: false, variants: [],
     });
     const [prodImages, setProdImages] = useState([]);
     const [prodImageUrls, setProdImageUrls] = useState([]);
@@ -684,6 +685,7 @@ export default function VendorDashboard() {
                 setShopForm({
                     name: s.name || '', slug: s.slug || '', tagline: s.tagline || '', description: s.description || '',
                     city: s.city || '', state: s.state || '', pincode: s.pincode || '', contact_phone: s.contact_phone || '', contact_email: s.contact_email || '',
+                    meta_title: s.meta_title || '', meta_description: s.meta_description || '', meta_keywords: s.meta_keywords || '', og_image: s.og_image || '',
                 });
                 if (s.settings) {
                     setSettingsForm({
@@ -859,32 +861,38 @@ export default function VendorDashboard() {
         const mrp = Number(form.regular_price || 0);
         if (!Number.isFinite(mrp) || mrp <= 0) return null;
         const sale = Number(form.sale_price || 0);
-        const sellerBase = sale > 0 && sale < mrp ? sale : mrp;
+        const hasSale = form.sale_price !== '' && form.sale_price !== null && form.sale_price !== undefined;
+        const platformSale = hasSale && sale > 0 && sale < mrp ? sale : mrp;
         const customPlat = form.platform_price !== undefined && form.platform_price !== null && form.platform_price !== '' ? Number(form.platform_price) : null;
-        const platAddon = calcPlatformAddon(sellerBase, platform, customPlat);
-        const computedWebsiteSale = Math.round((sellerBase + platAddon) * 100) / 100;
-        const exceedsMrp = sale > 0 && computedWebsiteSale > mrp;
+        const breakdown = calcPlatformDeductionBreakdown(platformSale, platform, customPlat);
+        const exceedsMrp = hasSale && sale >= mrp;
+        const insufficientSale = breakdown.deduction >= platformSale;
+        const hasError = exceedsMrp || insufficientSale;
         const fixedRetDed = Number(platform?.return_fixed_payout_deduction ?? 157);
         return (
             <div className={`sm:col-span-2 rounded-xl border px-4 py-2.5 flex flex-col gap-1 text-xs ${
-                exceedsMrp ? 'bg-rose-50 border-rose-300' : 'bg-emerald-50/90 border-emerald-200'
+                hasError ? 'bg-rose-50 border-rose-300' : 'bg-emerald-50/90 border-emerald-200'
             }`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className={`font-semibold ${exceedsMrp ? 'text-rose-900' : 'text-emerald-900'}`}>
-                        Your Selling Price: <strong className="text-sm">{formatINR(sellerBase)}</strong>{' '}
+                    <span className={`font-semibold ${hasError ? 'text-rose-900' : 'text-emerald-900'}`}>
+                        Platform Sale Price: <strong className="text-sm">{formatINR(platformSale)}</strong>{' '}
                         <span className="text-xs opacity-80">(MRP: {formatINR(mrp)})</span>
                     </span>
-                    <span className={`font-bold ${exceedsMrp ? 'text-rose-800' : 'text-emerald-800'}`}>
-                        Bank Transfer Amount: {formatINR(sellerBase)}
+                    <span className={`font-bold ${hasError ? 'text-rose-800' : 'text-emerald-800'}`}>
+                        Bank Transfer Amount: {formatINR(breakdown.bankTransfer)}
                     </span>
                 </div>
                 {exceedsMrp ? (
                     <div className="text-[11px] font-semibold text-rose-700">
-                        Selling price + platform shipping/commission ({formatINR(computedWebsiteSale)}) cannot exceed MRP ({formatINR(mrp)}). Increase MRP or reduce Selling Price.
+                        Sale price ({formatINR(sale)}) must be strictly less than MRP ({formatINR(mrp)}). Increase MRP or reduce Sale Price.
+                    </div>
+                ) : insufficientSale ? (
+                    <div className="text-[11px] font-semibold text-rose-700">
+                        Platform Sale Price ({formatINR(platformSale)}) must be greater than Commission + Shipping deduction ({formatINR(breakdown.deduction)}) so Bank Transfer Amount is positive.
                     </div>
                 ) : (
                     <div className="text-[11px] text-amber-800 font-medium">
-                        Bank transfer settles full selling price on delivery • Customer return after dispatch deducts fixed <strong>{formatINR(fixedRetDed)}</strong>.
+                        Deductions: Commission {formatINR(breakdown.commission)} + Shipping {formatINR(breakdown.shipping)} = <strong>-{formatINR(breakdown.deduction)}</strong> (Bank Transfer: <strong>{formatINR(breakdown.bankTransfer)}</strong>) • Customer return after dispatch deducts fixed <strong>{formatINR(fixedRetDed)}</strong>.
                     </div>
                 )}
             </div>
@@ -899,18 +907,24 @@ export default function VendorDashboard() {
         if (String(form.name || '').trim().length < 3) return 'Product title must be at least 3 characters.';
         const mrp = Number(form.regular_price);
         if (!Number.isFinite(mrp) || mrp < 1) return 'Regular MRP must be at least ₹1.';
+        let platformSale = mrp;
         if (form.sale_price !== '' && form.sale_price !== null && form.sale_price !== undefined) {
             const sale = Number(form.sale_price);
             if (!Number.isFinite(sale) || sale <= 0) return 'Sale price must be greater than ₹0.';
             if (sale >= mrp) return 'Sale price must be strictly less than Regular MRP.';
-            const addon = calcPlatformAddon(sale, platform, form.platform_price);
-            if (sale + addon > mrp) {
-                return `Selling price + Shipping & Commission (${formatINR(sale + addon)}) cannot exceed Regular MRP (${formatINR(mrp)}). Increase MRP or reduce Selling Price.`;
-            }
+            platformSale = sale;
         }
-        if (form.prepaid_discount_percent !== '' && form.prepaid_discount_percent !== null && form.prepaid_discount_percent !== undefined) {
-            const pp = Number(form.prepaid_discount_percent);
-            if (!Number.isFinite(pp) || pp < 0 || pp > 90) return 'Prepaid online discount must be between 0% and 90%.';
+        const breakdown = calcPlatformDeductionBreakdown(platformSale, platform, form.platform_price);
+        if (breakdown.deduction >= platformSale) {
+            return `Platform Sale Price (${formatINR(platformSale)}) must be greater than Commission & Shipping deductions (${formatINR(breakdown.deduction)}) so Bank Transfer Amount is positive.`;
+        }
+        if (form.prepaid_discount_amount !== '' && form.prepaid_discount_amount !== null && form.prepaid_discount_amount !== undefined) {
+            const pp = Number(form.prepaid_discount_amount);
+            const sellingBase = (form.sale_price !== '' && form.sale_price !== null && Number(form.sale_price) > 0)
+                ? Number(form.sale_price)
+                : mrp;
+            if (!Number.isFinite(pp) || pp < 0) return 'Online payment fixed discount (₹) must be ₹0 or greater.';
+            if (pp > 0 && pp >= sellingBase) return 'Online payment fixed discount (₹) must be less than the product selling price.';
         }
         const stock = Number(form.stock_quantity);
         if (!Number.isInteger(stock) || stock < 0) return 'Stock quantity must be 0 or greater.';
@@ -966,7 +980,7 @@ export default function VendorDashboard() {
         try {
             const { data } = await api.post('/vendor/products', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
             notify(data.message || 'QC passed! Product is now live in the marketplace.');
-            setProdForm({ ...prodForm, name: '', sku: '', short_description: '', description: '', meta_title: '', meta_description: '', meta_keywords: '', highlights_text: '', specs_text: '', video_title: '', regular_price: '', sale_price: '', prepaid_discount_percent: '', variants: [] });
+            setProdForm({ ...prodForm, name: '', sku: '', short_description: '', description: '', meta_title: '', meta_description: '', meta_keywords: '', highlights_text: '', specs_text: '', video_title: '', regular_price: '', sale_price: '', prepaid_discount_amount: '', variants: [] });
             setAddSeoTouched({ meta_title: false, meta_description: false, meta_keywords: false });
             setProdImages([]);
             setProdImageUrls([]);
@@ -1013,7 +1027,7 @@ export default function VendorDashboard() {
             specs_text: p.specifications ? Object.entries(p.specifications).map(([k, v]) => `${k}: ${v}`).join('\n') : '',
             regular_price: String(p.regular_price ?? ''),
             sale_price: p.sale_price ? String(p.sale_price) : '',
-            prepaid_discount_percent: p.prepaid_discount_percent !== null && p.prepaid_discount_percent !== undefined ? String(p.prepaid_discount_percent) : '',
+            prepaid_discount_amount: p.prepaid_discount_amount !== null && p.prepaid_discount_amount !== undefined && Number(p.prepaid_discount_amount) > 0 ? String(p.prepaid_discount_amount) : '',
             platform_price: p.platform_price !== null && p.platform_price !== undefined ? String(p.platform_price) : '',
             stock_quantity: String(p.stock_quantity ?? 0),
             weight_grams: p.weight_grams ? String(p.weight_grams) : '',
@@ -1057,7 +1071,7 @@ export default function VendorDashboard() {
                 fd.append(k, typeof val === 'boolean' ? (val ? '1' : '0') : val);
             }
         });
-        fd.append('prepaid_discount_percent', editingProduct.prepaid_discount_percent ?? '');
+        fd.append('prepaid_discount_amount', editingProduct.prepaid_discount_amount ?? '');
         fd.append('sync_variants', '1');
         (editingProduct.variants || []).filter((v) => String(v.name || '').trim()).forEach((v, i) => {
             if (v.id) fd.append(`variants[${i}][id]`, String(v.id));
@@ -2490,7 +2504,7 @@ export default function VendorDashboard() {
                                 <div>
                                     <div className="font-semibold text-sm text-[#1B1C1C]">Application Status: {vendor?.approval_status?.toUpperCase()}</div>
                                     <p className="text-xs text-[#424844]">
-                                        Your shop will unlock product uploads and storefront selling once Super Admin approves your KYC registration (no email OTP required; ₹0 monthly subscription fee).
+                                        Your shop will unlock product uploads and storefront selling once Super Admin approves your KYC registration (email verified via OTP; ₹0 monthly subscription fee).
                                     </p>
                                 </div>
                             </div>
@@ -2946,7 +2960,7 @@ export default function VendorDashboard() {
                                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto pr-1">
                                                         {eventProducts.map((prod) => {
                                                             const checked = selectedIds.includes(prod.id);
-                                                            const preEventPrice = Number(prod.sale_price && prod.sale_price > 0 && prod.sale_price < prod.regular_price ? prod.sale_price : prod.regular_price) + Number(prod.platform_price_amount || 0);
+                                                            const preEventPrice = Number(prod.sale_price && prod.sale_price > 0 && prod.sale_price < prod.regular_price ? prod.sale_price : prod.regular_price);
                                                             const discountedEst = Math.max(1, Math.round(preEventPrice * (1 - Number(ev.discount_percent || 0) / 100) * 100) / 100);
                                                             return (
                                                                 <label
@@ -3033,8 +3047,40 @@ export default function VendorDashboard() {
                         <textarea rows={3} value={shopForm.description} onChange={(e) => setShopForm({ ...shopForm, description: e.target.value })} placeholder="Shop Description" className="sm:col-span-2 rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
                         <input value={shopForm.contact_email} onChange={(e) => setShopForm({ ...shopForm, contact_email: e.target.value })} placeholder="Contact Email" className="rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
                         <input value={shopForm.contact_phone} onChange={(e) => setShopForm({ ...shopForm, contact_phone: e.target.value })} placeholder="Contact Phone" className="rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
-                        <input value={shopForm.city} onChange={(e) => setShopForm({ ...shopForm, city: e.target.value })} placeholder="City" className="rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
-                        <input value={shopForm.state} onChange={(e) => setShopForm({ ...shopForm, state: e.target.value })} placeholder="State" className="rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
+                        <IndiaStateCitySelect
+                            showLabels={false}
+                            stateValue={shopForm.state}
+                            cityValue={shopForm.city}
+                            onBothChange={(st, ct) => setShopForm({ ...shopForm, state: st, city: ct })}
+                            onStateChange={(st) => setShopForm({ ...shopForm, state: st })}
+                            onCityChange={(ct) => setShopForm({ ...shopForm, city: ct })}
+                            inputClassName="w-full rounded-xl border border-[#D9CBB8] bg-white px-4 py-2.5 text-sm"
+                            containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4"
+                        />
+                        <div className="sm:col-span-2 rounded-xl border border-[#E6DDD0] bg-[#FAF6F0]/70 p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="text-xs font-bold text-[#2C241E]">Auto-Generated Shop SEO Metadata &amp; OG Card</h3>
+                                    <p className="text-[11px] text-[#6B5B4D]">Search-friendly Title, Description, Keywords &amp; 1200×630 OG preview image auto-populate from your shop details.</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const seo = generateVendorSeoFromFields(shopForm);
+                                        setShopForm({ ...shopForm, ...seo });
+                                    }}
+                                    className="rounded-lg border border-[#D9CBB8] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#2E4F3E] hover:bg-[#FAF6F0]"
+                                >
+                                    Auto-Generate Shop SEO
+                                </button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <input value={shopForm.meta_title || ''} onChange={(e) => setShopForm({ ...shopForm, meta_title: e.target.value })} placeholder="Shop SEO Meta Title" className="rounded-xl border border-[#D9CBB8] bg-white px-3 py-2 text-xs" />
+                                <input value={shopForm.meta_keywords || ''} onChange={(e) => setShopForm({ ...shopForm, meta_keywords: e.target.value })} placeholder="Shop SEO Keywords (comma-separated)" className="rounded-xl border border-[#D9CBB8] bg-white px-3 py-2 text-xs" />
+                                <textarea rows={2} value={shopForm.meta_description || ''} onChange={(e) => setShopForm({ ...shopForm, meta_description: e.target.value })} placeholder="Shop SEO Meta Description" className="sm:col-span-2 rounded-xl border border-[#D9CBB8] bg-white px-3 py-2 text-xs" />
+                                <input value={shopForm.og_image || ''} onChange={(e) => setShopForm({ ...shopForm, og_image: e.target.value })} placeholder="Shop OG Image URL (auto /og/render.png)" className="sm:col-span-2 rounded-xl border border-[#D9CBB8] bg-white px-3 py-2 text-xs" />
+                            </div>
+                        </div>
                         <button type="submit" className="sm:col-span-2 rounded-full bg-[#2E4F3E] text-white py-3 text-sm font-semibold">Save Shop Details</button>
                     </form>
                 )}
@@ -3163,17 +3209,27 @@ export default function VendorDashboard() {
                                 },
                                 {
                                     key: 'regular_price',
-                                    label: 'Price / Bank Transfer',
+                                    label: 'Platform Sale / Bank Transfer',
                                     sortKey: 'regular_price',
                                     render: (p) => {
                                         const mrpVal = Number(p.regular_price || 0);
                                         const saleVal = Number(p.sale_price || 0);
-                                        const sellerPrice = saleVal > 0 && saleVal < mrpVal ? saleVal : mrpVal;
+                                        const platformSale = saleVal > 0 && saleVal < mrpVal ? saleVal : mrpVal;
+                                        const breakdown = calcPlatformDeductionBreakdown(platformSale, platform, p.platform_price);
+                                        const bankTransfer = p.vendor_bank_transfer_amount !== undefined && p.vendor_bank_transfer_amount !== null
+                                            ? Number(p.vendor_bank_transfer_amount)
+                                            : breakdown.bankTransfer;
+                                        const deducted = p.platform_price_amount !== undefined && p.platform_price_amount !== null
+                                            ? Number(p.platform_price_amount)
+                                            : breakdown.deduction;
                                         return (
                                             <div className="text-xs">
-                                                <div className="font-bold text-[#2E4F3E]">{formatINR(sellerPrice)}</div>
+                                                <div className="font-bold text-[#2E4F3E]">{formatINR(platformSale)} <span className="font-normal text-[10px] text-[#6B5B4D]">(Platform)</span></div>
                                                 <div className="text-[10px] text-[#6B5B4D]">
-                                                    MRP: {formatINR(mrpVal)} • Bank Transfer: {formatINR(sellerPrice)}
+                                                    MRP: {formatINR(mrpVal)} • Deduct: -{formatINR(deducted)}
+                                                </div>
+                                                <div className="text-[10px] font-semibold text-emerald-700">
+                                                    Bank Transfer: {formatINR(bankTransfer)}
                                                 </div>
                                             </div>
                                         );
@@ -3308,14 +3364,14 @@ export default function VendorDashboard() {
                             <input required type="number" min={1} step="any" placeholder="e.g. 1299" value={editingProduct.regular_price} onChange={(e) => setEditingProduct({ ...editingProduct, regular_price: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
                         </div>
                         <div>
-                            <label className="block text-xs font-semibold text-[#2C241E] mb-1">Sale Price (₹ optional, must be less than MRP)</label>
+                            <label className="block text-xs font-semibold text-[#2C241E] mb-1">Sale Price / Platform Sale Price (₹ optional, &lt; MRP — Commission &amp; Shipping deducted)</label>
                             <input type="number" min={1} step="any" placeholder="e.g. 999" value={editingProduct.sale_price} onChange={(e) => setEditingProduct({ ...editingProduct, sale_price: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-[#2C241E] mb-1">
-                                Prepaid / Online Payment Discount (%) <span className="font-normal text-[#6B5B4D]">(Optional: 0–90% on UPI/Card; blank = platform default {Number(platform?.online_payment_discount_percent ?? 5)}%)</span>
+                                Pay Online Fixed Discount (₹ per unit) <span className="font-normal text-[#6B5B4D]">(Optional: fixed ₹ discount on UPI/Card; leave blank or 0 to hide &amp; apply ₹0)</span>
                             </label>
-                            <input type="number" min={0} max={90} step="0.5" placeholder="e.g. 5 (or 0 for no prepaid discount)" value={editingProduct.prepaid_discount_percent} onChange={(e) => setEditingProduct({ ...editingProduct, prepaid_discount_percent: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
+                            <input type="number" min={0} step="0.01" placeholder="e.g. 25 (or leave blank / 0 to hide online discount)" value={editingProduct.prepaid_discount_amount} onChange={(e) => setEditingProduct({ ...editingProduct, prepaid_discount_amount: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
                         </div>
                         {renderWebsitePricePreview(editingProduct)}
                         <div>
@@ -3814,14 +3870,14 @@ export default function VendorDashboard() {
                             <input required type="number" min={1} step="any" placeholder="e.g. 1299" value={prodForm.regular_price} onChange={(e) => setProdForm({ ...prodForm, regular_price: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
                         </div>
                         <div>
-                            <label className="block text-xs font-semibold text-[#2C241E] mb-1">Sale Price (₹ optional, must be less than MRP)</label>
+                            <label className="block text-xs font-semibold text-[#2C241E] mb-1">Sale Price / Platform Sale Price (₹ optional, &lt; MRP — Commission &amp; Shipping deducted)</label>
                             <input type="number" min={1} step="any" placeholder="e.g. 999" value={prodForm.sale_price} onChange={(e) => setProdForm({ ...prodForm, sale_price: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
                         </div>
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-[#2C241E] mb-1">
-                                Prepaid / Online Payment Discount (%) <span className="font-normal text-[#6B5B4D]">(Optional: 0–90% on UPI/Card; blank = platform default {Number(platform?.online_payment_discount_percent ?? 5)}%)</span>
+                                Pay Online Fixed Discount (₹ per unit) <span className="font-normal text-[#6B5B4D]">(Optional: fixed ₹ discount on UPI/Card; leave blank or 0 to hide &amp; apply ₹0)</span>
                             </label>
-                            <input type="number" min={0} max={90} step="0.5" placeholder="e.g. 5 (or 0 for no prepaid discount)" value={prodForm.prepaid_discount_percent} onChange={(e) => setProdForm({ ...prodForm, prepaid_discount_percent: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
+                            <input type="number" min={0} step="0.01" placeholder="e.g. 25 (or leave blank / 0 to hide online discount)" value={prodForm.prepaid_discount_amount} onChange={(e) => setProdForm({ ...prodForm, prepaid_discount_amount: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-4 py-2.5 text-sm" />
                         </div>
                         {renderWebsitePricePreview(prodForm)}
                         <div>
@@ -4670,19 +4726,20 @@ export default function VendorDashboard() {
                                     <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">Business Address *</label>
                                     <input required value={vendorProfileForm.business_address} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, business_address: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
                                 </div>
-                                <div>
-                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">City *</label>
-                                    <input required value={vendorProfileForm.city} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, city: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
-                                </div>
-                                <div className="grid grid-cols-2 gap-2">
-                                    <div>
-                                        <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">State *</label>
-                                        <input required value={vendorProfileForm.state} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, state: e.target.value })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2" />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">PIN *</label>
-                                        <input required maxLength={6} value={vendorProfileForm.pincode} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2 font-mono" />
-                                    </div>
+                                <IndiaStateCitySelect
+                                    required
+                                    compact
+                                    stateValue={vendorProfileForm.state}
+                                    cityValue={vendorProfileForm.city}
+                                    onBothChange={(st, ct) => setVendorProfileForm({ ...vendorProfileForm, state: st, city: ct })}
+                                    onStateChange={(st) => setVendorProfileForm({ ...vendorProfileForm, state: st })}
+                                    onCityChange={(ct) => setVendorProfileForm({ ...vendorProfileForm, city: ct })}
+                                    inputClassName="w-full rounded-xl border border-[#D9CBB8] bg-white px-3 py-2 text-sm"
+                                    containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                />
+                                <div className="sm:col-span-2">
+                                    <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">PIN Code *</label>
+                                    <input required maxLength={6} value={vendorProfileForm.pincode} onChange={(e) => setVendorProfileForm({ ...vendorProfileForm, pincode: e.target.value.replace(/\D/g, '') })} className="w-full rounded-xl border border-[#D9CBB8] px-3 py-2 font-mono" />
                                 </div>
                                 <div>
                                     <label className="block text-[11px] font-semibold text-[#5C4D40] mb-1">GSTIN</label>

@@ -31,8 +31,8 @@ const WEB_TOPICS = [
                 a: 'Shipping allocation (₹70 base) and marketplace commission are built directly into the GST-inclusive Website Sale Price (capped strictly at or below Regular MRP). At checkout you see Free Shipping (₹0.00) with zero hidden delivery add-ons.',
             },
             {
-                q: 'How does Customer Registration & the ₹100 Store Wallet Referral Bonus work?',
-                a: 'Register via Customer Sign Up (/register/customer) with your 18+ Date of Birth, mobile number, email, and Terms/DPDP consent. Entering a friend’s referral code credits ₹100 Store Wallet balance to both accounts for instant checkout savings.',
+                q: 'How does Customer Registration & Store Wallet work?',
+                a: 'Register via Customer Sign Up (/register/customer) with your 18+ Date of Birth, mobile number, and email. Eligible return refunds can be credited directly to your Store Wallet for instant checkout savings.',
             },
             {
                 q: 'How can I track multi-atelier orders, cancel, or request a 7-day return?',
@@ -48,11 +48,11 @@ const WEB_TOPICS = [
         articles: [
             {
                 q: 'What is the Vendor Registration & Atelier Approval process?',
-                a: 'Submit your 18+ owner details, workshop address/PIN, optional GSTIN/PAN, and KYC document (PAN / GST / Aadhaar) at Open Your Atelier (/register/vendor). Verify contact OTP inside Vendor Studio; once approved by Super Admin, your storefront publishes immediately with ₹0 monthly subscription fee.',
+                a: 'Submit your 18+ owner details, workshop address/PIN, optional GSTIN/PAN, and KYC document (PAN / GST / Aadhaar) at Open Your Atelier (/register/vendor) and verify your email via 6-digit OTP. Once approved by Super Admin, your storefront publishes immediately with ₹0 monthly subscription fee.',
             },
             {
-                q: 'How do product weight limits (6 kg), Selling Price & Bank Transfer Amount work?',
-                a: 'Vendors may upload handcrafted items weighing up to 6 kg (6,000 g). You enter Regular MRP and your Selling Price; the website automatically computes Website Sale Price (Selling Price + Shipping + Commission <= MRP), while Vendor Studio clearly shows your Selling Price and net Bank Transfer Amount.',
+                q: 'How do product weight limits (6 kg), Sale Price & Bank Transfer Amount work?',
+                a: 'Vendors may upload handcrafted items weighing up to 6 kg (6,000 g). You enter Regular MRP and your Platform Sale Price (must be < MRP); Commission and Shipping are deducted from the Sale Price so Vendor Studio clearly displays your net Bank Transfer Amount.',
             },
             {
                 q: 'How do dispatch labels (4×6 PDF) and the ₹157 return deduction work?',
@@ -115,6 +115,7 @@ export default function HelpDeskPage() {
         applySeoMeta({
             title: 'Web Help Desk & Customer Care — RIYANSH LIVING',
             description: 'Get assistance with orders, courier tracking, returns, vendor onboarding, or Indian E-Commerce compliance grievances.',
+            keywords: 'help desk, FAQ, customer care, vendor support, grievance redressal, Riyansh Living',
             canonicalPath: '/help-desk',
         });
         api.get('/help-desk')

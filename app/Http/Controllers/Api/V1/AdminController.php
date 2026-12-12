@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Events\SellerLeadConverted;
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use App\Models\Category;
@@ -127,6 +128,10 @@ class AdminController extends Controller
         }
 
         ActivityLog::record($request->user()->id, 'vendor.approved', $vendor, "Approved vendor {$vendor->business_name} & activated storefront");
+
+        if ($vendor->user) {
+            SellerLeadConverted::dispatch($vendor->user, $vendor, 'vendor_approved');
+        }
 
         $vendor->user?->notify(new MarketplaceAlertNotification(
             'Vendor Application Approved!',
@@ -821,6 +826,7 @@ class AdminController extends Controller
             'meta_title' => ['nullable', 'string', 'max:180'],
             'meta_description' => ['nullable', 'string', 'max:320'],
             'meta_keywords' => ['nullable', 'string', 'max:255'],
+            'og_image' => ['nullable', 'string', 'max:500'],
             'regular_price' => ['sometimes', 'numeric', 'min:1'],
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'platform_price' => ['nullable', 'numeric', 'min:0', 'max:500000'],
@@ -866,17 +872,21 @@ class AdminController extends Controller
             : $product->category;
         $autoSeo = SeoService::buildProductSeoMetadata([
             'name' => $validated['name'] ?? $product->name,
+            'slug' => $product->slug,
             'short_description' => $validated['short_description'] ?? $product->short_description,
             'description' => $validated['description'] ?? $product->description,
             'brand_name' => $validated['brand_name'] ?? $product->brand_name,
             'category_name' => $effectiveCat?->name,
+            'city' => $product->shop?->city,
             'meta_title' => array_key_exists('meta_title', $validated) ? $validated['meta_title'] : $product->meta_title,
             'meta_description' => array_key_exists('meta_description', $validated) ? $validated['meta_description'] : $product->meta_description,
             'meta_keywords' => array_key_exists('meta_keywords', $validated) ? $validated['meta_keywords'] : $product->meta_keywords,
+            'og_image' => array_key_exists('og_image', $validated) ? $validated['og_image'] : $product->getRawOriginal('og_image'),
         ]);
         $validated['meta_title'] = $autoSeo['meta_title'];
         $validated['meta_description'] = $autoSeo['meta_description'];
         $validated['meta_keywords'] = $autoSeo['meta_keywords'];
+        $validated['og_image'] = $autoSeo['og_image'];
 
         $product->update($validated);
         ActivityLog::record($request->user()->id, 'product.admin_updated', $product, "Admin updated product {$product->name}");
@@ -978,6 +988,8 @@ class AdminController extends Controller
             'cta_url' => ['nullable', 'string', 'max:255'],
             'meta_title' => ['nullable', 'string', 'max:200'],
             'meta_description' => ['nullable', 'string', 'max:350'],
+            'meta_keywords' => ['nullable', 'string', 'max:255'],
+            'og_image' => ['nullable', 'string', 'max:500'],
             'placement' => ['nullable', 'string', 'max:50'],
             'sort_order' => ['nullable', 'integer'],
             'is_active' => ['boolean'],
@@ -1028,6 +1040,8 @@ class AdminController extends Controller
             'cta_url' => ['nullable', 'string', 'max:255'],
             'meta_title' => ['nullable', 'string', 'max:200'],
             'meta_description' => ['nullable', 'string', 'max:350'],
+            'meta_keywords' => ['nullable', 'string', 'max:255'],
+            'og_image' => ['nullable', 'string', 'max:500'],
             'placement' => ['nullable', 'string', 'max:50'],
             'sort_order' => ['nullable', 'integer'],
             'is_active' => ['boolean'],
@@ -1102,6 +1116,12 @@ class AdminController extends Controller
             } elseif ($key === 'theme_header_style') {
                 $style = strtolower(trim((string) $value));
                 $value = in_array($style, ['ivory', 'dark', 'glass'], true) ? $style : 'ivory';
+            } elseif ($key === 'footer_social_enabled' || preg_match('/^social_[a-z]+_enabled$/', (string) $key)) {
+                $value = filter_var($value, FILTER_VALIDATE_BOOL) ? '1' : '0';
+            } elseif (preg_match('/^social_[a-z]+_url$/', (string) $key)) {
+                $value = PlatformSetting::sanitizeSocialUrl((string) $value);
+            } elseif ($key === 'social_custom_links') {
+                $value = json_encode(PlatformSetting::sanitizeCustomSocialLinks($value));
             }
 
             $existing = PlatformSetting::where('key', $key)->first();

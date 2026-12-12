@@ -18,6 +18,7 @@ import {
 import api, { formatINR } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { applySeoMeta } from '../utils/seo';
+import PngIcon from '../components/PngIcon';
 
 export default function ShopsDirectoryPage() {
     const { notify } = useAuth();
@@ -37,6 +38,7 @@ export default function ShopsDirectoryPage() {
         applySeoMeta({
             title: 'Verified Independent Indian Artisan Shops — RIYANSH LIVING',
             description: 'Explore verified independent Indian craft studios specializing in heritage woodwork, brass accents, and cotton macrame.',
+            keywords: 'artisan studios India, verified craft shops, wooden home decor makers, Riyansh Living',
             canonicalPath: '/shops',
         });
         api.get('/marketplace/categories')
@@ -295,7 +297,7 @@ export default function ShopsDirectoryPage() {
                                         <div className="text-right">
                                             <span className="text-[10px] uppercase text-[#424844] block">Patron Rating</span>
                                             <span className="text-sm font-bold text-[#765438] inline-flex items-center gap-1">
-                                                <Star className="w-3.5 h-3.5 fill-[#765438]" /> {Number(shop.rating_avg || 0).toFixed(2)}
+                                                <PngIcon name="star" size={14} /> {Number(shop.rating_avg || 0).toFixed(2)}
                                             </span>
                                         </div>
                                     </div>

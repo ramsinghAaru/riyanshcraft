@@ -97,6 +97,45 @@ class CashfreeService
         ];
     }
 
+    protected function httpClient(int $timeout = 20): \Illuminate\Http\Client\PendingRequest
+    {
+        $client = Http::withHeaders($this->authHeaders())->timeout($timeout);
+
+        $caCandidates = array_filter([
+            (string) ini_get('curl.cainfo'),
+            (string) ini_get('openssl.cafile'),
+            'C:\\xampp\\php\\extras\\ssl\\cacert.pem',
+        ]);
+        foreach ($caCandidates as $ca) {
+            if ($ca !== '' && is_file($ca)) {
+                $client = $client->withOptions(['verify' => $ca]);
+                break;
+            }
+        }
+
+        return $client;
+    }
+
+    protected function sanitizeMetaUrl(?string $raw): ?string
+    {
+        $url = trim((string) $raw);
+        if ($url === '') {
+            return null;
+        }
+
+        if ($this->environment() === 'production') {
+            $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+            if ($host === '' || in_array($host, ['localhost', '127.0.0.1'], true)) {
+                return null;
+            }
+            if (stripos($url, 'http://') === 0) {
+                $url = 'https://' . substr($url, 7);
+            }
+        }
+
+        return $url;
+    }
+
     /**
      * Create a Cashfree Payment Gateway order via POST /pg/orders
      * (or deterministic test session when running locally without keys).
@@ -150,8 +189,8 @@ class CashfreeService
         ];
 
         $orderMeta = array_filter([
-            'return_url' => $meta['return_url'] ?? null,
-            'notify_url' => $meta['notify_url'] ?? null,
+            'return_url' => $this->sanitizeMetaUrl($meta['return_url'] ?? null),
+            'notify_url' => $this->sanitizeMetaUrl($meta['notify_url'] ?? null),
         ], fn ($v) => is_string($v) && trim($v) !== '');
 
         if (! empty($orderMeta)) {
@@ -166,18 +205,23 @@ class CashfreeService
             $payload['order_tags'] = $cleanTags;
         }
 
-        $response = Http::withHeaders($this->authHeaders())
-            ->timeout(20)
+        $response = $this->httpClient(20)
             ->post($this->baseUrl() . '/orders', $payload);
 
         if (! $response->successful()) {
+            $apiMsg = trim((string) ($response->json('message') ?? ''));
             Log::error('Cashfree order creation failed.', [
                 'status' => $response->status(),
                 'order_id' => $safeOrderId,
+                'environment' => $this->environment(),
                 'response' => $response->body(),
             ]);
 
-            throw new RuntimeException('Unable to initialize Cashfree online payment right now. Please try again.');
+            throw new RuntimeException(
+                $apiMsg !== ''
+                    ? "Cashfree PG error: {$apiMsg}"
+                    : 'Unable to initialize Cashfree online payment right now. Please try again.'
+            );
         }
 
         $data = $response->json() ?: [];
@@ -196,8 +240,7 @@ class CashfreeService
      */
     public function fetchOrder(string $cashfreeOrderId): array
     {
-        $response = Http::withHeaders($this->authHeaders())
-            ->timeout(15)
+        $response = $this->httpClient(15)
             ->get($this->baseUrl() . '/orders/' . urlencode($cashfreeOrderId));
 
         if (! $response->successful()) {
@@ -217,8 +260,7 @@ class CashfreeService
      */
     public function fetchOrderPayments(string $cashfreeOrderId): array
     {
-        $response = Http::withHeaders($this->authHeaders())
-            ->timeout(15)
+        $response = $this->httpClient(15)
             ->get($this->baseUrl() . '/orders/' . urlencode($cashfreeOrderId) . '/payments');
 
         if (! $response->successful()) {

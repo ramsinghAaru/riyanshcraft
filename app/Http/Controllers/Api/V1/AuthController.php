@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Events\SellerLeadConverted;
 use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use App\Models\CustomerAddress;
@@ -11,6 +12,7 @@ use App\Models\User;
 use App\Models\VendorKycDocument;
 use App\Models\VendorProfile;
 use App\Notifications\MarketplaceAlertNotification;
+use App\Services\EmailOtpService;
 use App\Services\MediaStorageService;
 use App\Services\OrderService;
 use Carbon\Carbon;
@@ -18,7 +20,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
@@ -27,8 +28,66 @@ class AuthController extends Controller
 {
     public function __construct(
         protected MediaStorageService $mediaStorage,
-        protected OrderService $orderService
+        protected OrderService $orderService,
+        protected EmailOtpService $emailOtpService
     ) {}
+
+    public function sendSignupOtp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:150', 'unique:users,email'],
+            'phone' => ['nullable', 'string', 'max:20', 'unique:users,phone'],
+            'name' => ['nullable', 'string', 'max:150'],
+            'purpose' => ['nullable', 'in:customer_signup,vendor_signup'],
+        ], [
+            'email.unique' => 'An account with this email address already exists. Please sign in instead.',
+            'phone.unique' => 'This mobile number is already registered with another account.',
+        ]);
+
+        $purpose = $validated['purpose'] ?? EmailOtpService::PURPOSE_CUSTOMER_SIGNUP;
+        $code = $this->emailOtpService->issueOtp(
+            email: $validated['email'],
+            purpose: $purpose,
+            recipientName: (string) ($validated['name'] ?? 'Valued Patron'),
+            ttlMinutes: 15,
+            ip: $request->ip()
+        );
+
+        $payload = [
+            'message' => "A 6-digit verification OTP has been sent to {$validated['email']}. Valid for 15 minutes.",
+            'expires_in_minutes' => 15,
+        ];
+
+        if (app()->environment('local', 'testing') && in_array(config('mail.default'), ['log', 'array'], true)) {
+            $payload['dev_otp'] = $code;
+        }
+
+        return response()->json($payload);
+    }
+
+    public function verifySignupOtp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:150'],
+            'otp' => ['required', 'string', 'max:12'],
+            'purpose' => ['nullable', 'in:customer_signup,vendor_signup'],
+        ]);
+
+        $purpose = $validated['purpose'] ?? EmailOtpService::PURPOSE_CUSTOMER_SIGNUP;
+        $record = $this->emailOtpService->verifyOtp(
+            email: $validated['email'],
+            purpose: $purpose,
+            code: $validated['otp'],
+            consume: false
+        );
+
+        return response()->json([
+            'verified' => true,
+            'verification_token' => $record->verification_token,
+            'message' => 'Email verified! Creating your account now.',
+        ]);
+    }
+
     public function registerCustomer(Request $request): JsonResponse
     {
         $maxAdultDob = Carbon::now('Asia/Kolkata')->subYears(18)->toDateString();
@@ -39,26 +98,43 @@ class AuthController extends Controller
             'phone' => ['required', 'string', 'max:20', 'unique:users,phone'],
             'password' => ['required', 'confirmed', Password::min(8)],
             'date_of_birth' => ['required', 'date', 'before_or_equal:' . $maxAdultDob],
-            'accept_terms' => ['accepted'],
+            'accept_terms' => ['nullable', 'boolean'],
             'city' => ['nullable', 'string', 'max:100'],
             'state' => ['nullable', 'string', 'max:100'],
             'pincode' => ['nullable', 'string', 'max:15'],
-            'address_line_1' => ['nullable', 'string', 'max:255'],
-            'referral_code' => ['nullable', 'string', 'max:30'],
+            'address_line_1' => ['nullable', 'string', 'max:200'],
+            'address_line_2' => ['nullable', 'string', 'max:100'],
+            'email_otp' => ['required_without:email_otp_token', 'nullable', 'string', 'max:12'],
+            'email_otp_token' => ['nullable', 'string', 'max:120'],
         ], [
             'date_of_birth.before_or_equal' => 'You must be at least 18 years old to register.',
-            'accept_terms.accepted' => 'You must accept the Terms & Conditions and Privacy Policy.',
+            'email_otp.required_without' => 'Please enter the 6-digit Email OTP sent to your email address.',
         ]);
 
-        $user = DB::transaction(function () use ($validated) {
+        $otpRecord = $this->emailOtpService->validateRegistrationProof(
+            email: $validated['email'],
+            purpose: EmailOtpService::PURPOSE_CUSTOMER_SIGNUP,
+            otpCode: $validated['email_otp'] ?? null,
+            verificationToken: $validated['email_otp_token'] ?? null
+        );
+
+        $user = DB::transaction(function () use ($validated, $otpRecord) {
             $nowIst = Carbon::now('Asia/Kolkata');
+            $rawLine1 = $validated['address_line_1'] ?? null;
+            $rawLine2 = $validated['address_line_2'] ?? null;
+            $normalizedLines = CustomerAddress::normalizeAddressLines($rawLine1, $rawLine2, 100);
+            $fullAddress = trim(implode(', ', array_filter([
+                $normalizedLines['address_line_1'],
+                $normalizedLines['address_line_2'],
+            ])));
+
             $user = User::create([
                 'name' => $validated['name'],
                 'email' => $validated['email'],
                 'phone' => $validated['phone'],
                 'password' => $validated['password'],
                 'status' => 'active',
-                'address' => $validated['address_line_1'] ?? null,
+                'address' => $fullAddress !== '' ? $fullAddress : null,
                 'city' => $validated['city'] ?? null,
                 'state' => $validated['state'] ?? null,
                 'pincode' => $validated['pincode'] ?? null,
@@ -68,32 +144,7 @@ class AuthController extends Controller
             ]);
             $user->assignRole('customer');
             $user->ensureReferralCode();
-
-            if (! empty($validated['referral_code'])) {
-                $referrer = User::where('referral_code', strtoupper(trim($validated['referral_code'])))
-                    ->where('id', '!=', $user->id)
-                    ->first();
-                if ($referrer) {
-                    $user->update(['referred_by_user_id' => $referrer->id]);
-                    $bonus = max(0.0, (float) \App\Models\PlatformSetting::getValue('referral_bonus_amount', 100.0));
-                    if ($bonus > 0) {
-                        $this->orderService->creditWallet(
-                            $user,
-                            $bonus,
-                            'referral_bonus',
-                            "Welcome referral bonus from {$referrer->name}",
-                            $referrer->referral_code
-                        );
-                        $this->orderService->creditWallet(
-                            $referrer,
-                            $bonus,
-                            'referral_bonus',
-                            "Referral reward for inviting {$user->name}",
-                            $user->referral_code
-                        );
-                    }
-                }
-            }
+            $this->emailOtpService->consumeRecord($otpRecord);
 
             if (! empty($validated['pincode']) || ! empty($validated['address_line_1'])) {
                 CustomerAddress::create([
@@ -101,7 +152,8 @@ class AuthController extends Controller
                     'label' => 'Home',
                     'recipient_name' => $validated['name'],
                     'phone' => $validated['phone'],
-                    'address_line_1' => $validated['address_line_1'] ?: ($validated['city'] ?? 'Primary Delivery Address'),
+                    'address_line_1' => $normalizedLines['address_line_1'] !== '' ? $normalizedLines['address_line_1'] : ($validated['city'] ?? 'Primary Delivery Address'),
+                    'address_line_2' => $normalizedLines['address_line_2'],
                     'city' => $validated['city'] ?? '',
                     'state' => $validated['state'] ?? '',
                     'pincode' => $validated['pincode'] ?? '',
@@ -115,7 +167,7 @@ class AuthController extends Controller
         $token = $this->issueRoleToken($user, 'customer-spa');
 
         return response()->json([
-            'message' => 'Welcome to RIYANSH LIVING! Your customer account is ready.',
+            'message' => 'Email verified! Welcome to RIYANSH LIVING — your customer account is ready.',
             'token' => $token,
             'user' => $this->formatUserPayload($user),
         ], 201);
@@ -144,12 +196,22 @@ class AuthController extends Controller
             'business_logo' => ['nullable', 'image', 'max:2048'],
             'kyc_document' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:4096'],
             'kyc_document_type' => ['nullable', 'string', 'max:60'],
+            'email_otp' => ['required_without:email_otp_token', 'nullable', 'string', 'max:12'],
+            'email_otp_token' => ['nullable', 'string', 'max:120'],
         ], [
             'date_of_birth.before_or_equal' => 'You must be at least 18 years old to register as a vendor.',
             'accept_terms.accepted' => 'You must accept the Terms & Conditions and Privacy Policy.',
+            'email_otp.required_without' => 'Please enter the 6-digit Email OTP sent to your business email address.',
         ]);
 
-        $result = DB::transaction(function () use ($request, $validated) {
+        $otpRecord = $this->emailOtpService->validateRegistrationProof(
+            email: $validated['email'],
+            purpose: EmailOtpService::PURPOSE_VENDOR_SIGNUP,
+            otpCode: $validated['email_otp'] ?? null,
+            verificationToken: $validated['email_otp_token'] ?? null
+        );
+
+        $result = DB::transaction(function () use ($request, $validated, $otpRecord) {
             $nowIst = Carbon::now('Asia/Kolkata');
             $profileImagePath = $request->hasFile('profile_image')
                 ? $this->mediaStorage->storePublicMedia($request->file('profile_image'), 'vendors/profiles')
@@ -176,6 +238,7 @@ class AuthController extends Controller
                 'phone_verified_at' => $nowIst,
             ]);
             $user->assignRole('vendor');
+            $this->emailOtpService->consumeRecord($otpRecord);
 
             $vendorCode = 'RL-VND-' . strtoupper(Str::random(6));
 
@@ -240,11 +303,11 @@ class AuthController extends Controller
 
             ShopSetting::create(['shop_id' => $shop->id]);
 
-            ActivityLog::record($user->id, 'vendor.registered', $vendor, "Vendor {$vendor->business_name} registered.");
+            ActivityLog::record($user->id, 'vendor.registered', $vendor, "Vendor {$vendor->business_name} registered with verified email.");
 
             $user->notify(new MarketplaceAlertNotification(
                 'Vendor Registration Received',
-                "Thank you for registering {$vendor->business_name} on RIYANSH LIVING. Your application has been submitted (no email OTP needed) and is under Super Admin review.",
+                "Thank you for registering {$vendor->business_name} on RIYANSH LIVING. Your business email is verified and your application is under Super Admin review.",
                 'vendor_registration'
             ));
 
@@ -260,6 +323,13 @@ class AuthController extends Controller
 
             return compact('user', 'vendor');
         });
+
+        SellerLeadConverted::dispatch(
+            $result['user'],
+            $result['vendor'],
+            'registered',
+            $request->input('lead_ref') ? trim((string) $request->input('lead_ref')) : null
+        );
 
         $token = $this->issueRoleToken($result['user'], 'vendor-spa');
 
@@ -555,22 +625,13 @@ class AuthController extends Controller
             ]
         );
 
-        $brand = config('marketplace.brand_name', 'RIYANSH LIVING');
-        try {
-            Mail::raw(
-                "Hello {$user->name},\n\nYour {$brand} Password Reset Email OTP is: {$code}\nThis OTP expires in 30 minutes.\n\nIf you did not request this password reset, please ignore this email.",
-                function ($msg) use ($user, $brand) {
-                    $msg->to($user->email)->subject("{$brand} Password Reset Email OTP");
-                }
-            );
-        } catch (\Throwable) {
-            // Mail transport may not be configured in offline/sandbox environments; keep DB token valid.
-        }
+        $this->emailOtpService->sendPasswordResetOtpMail($user->email, $user->name, $code, 30);
 
         ActivityLog::record($user->id, 'auth.password_reset_requested', $user, 'Requested 6-digit Email OTP for password reset');
 
         $payload = [
             'message' => 'A 6-digit Email OTP has been sent to your registered email address.',
+            'expires_in_minutes' => 30,
         ];
 
         // Expose reset code ONLY when running tests or using non-production log/array mail driver
@@ -581,6 +642,24 @@ class AuthController extends Controller
         return response()->json($payload);
     }
 
+    public function verifyForgotPasswordOtp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'identifier' => ['required', 'string', 'max:160'],
+            'token' => ['required', 'string', 'max:40'],
+        ]);
+
+        $check = $this->validateResetOtpOrFail($validated['identifier'], $validated['token']);
+        if ($check instanceof JsonResponse) {
+            return $check;
+        }
+
+        return response()->json([
+            'verified' => true,
+            'message' => 'Email OTP verified! Please set your new password.',
+        ]);
+    }
+
     public function resetPassword(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -589,7 +668,29 @@ class AuthController extends Controller
             'password' => ['required', 'confirmed', Password::min(8)],
         ]);
 
+        $user = $this->validateResetOtpOrFail($validated['identifier'], $validated['token']);
+        if ($user instanceof JsonResponse) {
+            return $user;
+        }
+
         $raw = trim($validated['identifier']);
+        RateLimiter::clear('reset_otp_fail:' . sha1(strtolower($raw)));
+        RateLimiter::clear('reset_otp_fail:' . sha1(strtolower($user->email)));
+
+        $user->update(['password' => $validated['password']]);
+        DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+        $user->tokens()->delete();
+
+        ActivityLog::record($user->id, 'auth.password_reset', $user, 'Password reset completed via Email OTP');
+
+        return response()->json([
+            'message' => 'Password reset successful! You can now sign in with your new password.',
+        ]);
+    }
+
+    protected function validateResetOtpOrFail(string $rawIdentifier, string $code): User|JsonResponse
+    {
+        $raw = trim($rawIdentifier);
         $failKey = 'reset_otp_fail:' . sha1(strtolower($raw));
 
         if (RateLimiter::tooManyAttempts($failKey, 5)) {
@@ -610,7 +711,7 @@ class AuthController extends Controller
         }
 
         $record = DB::table('password_reset_tokens')->where('email', $user->email)->first();
-        if (! $record || ! Hash::check(trim($validated['token']), $record->token)) {
+        if (! $record || ! Hash::check(trim($code), $record->token)) {
             RateLimiter::hit($failKey, 900);
             if (RateLimiter::tooManyAttempts($failKey, 5)) {
                 DB::table('password_reset_tokens')->where('email', $user->email)->delete();
@@ -619,7 +720,7 @@ class AuthController extends Controller
                     'retry_after' => RateLimiter::availableIn($failKey),
                 ], 429);
             }
-            return response()->json(['message' => 'Invalid password reset code.'], 422);
+            return response()->json(['message' => 'Invalid password reset Email OTP.'], 422);
         }
 
         if ($record->created_at && Carbon::parse($record->created_at, 'Asia/Kolkata')->addMinutes(30)->isPast()) {
@@ -628,16 +729,7 @@ class AuthController extends Controller
             return response()->json(['message' => 'Reset code has expired. Please request a new code.'], 422);
         }
 
-        RateLimiter::clear($failKey);
-        $user->update(['password' => $validated['password']]);
-        DB::table('password_reset_tokens')->where('email', $user->email)->delete();
-        $user->tokens()->delete();
-
-        ActivityLog::record($user->id, 'auth.password_reset', $user, 'Password reset completed via reset token');
-
-        return response()->json([
-            'message' => 'Password reset successful! You can now sign in with your new password.',
-        ]);
+        return $user;
     }
 
     protected function issueRoleToken(User $user, string $deviceName): string

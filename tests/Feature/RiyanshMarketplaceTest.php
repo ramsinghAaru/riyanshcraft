@@ -42,6 +42,15 @@ class RiyanshMarketplaceTest extends TestCase
         $this->seed(PlatformSeeder::class);
     }
 
+    private function issueSignupOtpFor(string $email, string $purpose = 'customer_signup', ?string $phone = null): string
+    {
+        return (string) $this->postJson('/api/v1/auth/signup/send-otp', [
+            'email' => $email,
+            'phone' => $phone,
+            'purpose' => $purpose,
+        ])->assertOk()->json('dev_otp');
+    }
+
     private function createActiveProductForVendor(
         VendorProfile $vendor,
         ?Category $category = null,
@@ -94,6 +103,7 @@ class RiyanshMarketplaceTest extends TestCase
             'full_name' => 'Karan Verma',
             'business_name' => 'Malwa Woodworks',
             'email' => 'karan@malwawood.in',
+            'email_otp' => $this->issueSignupOtpFor('karan@malwawood.in', 'vendor_signup'),
             'mobile_number' => '9111222333',
             'date_of_birth' => '1994-03-10',
             'accept_terms' => true,
@@ -113,6 +123,7 @@ class RiyanshMarketplaceTest extends TestCase
             'full_name' => 'Neha Joshi',
             'business_name' => 'Vindhya Macrame Art',
             'email' => 'neha@vindhya.in',
+            'email_otp' => $this->issueSignupOtpFor('neha@vindhya.in', 'vendor_signup'),
             'mobile_number' => '9111222444',
             'date_of_birth' => '1995-07-22',
             'accept_terms' => true,
@@ -226,6 +237,7 @@ class RiyanshMarketplaceTest extends TestCase
             'full_name' => 'Test Artisan Two',
             'business_name' => 'Second Artisan Studio',
             'email' => 'secondvendor@riyanshliving.com',
+            'email_otp' => $this->issueSignupOtpFor('secondvendor@riyanshliving.com', 'vendor_signup'),
             'mobile_number' => '9111333555',
             'date_of_birth' => '1992-01-15',
             'accept_terms' => true,
@@ -313,6 +325,7 @@ class RiyanshMarketplaceTest extends TestCase
             'full_name' => 'Isolated Vendor',
             'business_name' => 'Isolated Craft House',
             'email' => 'isolatedcrm@riyanshliving.com',
+            'email_otp' => $this->issueSignupOtpFor('isolatedcrm@riyanshliving.com', 'vendor_signup'),
             'mobile_number' => '9111444666',
             'date_of_birth' => '1991-11-05',
             'accept_terms' => true,
@@ -562,6 +575,7 @@ class RiyanshMarketplaceTest extends TestCase
             'full_name' => 'Isolated Seller',
             'business_name' => 'Isolated Looms',
             'email' => 'isolated.vendor@riyanshliving.com',
+            'email_otp' => $this->issueSignupOtpFor('isolated.vendor@riyanshliving.com', 'vendor_signup'),
             'mobile_number' => '9898989898',
             'date_of_birth' => '1993-04-20',
             'accept_terms' => true,
@@ -1003,7 +1017,37 @@ class RiyanshMarketplaceTest extends TestCase
 
         $this->get('/')
             ->assertOk()
-            ->assertSee('Custom Admin Brand Title — RIYANSH LIVING', false);
+            ->assertSee('Custom Admin Brand Title — RIYANSH LIVING', false)
+            ->assertSee('<meta name="p:domain_verify" content="3bc2b8e21b4605559fff6f1d5d70e7a0"/>', false);
+
+        // 3b. Admin configures social links with per-platform toggles, custom links & master footer toggle
+        $this->actingAs($admin)->putJson('/api/v1/admin/settings', [
+            'settings' => [
+                'footer_social_enabled' => '1',
+                'social_instagram_enabled' => '1',
+                'social_instagram_url' => 'https://instagram.com/riyanshliving',
+                'social_pinterest_enabled' => '1',
+                'social_pinterest_url' => 'https://pinterest.com/riyanshliving',
+                'social_facebook_enabled' => '0',
+                'social_facebook_url' => 'https://facebook.com/riyanshliving',
+                'social_x_enabled' => '1',
+                'social_x_url' => 'javascript:alert(1)',
+                'social_custom_links' => [
+                    ['label' => 'WhatsApp Channel', 'url' => 'https://whatsapp.com/channel/test', 'icon' => 'social-whatsapp', 'enabled' => true],
+                    ['label' => 'Hidden Moj', 'url' => 'https://mojapp.in/@riyansh', 'icon' => 'social-website', 'enabled' => false],
+                ],
+            ],
+        ])->assertOk();
+
+        $homeSocialRes = $this->getJson('/api/v1/marketplace/home')->assertOk();
+        $socialKeys = collect($homeSocialRes->json('platform.social_links'))->pluck('key')->all();
+        $this->assertSame(['instagram', 'pinterest', 'custom_1'], $socialKeys);
+
+        // Disabling master toggle hides all footer social links cleanly
+        $this->actingAs($admin)->putJson('/api/v1/admin/settings', [
+            'settings' => ['footer_social_enabled' => '0'],
+        ])->assertOk();
+        $this->assertSame([], $this->getJson('/api/v1/marketplace/home')->assertOk()->json('platform.social_links'));
 
         // 4. Admin can create a header-visible CMS page and a promo_card block
         $this->actingAs($admin)->postJson('/api/v1/admin/cms', [
@@ -1182,11 +1226,10 @@ class RiyanshMarketplaceTest extends TestCase
             'is_default' => true,
         ]);
 
-        // 1. Default settings expose 5% online payment discount & 500 cap on marketplace home
-        $this->getJson('/api/v1/marketplace/home')
+        // 1. Product WITHOUT vendor fixed prepaid_discount_amount exposes 0 and gets NO online discount on COD or Cashfree
+        $this->getJson("/api/v1/marketplace/products/{$product->slug}")
             ->assertOk()
-            ->assertJsonPath('platform.online_payment_discount_percent', 5)
-            ->assertJsonPath('platform.online_payment_discount_max', 500);
+            ->assertJsonPath('product.effective_prepaid_discount_amount', 0);
 
         // 2. COD order gets NO online payment discount (2 * 1000 + Free ₹0 shipping = 2000)
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
@@ -1204,34 +1247,87 @@ class RiyanshMarketplaceTest extends TestCase
         $this->assertSame(0.0, (float) $codRes->json('order.discount_total'));
         $this->assertSame(2000.0, (float) $codRes->json('order.grand_total'));
 
-        // 3. Cashfree Online Payment order gets 5% off product subtotal only (2000 -> 100 off; Free ₹0 shipping => 1900)
+        // 3. Cashfree order on product without vendor fixed ₹ amount also gets ₹0 online payment discount (no platform % fallback)
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
             'product_id' => $product->id,
             'quantity' => 2,
         ])->assertOk();
 
-        $onlineRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+        $noDiscountOnlineRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
             'payment_method' => 'cashfree',
             'shipping_method' => 'standard',
         ])->assertCreated();
 
-        $this->assertSame(100.0, (float) $onlineRes->json('order.online_payment_discount'));
-        $this->assertSame(100.0, (float) $onlineRes->json('order.discount_total'));
-        $this->assertSame(1900.0, (float) $onlineRes->json('order.grand_total'));
-        $this->assertSame(1900.0, (float) $onlineRes->json('cashfree_order.order_amount'));
-        $this->assertNotEmpty($onlineRes->json('cashfree_order.payment_session_id'));
+        $this->assertSame(0.0, (float) $noDiscountOnlineRes->json('order.online_payment_discount'));
+        $this->assertSame(0.0, (float) $noDiscountOnlineRes->json('order.discount_total'));
+        $this->assertSame(2000.0, (float) $noDiscountOnlineRes->json('order.grand_total'));
+        $this->assertSame(2000.0, (float) $noDiscountOnlineRes->json('cashfree_order.order_amount'));
+        $this->assertNotEmpty($noDiscountOnlineRes->json('cashfree_order.payment_session_id'));
 
-        // 4. Super Admin updates online payment discount to 10% capped at ₹150
+        // 4. Vendor sets fixed prepaid_discount_amount (₹50/unit) on product -> applies strictly on Cashfree only (2 * ₹50 = ₹100)
+        $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $product->category_id,
+            'name' => 'Invalid Excessive Discount Urli',
+            'sku' => 'VENDOR-FIXED-ERR',
+            'regular_price' => 500.0,
+            'prepaid_discount_amount' => 500.0,
+            'stock_quantity' => 5,
+            'weight_grams' => 500,
+        ])->assertStatus(422);
+
+        $customRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $product->category_id,
+            'name' => 'Custom Fixed Prepaid Brass Urli',
+            'sku' => 'VENDOR-FIXED-50',
+            'regular_price' => 1000.0,
+            'prepaid_discount_amount' => 50,
+            'stock_quantity' => 10,
+            'weight_grams' => 500,
+        ])->assertCreated()
+            ->assertJsonPath('product.prepaid_discount_amount', 50)
+            ->assertJsonPath('product.effective_prepaid_discount_amount', 50);
+
+        $customId = (int) $customRes->json('product.id');
+        $this->actingAs($admin)->postJson("/api/v1/admin/products/{$customId}/approve")->assertOk();
+
+        // COD on custom fixed-discount product still gets ₹0
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $customId,
+            'quantity' => 2,
+        ])->assertOk();
+
+        $codCustomOrd = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+        $this->assertSame(0.0, (float) $codCustomOrd->json('order.online_payment_discount'));
+
+        // Cashfree on custom fixed-discount product (qty 2 * ₹50 = ₹100 off)
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $customId,
+            'quantity' => 2,
+        ])->assertOk();
+
+        $vendorPrepaidOrd = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cashfree',
+            'shipping_method' => 'standard',
+        ])->assertCreated();
+
+        $this->assertSame(100.0, (float) $vendorPrepaidOrd->json('order.online_payment_discount'));
+        $this->assertSame(1900.0, (float) $vendorPrepaidOrd->json('order.grand_total'));
+
+        // 5. Super Admin cap (online_payment_discount_max = ₹80) caps total fixed order discount when lower than sum
         $this->actingAs($admin)->putJson('/api/v1/admin/settings', [
             'settings' => [
-                'online_payment_discount_percent' => '10',
-                'online_payment_discount_max' => '150',
+                'online_payment_discount_max' => '80',
             ],
         ])->assertOk();
 
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
-            'product_id' => $product->id,
+            'product_id' => $customId,
             'quantity' => 2,
         ])->assertOk();
 
@@ -1241,44 +1337,14 @@ class RiyanshMarketplaceTest extends TestCase
             'shipping_method' => 'standard',
         ])->assertCreated();
 
-        $this->assertSame(150.0, (float) $cappedRes->json('order.online_payment_discount'));
-        $this->assertSame(1850.0, (float) $cappedRes->json('order.grand_total'));
+        $this->assertSame(80.0, (float) $cappedRes->json('order.online_payment_discount'));
+        $this->assertSame(1920.0, (float) $cappedRes->json('order.grand_total'));
 
-        // 5. Vendor-defined prepaid_discount_percent overrides platform default per product when adding/updating product
-        $customRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
-            'category_id' => $product->category_id,
-            'name' => 'Custom Prepaid Brass Urli',
-            'sku' => 'VENDOR-PREPAID-12',
-            'regular_price' => 1000.0,
-            'prepaid_discount_percent' => 12,
-            'stock_quantity' => 10,
-            'weight_grams' => 500,
-        ])->assertCreated()
-            ->assertJsonPath('product.prepaid_discount_percent', 12)
-            ->assertJsonPath('product.effective_prepaid_discount_percent', 12);
-
-        $customId = (int) $customRes->json('product.id');
-        $this->actingAs($admin)->postJson("/api/v1/admin/products/{$customId}/approve")->assertOk();
-
-        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
-            'product_id' => $customId,
-            'quantity' => 1,
-        ])->assertOk();
-
-        $vendorPrepaidOrd = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
-            'address_id' => $address->id,
-            'payment_method' => 'cashfree',
-            'shipping_method' => 'standard',
-        ])->assertCreated();
-
-        // 12% of 1000 = 120 off on prepaid Cashfree order
-        $this->assertSame(120.0, (float) $vendorPrepaidOrd->json('order.online_payment_discount'));
-
-        // Vendor setting 0% explicitly disables prepaid discount on that product even if global default is 10%
+        // 6. Vendor clearing / setting 0 removes online payment discount
         $this->actingAs($vendor->user)->postJson("/api/v1/vendor/products/{$customId}", [
-            'prepaid_discount_percent' => 0,
+            'prepaid_discount_amount' => 0,
         ])->assertOk()
-            ->assertJsonPath('product.effective_prepaid_discount_percent', 0);
+            ->assertJsonPath('product.effective_prepaid_discount_amount', 0);
 
         $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
             'product_id' => $customId,
@@ -1553,18 +1619,17 @@ class RiyanshMarketplaceTest extends TestCase
         $product = $this->createActiveProductForVendor($vendor, null, 'SIGNUP-CANCEL-01', 'Turned Rosewood Lamp');
         $product->update(['regular_price' => 1200.0, 'sale_price' => null, 'stock_quantity' => 5]);
 
-        // 0. Underage (<18) or unaccepted Terms & Conditions are blocked (422) on signup
+        // 0. Underage (<18) is blocked (422) on customer signup without requiring accept_terms
         $minorDob = Carbon::now('Asia/Kolkata')->subYears(17)->toDateString();
         $this->postJson('/api/v1/auth/register/customer', [
             'name' => 'Young Buyer',
             'email' => 'minor@example.com',
             'phone' => '9893011000',
             'date_of_birth' => $minorDob,
-            'accept_terms' => false,
             'password' => 'StrongPass123!',
             'password_confirmation' => 'StrongPass123!',
         ])->assertStatus(422)
-            ->assertJsonValidationErrors(['date_of_birth', 'accept_terms']);
+            ->assertJsonValidationErrors(['date_of_birth']);
 
         $this->postJson('/api/v1/auth/register/vendor', [
             'full_name' => 'Young Vendor',
@@ -1587,6 +1652,7 @@ class RiyanshMarketplaceTest extends TestCase
         $regRes = $this->postJson('/api/v1/auth/register/customer', [
             'name' => 'Meera Nair',
             'email' => 'meera.signup@example.com',
+            'email_otp' => $this->issueSignupOtpFor('meera.signup@example.com', 'customer_signup'),
             'phone' => '9893011223',
             'date_of_birth' => '1997-08-19',
             'accept_terms' => true,
@@ -1730,25 +1796,27 @@ class RiyanshMarketplaceTest extends TestCase
             ],
         ])->assertOk();
 
-        // Storefront detail includes ₹70 shipping + (₹80 + ₹50) = ₹200 addon => website_sale_price = 1000 (capped <= MRP 1000)
+        // Storefront detail exposes Platform Sale Price = ₹800 (no inflation above sale_price) and total deductions = ₹70 ship + (₹80 + ₹50) = ₹200
         $this->getJson("/api/v1/marketplace/products/{$product->slug}")
             ->assertOk()
             ->assertJsonPath('product.platform_price_amount', 200)
-            ->assertJsonPath('product.website_sale_price', 1000)
+            ->assertJsonPath('product.vendor_bank_transfer_amount', 600)
+            ->assertJsonPath('product.website_sale_price', 800)
             ->assertJsonPath('product.website_regular_price', 1000);
 
-        // Price filter uses combined website sale price
-        $this->getJson('/api/v1/marketplace/products?q=PLAT-PRICE-01&min_price=950&max_price=1050')
+        // Price filter uses platform sale price (₹800)
+        $this->getJson('/api/v1/marketplace/products?q=PLAT-PRICE-01&min_price=750&max_price=850')
             ->assertOk()
             ->assertJsonCount(1, 'data');
 
-        // 2. Admin overrides platform_price directly on this product to ₹75
+        // 2. Admin overrides platform_price deduction directly on this product to ₹75 -> Bank Transfer = ₹800 - ₹75 = ₹725
         $this->actingAs($admin)->postJson("/api/v1/admin/products/{$product->id}", [
             'platform_price' => 75,
         ])->assertOk()
-            ->assertJsonPath('product.website_sale_price', 875);
+            ->assertJsonPath('product.website_sale_price', 800)
+            ->assertJsonPath('product.vendor_bank_transfer_amount', 725);
 
-        // 3. Cart & COD order use website_sale_price (₹875), recording ₹75 in VendorOrder.platform_fee
+        // 3. Cart & COD order use website_sale_price (₹800), deducting ₹75 in VendorOrder.platform_fee -> Bank Transfer = ₹725
         $address = CustomerAddress::create([
             'user_id' => $customer->id,
             'label' => 'Home',
@@ -1765,7 +1833,7 @@ class RiyanshMarketplaceTest extends TestCase
             'product_id' => $product->id,
             'quantity' => 1,
         ])->assertOk()
-            ->assertJsonPath('subtotal', 875);
+            ->assertJsonPath('subtotal', 800);
 
         $ordRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
@@ -1773,7 +1841,7 @@ class RiyanshMarketplaceTest extends TestCase
             'shipping_method' => 'standard',
         ])->assertCreated();
 
-        $this->assertEquals(875.0, (float) $ordRes->json('order.subtotal'));
+        $this->assertEquals(800.0, (float) $ordRes->json('order.subtotal'));
         $vendorOrder = $ordRes->json('order.vendor_orders.0');
         $this->assertEquals(75.0, (float) $vendorOrder['platform_fee']);
         $this->assertEquals(round((float) $vendorOrder['grand_total'] - 75.0, 2), (float) $vendorOrder['vendor_net_amount']);
@@ -2850,25 +2918,28 @@ class RiyanshMarketplaceTest extends TestCase
             'stock_quantity' => 25,
         ]);
 
-        // 1. Customer wallet & referral bonus on signup
+        // 1. Customer signup works without accept_terms/referral_code and does NOT auto-credit signup referral wallet bonus; Store Wallet credits apply on checkout
         $walletInfo = $this->actingAs($customer)->getJson('/api/v1/customer/wallet')->assertOk();
         $refCode = (string) $walletInfo->json('referral_code');
         $this->assertNotEmpty($refCode);
 
-        $regRes = $this->postJson('/api/v1/auth/register/customer', [
+        $this->postJson('/api/v1/auth/register/customer', [
             'name' => 'Referred Buyer',
             'email' => 'referredbuyer@example.com',
+            'email_otp' => $this->issueSignupOtpFor('referredbuyer@example.com', 'customer_signup'),
             'phone' => '9876598765',
             'date_of_birth' => '1993-08-20',
-            'accept_terms' => true,
             'password' => 'Secret@123',
             'password_confirmation' => 'Secret@123',
             'referral_code' => $refCode,
         ])->assertCreated();
 
         $newBuyer = User::where('email', 'referredbuyer@example.com')->firstOrFail();
-        $this->assertEquals(100.0, (float) $newBuyer->wallet_balance);
-        $this->assertEquals(100.0, (float) $customer->fresh()->wallet_balance);
+        $this->assertEquals(0.0, (float) $newBuyer->wallet_balance);
+        $this->assertEquals(0.0, (float) $customer->fresh()->wallet_balance);
+
+        // Credit ₹100 Store Wallet directly (e.g., return refund / admin store credit) for checkout test
+        app(\App\Services\OrderService::class)->creditWallet($newBuyer, 100.0, 'store_credit', 'Store credit for checkout test');
 
         // 2. Customer uses wallet credit during checkout + GST Invoice contains HSN & wallet amount
         $address = CustomerAddress::create([
@@ -3161,6 +3232,7 @@ class RiyanshMarketplaceTest extends TestCase
             'full_name' => 'Second Artisan',
             'business_name' => 'Second Craft Studio',
             'email' => 'second-vendor@riyanshliving.com',
+            'email_otp' => $this->issueSignupOtpFor('second-vendor@riyanshliving.com', 'vendor_signup'),
             'mobile_number' => '9111333444',
             'date_of_birth' => '1993-05-12',
             'accept_terms' => true,
@@ -3264,8 +3336,8 @@ class RiyanshMarketplaceTest extends TestCase
 
         $this->get('/account/wallet')
             ->assertOk()
-            ->assertSee('Store Wallet &amp; Referrals', false)
-            ->assertSee('referral invite rewards', false);
+            ->assertSee('Store Wallet', false)
+            ->assertSee('instant refund history', false);
 
         $this->get('/account/wishlist')
             ->assertOk()
@@ -3436,7 +3508,7 @@ class RiyanshMarketplaceTest extends TestCase
             ->assertJsonPath('platform.include_shipping_in_website_price', true)
             ->assertJsonPath('platform.return_fixed_payout_deduction', 157);
 
-        // 2. Admin sets 10% Admin Commission on orders & keeps ₹70 shipping (baked into Website Sale Price; Checkout shipping = ₹0)
+        // 2. Admin sets 10% Admin Commission on orders & keeps ₹70 shipping (deducted from Platform Sale Price -> Bank Transfer Amount; Checkout shipping = ₹0)
         $this->actingAs($admin)->putJson('/api/v1/admin/settings', [
             'settings' => [
                 'platform_commission_percent' => '10',
@@ -3446,18 +3518,18 @@ class RiyanshMarketplaceTest extends TestCase
             ],
         ])->assertOk();
 
-        // 3. New Sale Price cannot exceed Regular MRP: Seller ₹500 + ₹70 ship + ₹50 comm = ₹620 > ₹600 MRP => rejected (422)
+        // 3. Sale Price must exceed Commission + Shipping deduction & be strictly below MRP: ₹75 <= ₹70 + ₹7.50 => rejected (422)
         $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
             'category_id' => $cat->id,
-            'sku' => 'MRP-EXCEED-500',
-            'name' => 'Test Over MRP Craft',
+            'sku' => 'DEDUCT-EXCEED-75',
+            'name' => 'Test Below Deduction Craft',
             'regular_price' => 600.0,
-            'sale_price' => 500.0,
+            'sale_price' => 75.0,
             'stock_quantity' => 5,
             'weight_grams' => 500,
         ])->assertStatus(422);
 
-        // 4. With MRP ₹799 >= ₹620, Seller creates product at selling price ₹500 => Website Sale Price = ₹620
+        // 4. With MRP ₹799 & Sale Price ₹500: Website Sale Price = ₹500; Commission (₹50) + Shipping (₹70) = ₹120 deducted => Bank Transfer = ₹380
         $prodRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
             'category_id' => $cat->id,
             'sku' => 'SELL-500-COMM',
@@ -3467,8 +3539,10 @@ class RiyanshMarketplaceTest extends TestCase
             'stock_quantity' => 10,
             'weight_grams' => 500,
         ])->assertCreated()
-            ->assertJsonPath('product.website_sale_price', 620)
-            ->assertJsonPath('product.website_regular_price', 799);
+            ->assertJsonPath('product.website_sale_price', 500)
+            ->assertJsonPath('product.website_regular_price', 799)
+            ->assertJsonPath('product.platform_price_amount', 120)
+            ->assertJsonPath('product.vendor_bank_transfer_amount', 380);
 
         $product = Product::findOrFail((int) $prodRes->json('product.id'));
         $this->actingAs($admin)->postJson("/api/v1/admin/products/{$product->id}/approve")->assertOk();
@@ -3498,20 +3572,20 @@ class RiyanshMarketplaceTest extends TestCase
         $this->assertEquals(0.0, (float) $quoteRes->json('lowest_shipping_cost'));
         $this->assertSame('standard', $quoteRes->json('recommended_courier'));
 
-        // 6. Checkout charges ₹620 subtotal + ₹0 shipping = ₹620; Seller Bank Transfer (vendor_net_amount) = exact ₹500
+        // 6. Checkout charges ₹500 subtotal (Platform Sale Price) + ₹0 shipping = ₹500; Commission (₹50) + Shipping (₹70) = ₹120 deducted => Seller Bank Transfer = ₹380
         $orderRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
             'address_id' => $address->id,
             'payment_method' => 'cod',
             'shipping_method' => 'standard',
         ])->assertCreated();
 
-        $this->assertEquals(620.0, (float) $orderRes->json('order.subtotal'));
+        $this->assertEquals(500.0, (float) $orderRes->json('order.subtotal'));
         $this->assertEquals(0.0, (float) $orderRes->json('order.shipping_total'));
-        $this->assertEquals(620.0, (float) $orderRes->json('order.grand_total'));
+        $this->assertEquals(500.0, (float) $orderRes->json('order.grand_total'));
 
         $vo = $orderRes->json('order.vendor_orders.0');
         $this->assertEquals(120.0, (float) $vo['platform_fee']);
-        $this->assertEquals(500.0, (float) $vo['vendor_net_amount']);
+        $this->assertEquals(380.0, (float) $vo['vendor_net_amount']);
 
         // 7. When customer returns this shipped order, exact fixed ₹157.00 is deducted from vendor payout
         $voId = (int) $vo['id'];
@@ -3910,5 +3984,343 @@ class RiyanshMarketplaceTest extends TestCase
         $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$orderId}/reorder")
             ->assertStatus(422)
             ->assertJsonPath('added_count', 0);
+    }
+
+    public function test_product_and_vendor_views_likes_reviews_analytics_and_admin_moderation_flow(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $shop = $vendor->shop()->firstOrFail();
+        $category = Category::whereNull('parent_id')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+
+        $product = Product::create([
+            'vendor_profile_id' => $vendor->id,
+            'shop_id' => $shop->id,
+            'category_id' => $category->id,
+            'name' => 'Handcrafted Brass Diya Set',
+            'slug' => 'handcrafted-brass-diya-set-' . uniqid(),
+            'sku' => 'RL-BRS-' . uniqid(),
+            'short_description' => 'Pure solid brass lamps.',
+            'regular_price' => 1499,
+            'sale_price' => 999,
+            'stock_quantity' => 12,
+            'weight_grams' => 600,
+            'status' => 'active',
+        ]);
+
+        // 1. Public product & shop view tracking increments counters + daily series
+        $this->postJson("/api/v1/marketplace/products/{$product->id}/view")
+            ->assertOk()
+            ->assertJsonPath('views_count', 1);
+
+        $this->postJson("/api/v1/marketplace/shops/{$shop->id}/view")
+            ->assertOk()
+            ->assertJsonPath('views_count', 1);
+
+        // 2. Customer likes product (wishlist) & likes shop
+        $this->actingAs($customer)->postJson('/api/v1/customer/wishlist/toggle', [
+            'product_id' => $product->id,
+        ])->assertOk()
+            ->assertJsonPath('wishlisted', true)
+            ->assertJsonPath('likes_count', 1);
+
+        $this->actingAs($customer)->postJson("/api/v1/customer/shops/{$shop->id}/like")
+            ->assertOk()
+            ->assertJsonPath('liked', true)
+            ->assertJsonPath('likes_count', 1);
+
+        // 3. Customer posts a Product Review AND a direct Vendor Shop Review
+        $prodRevRes = $this->actingAs($customer)->postJson("/api/v1/customer/products/{$product->id}/reviews", [
+            'rating' => 5,
+            'title' => 'Heirloom Quality',
+            'comment' => 'Solid heavy brass finish.',
+        ])->assertCreated()
+            ->assertJsonPath('product_rating_avg', 5)
+            ->assertJsonPath('product_rating_count', 1);
+
+        $prodReviewId = (int) $prodRevRes->json('review.id');
+
+        $shopRevRes = $this->actingAs($customer)->postJson("/api/v1/customer/shops/{$shop->id}/reviews", [
+            'rating' => 4,
+            'title' => 'Reliable Studio',
+            'comment' => 'Great communication and packaging.',
+        ])->assertCreated();
+
+        $shopReviewId = (int) $shopRevRes->json('review.id');
+
+        // 4. Vendor sees real-time analytics graph data and can reply to review
+        $this->actingAs($vendor->user)->getJson('/api/v1/vendor/analytics?days=7')
+            ->assertOk()
+            ->assertJsonPath('summary.product_views', 1)
+            ->assertJsonPath('summary.shop_views', 1)
+            ->assertJsonPath('summary.total_likes', 2)
+            ->assertJsonPath('summary.total_reviews', 2)
+            ->assertJsonCount(7, 'daily_series');
+
+        $this->actingAs($vendor->user)->postJson("/api/v1/vendor/reviews/{$prodReviewId}/reply", [
+            'vendor_reply' => 'Thank you for supporting Jaipur brass artisans!',
+        ])->assertOk()
+            ->assertJsonPath('review.vendor_reply', 'Thank you for supporting Jaipur brass artisans!');
+
+        // 5. Admin inspects reviews & engagement, hides a review, and ratings recalculate live
+        $this->actingAs($admin)->getJson('/api/v1/admin/reviews?days=14')
+            ->assertOk()
+            ->assertJsonPath('summary.total_reviews', 2)
+            ->assertJsonPath('summary.total_product_views', 1);
+
+        $this->actingAs($admin)->postJson("/api/v1/admin/reviews/{$prodReviewId}/moderate", [
+            'is_approved' => false,
+            'admin_note' => 'Temp moderation hold',
+        ])->assertOk()
+            ->assertJsonPath('review.is_approved', false);
+
+        $product->refresh();
+        $this->assertSame(0, (int) $product->rating_count);
+
+        // Clean delete removes remaining shop review
+        $this->actingAs($admin)->deleteJson("/api/v1/admin/reviews/{$shopReviewId}")
+            ->assertOk();
+    }
+
+    public function test_cashfree_order_retry_session_and_verify_by_cf_order_id(): void
+    {
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $shop = $vendor->shop()->firstOrFail();
+        $category = Category::whereNull('parent_id')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+
+        $product = Product::create([
+            'vendor_profile_id' => $vendor->id,
+            'shop_id' => $shop->id,
+            'category_id' => $category->id,
+            'name' => 'Rosewood Candle Tray',
+            'slug' => 'rosewood-candle-tray-' . uniqid(),
+            'sku' => 'RL-RW-' . uniqid(),
+            'regular_price' => 1200,
+            'sale_price' => 899,
+            'stock_quantity' => 5,
+            'weight_grams' => 500,
+            'status' => 'active',
+        ]);
+
+        $address = CustomerAddress::create([
+            'user_id' => $customer->id,
+            'recipient_name' => 'Aarav Mehta',
+            'phone' => '9893012345',
+            'address_line_1' => '18 Craft Avenue',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452001',
+            'is_default' => true,
+        ]);
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/cart', [
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ])->assertOk();
+
+        $ordRes = $this->actingAs($customer)->postJson('/api/v1/customer/checkout', [
+            'address_id' => $address->id,
+            'payment_method' => 'cashfree',
+        ])->assertCreated();
+
+        $orderId = (int) $ordRes->json('order.id');
+
+        // Retry creates a fresh Cashfree session on the unpaid order
+        $retryRes = $this->actingAs($customer)->postJson("/api/v1/customer/orders/{$orderId}/retry-cashfree")
+            ->assertOk();
+
+        $freshCfOrderId = (string) $retryRes->json('cashfree_order.order_id');
+        $this->assertNotEmpty($freshCfOrderId);
+        $this->assertNotEmpty((string) $retryRes->json('cashfree_order.payment_session_id'));
+
+        // Verify by cf_order_id alone (handles redirect return when sessionStorage is cleared)
+        $cfSvc = app(CashfreeService::class);
+        $payId = 'cf_pay_retry_' . uniqid();
+        $sig = $cfSvc->generateTestSignature($freshCfOrderId, $payId);
+
+        $this->actingAs($customer)->postJson('/api/v1/customer/orders/verify-cashfree', [
+            'cashfree_order_id' => $freshCfOrderId,
+            'cashfree_payment_id' => $payId,
+            'cashfree_signature' => $sig,
+        ])->assertOk()
+            ->assertJsonPath('order.payment_status', 'paid');
+    }
+
+    public function test_seo_auto_generation_keywords_and_dynamic_og_images_for_pages_products_and_vendors(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $cat = Category::firstOrFail();
+
+        // 1. Vendor creates product with blank SEO fields -> auto-generates title, description, keywords & og_image
+        $prodRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'name' => 'Hand-Carved Rosewood Tea Caddy',
+            'short_description' => 'Seasoned rosewood tea chest crafted by Saharanpur artisans.',
+            'regular_price' => 1499.0,
+            'sale_price' => 999.0,
+            'stock_quantity' => 8,
+            'weight_grams' => 700,
+        ])->assertCreated();
+
+        $prodSlug = (string) $prodRes->json('product.slug');
+        $this->assertNotEmpty($prodRes->json('product.meta_title'));
+        $this->assertNotEmpty($prodRes->json('product.meta_description'));
+        $this->assertStringContainsString('Rosewood', (string) $prodRes->json('product.meta_keywords'));
+        $this->assertStringContainsString('/og/render.png?type=product&slug=' . urlencode($prodSlug), (string) $prodRes->json('product.og_image'));
+
+        // 2. Vendor updates shop with blank SEO fields -> auto-generates shop meta_title, meta_description, meta_keywords & og_image
+        $shop = $vendor->shop()->firstOrFail();
+        $shop->update([
+            'meta_title' => null,
+            'meta_description' => null,
+            'meta_keywords' => null,
+            'og_image' => null,
+            'tagline' => 'Fine carved home objects from Indore',
+        ]);
+        $shop->refresh();
+        $this->assertStringContainsString($shop->name, (string) $shop->meta_title);
+        $this->assertNotEmpty($shop->meta_description);
+        $this->assertStringContainsString('Riyansh Living', (string) $shop->meta_keywords);
+        $this->assertStringContainsString('/og/render.png?type=shop&slug=' . urlencode($shop->slug), (string) $shop->og_image);
+
+        // 3. Admin creates CMS Page with blank SEO fields -> auto-generates meta_title, meta_description, meta_keywords & og_image
+        $cmsRes = $this->actingAs($admin)->postJson('/api/v1/admin/cms', [
+            'block_type' => 'page',
+            'title' => 'Artisan Craft Care Guide',
+            'subtitle' => 'Timber & Brass Maintenance',
+            'content' => 'Simple beeswax oil conditioning keeps solid Sheesham and teak crafts gleaming.',
+            'is_active' => true,
+        ])->assertCreated();
+
+        $pageSlug = (string) $cmsRes->json('block.slug');
+        $this->assertStringContainsString('Artisan Craft Care Guide', (string) $cmsRes->json('block.meta_title'));
+        $this->assertNotEmpty($cmsRes->json('block.meta_description'));
+        $this->assertNotEmpty($cmsRes->json('block.meta_keywords'));
+        $this->assertStringContainsString('/og/render.png?type=page&slug=' . urlencode($pageSlug), (string) $cmsRes->json('block.og_image'));
+
+        // 4. SSR HTML <head> for Home, Product, Vendor Shop & CMS Page contains title, description, keywords, og:image & OG dimensions
+        foreach (['/', "/products/{$prodSlug}", "/shop/{$shop->slug}", "/pages/{$pageSlug}", '/download-app'] as $path) {
+            $htmlRes = $this->get($path)->assertOk();
+            $html = $htmlRes->getContent();
+            $this->assertStringContainsString('<meta name="keywords" content="', $html, "Missing keywords on {$path}");
+            $this->assertStringContainsString('<meta property="og:image" content="', $html, "Missing og:image on {$path}");
+            $this->assertStringContainsString('/og/render.png?', $html, "Expected dynamic OG image URL on {$path}");
+            $this->assertStringContainsString('<meta property="og:image:width" content="1200"', $html);
+            $this->assertStringContainsString('<meta property="og:image:height" content="630"', $html);
+        }
+
+        // 5. Dynamic /og/render.png endpoint returns real 1200x630 PNG image bytes for product, shop & page
+        foreach ([
+            "/og/render.png?type=product&slug=" . urlencode($prodSlug),
+            "/og/render.png?type=shop&slug=" . urlencode($shop->slug),
+            "/og/render.png?type=page&slug=" . urlencode($pageSlug),
+        ] as $ogUrl) {
+            $imgRes = $this->get($ogUrl)->assertOk();
+            $this->assertSame('image/png', $imgRes->headers->get('Content-Type'));
+            $this->assertStringStartsWith("\x89PNG\r\n\x1a\n", $imgRes->getContent());
+        }
+
+        // 6. Sitemap & AI Search discovery endpoints (/sitemap.xml, /llms.txt, /.well-known/llms.txt, /llms-full.txt, /ai-catalog.json)
+        $sitemap = $this->get('/sitemap.xml')->assertOk();
+        $this->assertStringContainsString('application/xml', (string) $sitemap->headers->get('Content-Type'));
+        $sitemapBody = $sitemap->getContent();
+        $this->assertStringContainsString('/products/' . $prodSlug, $sitemapBody);
+        $this->assertStringContainsString('/shop/' . $shop->slug, $sitemapBody);
+        $this->assertStringContainsString('/pages/' . $pageSlug, $sitemapBody);
+
+        $llms = $this->get('/llms.txt')->assertOk();
+        $this->assertStringContainsString('Hand-Carved Rosewood Tea Caddy', $llms->getContent());
+        $this->assertStringContainsString($shop->name, $llms->getContent());
+
+        $this->get('/.well-known/llms.txt')->assertOk();
+
+        $llmsFull = $this->get('/llms-full.txt')->assertOk();
+        $this->assertStringContainsString('Complete Active Product Catalog', $llmsFull->getContent());
+        $this->assertStringContainsString('Hand-Carved Rosewood Tea Caddy', $llmsFull->getContent());
+
+        $this->getJson('/ai-catalog.json')->assertOk()
+            ->assertJsonPath('schema_version', '1.0')
+            ->assertJsonFragment(['slug' => $prodSlug])
+            ->assertJsonFragment(['slug' => $shop->slug]);
+    }
+
+    public function test_checkout_and_saved_address_enforce_100_char_limits_and_auto_split_long_address(): void
+    {
+        $admin = User::where('email', 'admin@riyanshliving.com')->firstOrFail();
+        $vendor = VendorProfile::where('email', 'vendor@riyanshliving.com')->firstOrFail();
+        $customer = User::where('email', 'customer@riyanshliving.com')->firstOrFail();
+        $cat = Category::firstOrFail();
+
+        $prodRes = $this->actingAs($vendor->user)->postJson('/api/v1/vendor/products', [
+            'category_id' => $cat->id,
+            'sku' => 'ADDR-CHECK-100',
+            'name' => 'Carved Acacia Trivet Pair',
+            'regular_price' => 799.0,
+            'sale_price' => 599.0,
+            'stock_quantity' => 10,
+            'weight_grams' => 500,
+        ])->assertCreated();
+        $prodId = (int) $prodRes->json('product.id');
+        $product = Product::findOrFail($prodId);
+        $product->update(['status' => 'active']);
+
+        // 1. Saved address with explicit address_line_1 & address_line_2 stores both <= 100 chars
+        $explicitRes = $this->actingAs($customer)->postJson('/api/v1/customer/addresses', [
+            'recipient_name' => 'Asha Patel',
+            'phone' => '9876501122',
+            'address_line_1' => 'Flat 402, Heritage Residency',
+            'address_line_2' => 'Near Vijay Nagar Square, AB Road',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452010',
+        ])->assertCreated();
+
+        $this->assertSame('Flat 402, Heritage Residency', $explicitRes->json('address.address_line_1'));
+        $this->assertSame('Near Vijay Nagar Square, AB Road', $explicitRes->json('address.address_line_2'));
+
+        // 2. Saved address with long address_line_1 (> 100 chars) auto-splits cleanly into line 1 <= 100 and line 2 <= 100
+        $longAddr = 'Flat 908, Sunrise Royal Towers, Block B, Scheme 54 PU4, Opposite Apollo High Street Mall, Near Vijay Nagar Square, Indore';
+        $splitRes = $this->actingAs($customer)->postJson('/api/v1/customer/addresses', [
+            'recipient_name' => 'Asha Patel',
+            'phone' => '9876501122',
+            'address_line_1' => $longAddr,
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452010',
+        ])->assertCreated();
+
+        $l1 = (string) $splitRes->json('address.address_line_1');
+        $l2 = (string) $splitRes->json('address.address_line_2');
+        $this->assertLessThanOrEqual(100, mb_strlen($l1));
+        $this->assertGreaterThan(0, mb_strlen($l2));
+        $this->assertLessThanOrEqual(100, mb_strlen($l2));
+
+        // 3. Guest checkout accepts long address_line_1 + address_line_2 and snapshots split lines onto Order
+        $guestRes = $this->postJson('/api/v1/marketplace/guest-checkout', [
+            'name' => 'Kiran Verma',
+            'email' => 'kiran.addrtest@riyanshliving.test',
+            'phone' => '9826112233',
+            'dob' => '1992-05-14',
+            'accepted_terms' => true,
+            'address_line_1' => $longAddr,
+            'address_line_2' => 'Landmark Temple',
+            'city' => 'Indore',
+            'state' => 'Madhya Pradesh',
+            'pincode' => '452010',
+            'payment_method' => 'cod',
+            'shipping_method' => 'standard',
+            'items' => [
+                ['product_id' => $product->id, 'quantity' => 1],
+            ],
+        ])->assertCreated();
+
+        $snap1 = (string) $guestRes->json('order.shipping_address_snapshot.address_line_1');
+        $snap2 = (string) $guestRes->json('order.shipping_address_snapshot.address_line_2');
+        $this->assertLessThanOrEqual(100, mb_strlen($snap1));
+        $this->assertGreaterThan(0, mb_strlen($snap2));
+        $this->assertLessThanOrEqual(100, mb_strlen($snap2));
     }
 }

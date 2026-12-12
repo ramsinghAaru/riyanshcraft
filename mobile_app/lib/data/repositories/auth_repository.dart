@@ -44,6 +44,40 @@ class AuthRepository {
     return AppUser.fromJson(json['user'] as Map<String, dynamic>);
   }
 
+  Future<({String message, String? devOtp})> sendSignupOtp({
+    required String email,
+    String? phone,
+    String? name,
+    String purpose = 'customer_signup',
+  }) async {
+    final json = await _api.post('/auth/signup/send-otp', body: {
+      'email': email.trim(),
+      if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+      if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      'purpose': purpose,
+    });
+    return (
+      message: (json['message'] ?? '6-digit Email OTP sent to your email.').toString(),
+      devOtp: json['dev_otp']?.toString(),
+    );
+  }
+
+  Future<({String message, String? verificationToken})> verifySignupOtp({
+    required String email,
+    required String otp,
+    String purpose = 'customer_signup',
+  }) async {
+    final json = await _api.post('/auth/signup/verify-otp', body: {
+      'email': email.trim(),
+      'otp': otp.trim(),
+      'purpose': purpose,
+    });
+    return (
+      message: (json['message'] ?? 'Email OTP verified!').toString(),
+      verificationToken: json['verification_token']?.toString(),
+    );
+  }
+
   Future<AppUser> registerCustomer({
     required String name,
     required String email,
@@ -52,7 +86,10 @@ class AuthRepository {
     required String password,
     required String passwordConfirmation,
     required bool acceptTerms,
+    String? emailOtp,
+    String? emailOtpToken,
     String? addressLine1,
+    String? addressLine2,
     String? city,
     String? state,
     String? pincode,
@@ -66,7 +103,10 @@ class AuthRepository {
       'password': password,
       'password_confirmation': passwordConfirmation,
       'accept_terms': acceptTerms ? '1' : '',
+      if (emailOtp != null && emailOtp.trim().isNotEmpty) 'email_otp': emailOtp.trim(),
+      if (emailOtpToken != null && emailOtpToken.trim().isNotEmpty) 'email_otp_token': emailOtpToken.trim(),
       if (addressLine1 != null && addressLine1.trim().isNotEmpty) 'address_line_1': addressLine1.trim(),
+      if (addressLine2 != null && addressLine2.trim().isNotEmpty) 'address_line_2': addressLine2.trim(),
       if (city != null && city.trim().isNotEmpty) 'city': city.trim(),
       if (state != null && state.trim().isNotEmpty) 'state': state.trim(),
       if (pincode != null && pincode.trim().isNotEmpty) 'pincode': pincode.trim(),
@@ -93,6 +133,8 @@ class AuthRepository {
     required String pincode,
     required String businessType,
     required bool acceptTerms,
+    String? emailOtp,
+    String? emailOtpToken,
     String? gstin,
     String? panNumber,
     String? kycDocumentType,
@@ -119,6 +161,8 @@ class AuthRepository {
         'pincode': pincode.trim(),
         'business_type': businessType,
         'accept_terms': acceptTerms ? '1' : '',
+        if (emailOtp != null && emailOtp.trim().isNotEmpty) 'email_otp': emailOtp.trim(),
+        if (emailOtpToken != null && emailOtpToken.trim().isNotEmpty) 'email_otp_token': emailOtpToken.trim(),
         if (gstin != null && gstin.trim().isNotEmpty) 'gstin': gstin.trim().toUpperCase(),
         if (panNumber != null && panNumber.trim().isNotEmpty) 'pan_number': panNumber.trim().toUpperCase(),
         if (kycDocumentType != null && kycDocumentType.isNotEmpty) 'kyc_document_type': kycDocumentType,
@@ -144,6 +188,17 @@ class AuthRepository {
       message: (json['message'] ?? '6-digit Email OTP sent if account matches.').toString(),
       devResetCode: json['dev_reset_code']?.toString(),
     );
+  }
+
+  Future<String> verifyForgotPasswordOtp({
+    required String identifier,
+    required String token,
+  }) async {
+    final json = await _api.post('/auth/forgot-password/verify-otp', body: {
+      'identifier': identifier.trim(),
+      'token': token.trim(),
+    });
+    return (json['message'] ?? 'Email OTP verified!').toString();
   }
 
   Future<String> resetPassword({

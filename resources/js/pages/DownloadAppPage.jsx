@@ -16,6 +16,7 @@ export default function DownloadAppPage() {
         applySeoMeta({
             title: `Download Mobile App (Android & iOS) — ${platform?.marketplace_name || 'RIYANSH LIVING'}`,
             description: 'Download the official RIYANSH LIVING mobile app for Android (.apk) and iOS to shop handcrafted decor, track orders, and manage seller studio dispatches.',
+            keywords: 'download Riyansh Living app, Android APK craft shopping app, Indian handicrafts app, Riyansh Living',
             canonicalPath: '/download-app',
         });
     }, [platform?.marketplace_name]);

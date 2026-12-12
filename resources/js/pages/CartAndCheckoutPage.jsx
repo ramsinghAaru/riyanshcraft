@@ -4,6 +4,10 @@ import { AlertTriangle, ShieldCheck, Trash2 } from 'lucide-react';
 import api, { formatINR } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { launchCashfreeCheckout } from '../components/CashfreeHelper';
+import IndiaStateCitySelect from '../components/IndiaStateCitySelect';
+import AddressLinesInput from '../components/AddressLinesInput';
+import PngIcon from '../components/PngIcon';
+import QuantityStepper from '../components/QuantityStepper';
 import { applySeoMeta } from '../utils/seo';
 import {
     buildGuestCartSummary,
@@ -27,14 +31,14 @@ export default function CartAndCheckoutPage() {
     const [addresses, setAddresses] = useState([]);
     const [selectedAddressId, setSelectedAddressId] = useState('');
     const [newAddr, setNewAddr] = useState({
-        recipient_name: '', phone: '', address_line_1: '', city: '', state: '', pincode: '', is_default: true,
+        recipient_name: '', phone: '', address_line_1: '', address_line_2: '', city: '', state: '', pincode: '', is_default: true,
     });
     const [showAddrForm, setShowAddrForm] = useState(false);
 
     // Quick Guest Checkout fields (used when !user)
     const [guestForm, setGuestForm] = useState({
         name: '', email: '', phone: '', dob: maxAdultDob, accepted_terms: false,
-        address_line_1: '', city: '', state: '', pincode: '',
+        address_line_1: '', address_line_2: '', city: '', state: '', pincode: '',
     });
 
     const [couponCode, setCouponCode] = useState('');
@@ -46,6 +50,7 @@ export default function CartAndCheckoutPage() {
     const [previewPincode, setPreviewPincode] = useState('');
     const [shippingQuote, setShippingQuote] = useState(null);
     const [quoteLoading, setQuoteLoading] = useState(false);
+    const [pendingCfPayment, setPendingCfPayment] = useState(null);
 
     // COD Risk Guard & OTP states
     const [codRisk, setCodRisk] = useState({ cod_allowed: true, rto_count: 0, requires_otp: false, otp_threshold: 3000, reason: null });
@@ -164,27 +169,25 @@ export default function CartAndCheckoutPage() {
     const couponFactor = cartSubtotal > 0 ? Math.max(0, eligibleProductTotal / cartSubtotal) : 1;
     const rawOnlineDiscount = Math.round(
         cart.items.reduce((sum, item) => {
-            const pct = Math.max(
+            const fixedAmt = Math.max(
                 0,
-                Math.min(
-                    90,
-                    Number(
-                        item.product?.effective_prepaid_discount_percent ??
-                            item.product?.prepaid_discount_percent ??
-                            platform?.online_payment_discount_percent ??
-                            5
-                    )
+                Number(
+                    item.product?.effective_prepaid_discount_amount ??
+                        item.product?.prepaid_discount_amount ??
+                        0
                 )
             );
+            if (fixedAmt <= 0) return sum;
+            const qty = Math.max(1, Number(item.quantity || 1));
             const itemEligible = Number(item.line_total || 0) * couponFactor;
-            return sum + (itemEligible * (pct / 100));
+            const maxItemDiscount = Math.max(0, Math.round((itemEligible - qty) * 100) / 100);
+            return sum + Math.min(Math.round(fixedAmt * qty * 100) / 100, maxItemDiscount);
         }, 0) * 100
     ) / 100;
     const potentialOnlineDiscount = cart.items.length > 0 && rawOnlineDiscount > 0
         ? Math.min(eligibleProductTotal, onlineDiscountMax > 0 ? Math.min(rawOnlineDiscount, onlineDiscountMax) : rawOnlineDiscount)
         : 0;
     const onlineDiscount = paymentMethod === 'cashfree' ? potentialOnlineDiscount : 0;
-    const effectivePrepaidPct = eligibleProductTotal > 0 ? Math.round((potentialOnlineDiscount / eligibleProductTotal) * 1000) / 10 : 0;
 
     const grandTotal = cart.items.length === 0
         ? 0
@@ -285,22 +288,50 @@ export default function CartAndCheckoutPage() {
         }
     };
 
-    const verifyCashfreeOrderAndRedirect = async (orderId, orderNumber, cfOrderId, verifyPin, fallbackErrMsg = '') => {
-        try {
-            await api.post(`/customer/orders/${orderId}/verify-payment`, {
-                cashfree_order_id: cfOrderId,
-            });
-            sessionStorage.removeItem('rl_pending_cf_payment');
-            refreshCartCount();
-            refreshMe();
-            notify('Payment verified via Cashfree! Your multi-vendor order is confirmed.');
-            navigate(`/track-order?order=${encodeURIComponent(orderNumber)}&verify=${encodeURIComponent(verifyPin || '')}`);
-        } catch (err) {
-            sessionStorage.removeItem('rl_pending_cf_payment');
-            notify(fallbackErrMsg || err.response?.data?.message || 'Cashfree payment was not completed.', 'error');
-            refreshCartCount();
-            navigate(user ? '/account' : `/track-order?order=${encodeURIComponent(orderNumber)}&verify=${encodeURIComponent(verifyPin || '')}`);
+    const verifyCashfreeOrderAndRedirect = async (orderId, orderNumber, cfOrderId, verifyPin, fallbackErrMsg = '', redirectOnFail = false) => {
+        const endpoint = orderId
+            ? `/customer/orders/${orderId}/verify-payment`
+            : '/customer/orders/verify-cashfree';
+        let lastErr = null;
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+            try {
+                const { data } = await api.post(endpoint, {
+                    cashfree_order_id: cfOrderId,
+                });
+                sessionStorage.removeItem('rl_pending_cf_payment');
+                setPendingCfPayment(null);
+                refreshCartCount();
+                refreshMe();
+                notify('Payment verified via Cashfree! Your multi-vendor order is confirmed.');
+                const resolvedOrderNo = data?.order?.order_number || orderNumber || '';
+                navigate(`/track-order?order=${encodeURIComponent(resolvedOrderNo)}&verify=${encodeURIComponent(verifyPin || '')}`);
+                return true;
+            } catch (err) {
+                lastErr = err;
+                const msg = String(err.response?.data?.message || '');
+                if (attempt < 3 && (msg.toLowerCase().includes('confirmed yet') || err.response?.status === 422)) {
+                    await new Promise((r) => setTimeout(r, 1500));
+                    continue;
+                }
+                break;
+            }
         }
+
+        const errMsg = fallbackErrMsg || lastErr?.response?.data?.message || 'Cashfree payment was not completed yet.';
+        notify(errMsg, 'error');
+        refreshCartCount();
+        if (orderId) {
+            setPendingCfPayment({
+                orderId,
+                orderNumber,
+                cfOrderId,
+                verifyPin: verifyPin || '',
+                errorMessage: errMsg,
+            });
+        } else if (redirectOnFail) {
+            navigate(user ? '/account' : `/track-order?order=${encodeURIComponent(orderNumber || '')}&verify=${encodeURIComponent(verifyPin || '')}`);
+        }
+        return false;
     };
 
     useEffect(() => {
@@ -314,7 +345,9 @@ export default function CartAndCheckoutPage() {
             pending = null;
         }
         if (pending?.orderId && pending?.cfOrderId === cfOrderIdParam) {
-            verifyCashfreeOrderAndRedirect(pending.orderId, pending.orderNumber, cfOrderIdParam, pending.verifyPin);
+            verifyCashfreeOrderAndRedirect(pending.orderId, pending.orderNumber, cfOrderIdParam, pending.verifyPin, '', true);
+        } else {
+            verifyCashfreeOrderAndRedirect(null, '', cfOrderIdParam, '', '', true);
         }
     }, []);
 
@@ -346,13 +379,40 @@ export default function CartAndCheckoutPage() {
             return;
         }
 
+        if (result?.error?.message) {
+            const msg = result.error.message;
+            notify(msg, 'error');
+            refreshCartCount();
+            setPendingCfPayment({
+                orderId: orderData.order.id,
+                orderNumber: orderData.order.order_number,
+                cfOrderId,
+                verifyPin: verifyPin || '',
+                errorMessage: msg,
+            });
+            return;
+        }
+
         await verifyCashfreeOrderAndRedirect(
             orderData.order.id,
             orderData.order.order_number,
             cfOrderId,
             verifyPin,
-            result?.error?.message || ''
+            ''
         );
+    };
+
+    const retryPendingCashfree = async () => {
+        if (!pendingCfPayment?.orderId) return;
+        setBusy(true);
+        try {
+            const { data } = await api.post(`/customer/orders/${pendingCfPayment.orderId}/retry-cashfree`);
+            await handleCashfreeCheckoutAndRedirect(data, pendingCfPayment.verifyPin);
+        } catch (err) {
+            notify(err.response?.data?.message || 'Unable to re-open Cashfree checkout', 'error');
+        } finally {
+            setBusy(false);
+        }
     };
 
     const placeOrder = async () => {
@@ -469,6 +529,37 @@ export default function CartAndCheckoutPage() {
                 </div>
             </div>
 
+            {pendingCfPayment && (
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                        <div className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                            Pending Cashfree Online Payment — Order {pendingCfPayment.orderNumber}
+                        </div>
+                        <p className="text-xs text-amber-800">
+                            {pendingCfPayment.errorMessage || 'Your order has been created and is awaiting Cashfree payment confirmation.'}
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={retryPendingCashfree}
+                            className="rounded-lg bg-[#10271D] text-white px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#263D32] disabled:opacity-50"
+                        >
+                            {busy ? 'Opening...' : 'Retry Cashfree Payment →'}
+                        </button>
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => verifyCashfreeOrderAndRedirect(pendingCfPayment.orderId, pendingCfPayment.orderNumber, pendingCfPayment.cfOrderId, pendingCfPayment.verifyPin)}
+                            className="rounded-lg border border-[#10271D] bg-white text-[#10271D] px-4 py-2 text-xs font-semibold uppercase tracking-wider hover:bg-[#FAF6F0]"
+                        >
+                            Verify Payment
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {cart.items.length === 0 ? (
                 <div className="artisanal-card rounded-lg p-12 text-center space-y-4">
                     <p className="font-serif text-2xl text-[#1B1C1C]">Your atelier bag is empty.</p>
@@ -495,15 +586,21 @@ export default function CartAndCheckoutPage() {
                                     <div className="text-sm font-bold text-[#10271D] mt-1">{formatINR(item.unit_price)}</div>
                                 </div>
                                 <div className="flex items-center gap-2 shrink-0">
-                                    <input
-                                        type="number"
-                                        min={1}
+                                    <QuantityStepper
+                                        compact
                                         value={item.quantity}
-                                        onChange={(e) => updateQty(item.id, Math.max(1, Number(e.target.value)))}
-                                        className="w-14 rounded border border-[#E9DFD0] bg-[#FCF9F8] py-1.5 text-center text-sm"
+                                        min={1}
+                                        max={Math.max(1, Number(item.product?.stock_quantity || 99))}
+                                        onChange={(nextQty) => updateQty(item.id, nextQty)}
                                     />
-                                    <button onClick={() => removeItem(item.id)} className="p-2 text-[#BA1A1A] hover:bg-[#FFDAD6]/40 rounded">
-                                        <Trash2 className="w-4 h-4" />
+                                    <button
+                                        type="button"
+                                        onClick={() => removeItem(item.id)}
+                                        aria-label="Remove item"
+                                        title="Remove from bag"
+                                        className="p-1.5 text-[#BA1A1A] hover:bg-[#FFDAD6]/40 rounded"
+                                    >
+                                        <PngIcon name="trash" size={20} alt="Remove" />
                                     </button>
                                 </div>
                             </div>
@@ -555,26 +652,25 @@ export default function CartAndCheckoutPage() {
                                             title="Date of Birth (Must be 18+)"
                                         />
                                     </div>
-                                    <input
+                                    <AddressLinesInput
                                         required
-                                        placeholder="House / Street Address *"
-                                        value={guestForm.address_line_1}
-                                        onChange={(e) => setGuestForm({ ...guestForm, address_line_1: e.target.value })}
-                                        className="sm:col-span-2 rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2"
+                                        line1Value={guestForm.address_line_1}
+                                        line2Value={guestForm.address_line_2}
+                                        onChange={({ address_line_1, address_line_2 }) => setGuestForm({ ...guestForm, address_line_1, address_line_2 })}
+                                        inputClassName="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2 text-sm"
+                                        containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
                                     />
-                                    <input
+                                    <IndiaStateCitySelect
                                         required
-                                        placeholder="City *"
-                                        value={guestForm.city}
-                                        onChange={(e) => setGuestForm({ ...guestForm, city: e.target.value })}
-                                        className="rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2"
-                                    />
-                                    <input
-                                        required
-                                        placeholder="State *"
-                                        value={guestForm.state}
-                                        onChange={(e) => setGuestForm({ ...guestForm, state: e.target.value })}
-                                        className="rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2"
+                                        showLabels={false}
+                                        compact
+                                        stateValue={guestForm.state}
+                                        cityValue={guestForm.city}
+                                        onBothChange={(st, ct) => setGuestForm({ ...guestForm, state: st, city: ct })}
+                                        onStateChange={(st) => setGuestForm({ ...guestForm, state: st })}
+                                        onCityChange={(ct) => setGuestForm({ ...guestForm, city: ct })}
+                                        inputClassName="w-full rounded border border-[#E9DFD0] bg-[#FCF9F8] px-3 py-2 text-sm"
+                                        containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
                                     />
                                     <input
                                         required
@@ -613,10 +709,27 @@ export default function CartAndCheckoutPage() {
                                     <form onSubmit={saveAddress} className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#FCF9F8] p-4 rounded border border-[#E9DFD0]">
                                         <input required placeholder="Recipient Name" value={newAddr.recipient_name} onChange={(e) => setNewAddr({ ...newAddr, recipient_name: e.target.value })} className="rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm" />
                                         <input required placeholder="Phone" value={newAddr.phone} onChange={(e) => setNewAddr({ ...newAddr, phone: e.target.value })} className="rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm" />
-                                        <input required placeholder="Street / House Address" value={newAddr.address_line_1} onChange={(e) => setNewAddr({ ...newAddr, address_line_1: e.target.value })} className="sm:col-span-2 rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm" />
-                                        <input required placeholder="City" value={newAddr.city} onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })} className="rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm" />
-                                        <input required placeholder="State" value={newAddr.state} onChange={(e) => setNewAddr({ ...newAddr, state: e.target.value })} className="rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm" />
-                                        <input required placeholder="PIN Code" value={newAddr.pincode} onChange={(e) => setNewAddr({ ...newAddr, pincode: e.target.value })} className="rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm" />
+                                        <AddressLinesInput
+                                            required
+                                            line1Value={newAddr.address_line_1}
+                                            line2Value={newAddr.address_line_2}
+                                            onChange={({ address_line_1, address_line_2 }) => setNewAddr({ ...newAddr, address_line_1, address_line_2 })}
+                                            inputClassName="w-full rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm"
+                                            containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                        />
+                                        <IndiaStateCitySelect
+                                            required
+                                            showLabels={false}
+                                            compact
+                                            stateValue={newAddr.state}
+                                            cityValue={newAddr.city}
+                                            onBothChange={(st, ct) => setNewAddr({ ...newAddr, state: st, city: ct })}
+                                            onStateChange={(st) => setNewAddr({ ...newAddr, state: st })}
+                                            onCityChange={(ct) => setNewAddr({ ...newAddr, city: ct })}
+                                            inputClassName="w-full rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm"
+                                            containerClassName="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                                        />
+                                        <input required maxLength={6} placeholder="PIN Code" value={newAddr.pincode} onChange={(e) => setNewAddr({ ...newAddr, pincode: e.target.value.replace(/\D/g, '') })} className="rounded border border-[#E9DFD0] bg-white px-3 py-2 text-sm font-mono" />
                                         <button type="submit" className="rounded bg-[#10271D] text-white py-2 text-xs font-semibold uppercase tracking-wider">Save Address</button>
                                     </form>
                                 )}
@@ -633,7 +746,9 @@ export default function CartAndCheckoutPage() {
                                             />
                                             <div className="text-sm">
                                                 <div className="font-semibold text-[#1B1C1C]">{addr.recipient_name} • {addr.phone}</div>
-                                                <div className="text-xs text-[#424844]">{addr.address_line_1}, {addr.city}, {addr.state} - {addr.pincode}</div>
+                                                <div className="text-xs text-[#424844]">
+                                                    {[addr.address_line_1, addr.address_line_2, addr.city, addr.state].filter(Boolean).join(', ')} - {addr.pincode}
+                                                </div>
                                             </div>
                                         </label>
                                     ))}
@@ -667,7 +782,7 @@ export default function CartAndCheckoutPage() {
                                 {couponDiscount > 0 && <div className="flex justify-between text-[#10271D] font-medium"><span>Coupon Discount</span><span>-{formatINR(couponDiscount)}</span></div>}
                                 {onlineDiscount > 0 && (
                                     <div className="flex justify-between text-emerald-700 font-semibold">
-                                        <span>Online Payment Discount ({effectivePrepaidPct}%)</span>
+                                        <span>Online Payment Discount</span>
                                         <span>-{formatINR(onlineDiscount)}</span>
                                     </div>
                                 )}
@@ -804,7 +919,7 @@ export default function CartAndCheckoutPage() {
                                     </span>
                                     {potentialOnlineDiscount > 0 && (
                                         <span className="shrink-0 rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[10px] font-bold">
-                                            Save {effectivePrepaidPct}% (-{formatINR(potentialOnlineDiscount)})
+                                            Save {formatINR(potentialOnlineDiscount)}
                                         </span>
                                     )}
                                 </label>
@@ -872,7 +987,7 @@ export default function CartAndCheckoutPage() {
 
                                 {paymentMethod === 'cod' && potentialOnlineDiscount > 0 && (
                                     <div className="rounded bg-[#CEE9D9]/45 border border-[#10271D]/15 px-3 py-2 text-[11px] text-[#10271D] flex items-center justify-between gap-2">
-                                        <span>Switch to Online Payment to save <strong>{formatINR(potentialOnlineDiscount)}</strong> ({effectivePrepaidPct}% off product total).</span>
+                                        <span>Switch to Online Payment to save <strong>{formatINR(potentialOnlineDiscount)}</strong> on product total.</span>
                                         <button type="button" onClick={() => setPaymentMethod('cashfree')} className="shrink-0 font-bold underline">
                                             Apply
                                         </button>

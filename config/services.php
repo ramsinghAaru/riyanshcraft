@@ -81,4 +81,13 @@ return [
         'ffmpeg_binary' => env('FFMPEG_BINARY', 'ffmpeg'),
     ],
 
+    'brevo' => [
+        'enabled' => filter_var(env('BREVO_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        'api_key' => env('BREVO_API_KEY', ''),
+        'sender_email' => env('BREVO_SENDER_EMAIL', env('MAIL_FROM_ADDRESS', 'sellers@riyanshliving.in')),
+        'sender_name' => env('BREVO_SENDER_NAME', 'RIYANSH LIVING'),
+        'webhook_secret' => env('BREVO_WEBHOOK_SECRET', ''),
+        'base_url' => rtrim((string) env('BREVO_BASE_URL', 'https://api.brevo.com/v3'), '/'),
+    ],
+
 ];

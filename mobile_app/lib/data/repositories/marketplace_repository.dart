@@ -120,6 +120,26 @@ class MarketplaceRepository {
     return bundle.product;
   }
 
+  Future<int?> recordProductView(int productId) async {
+    try {
+      final json = await _api.post('/marketplace/products/$productId/view');
+      final raw = json['views_count'];
+      return raw is num ? raw.toInt() : int.tryParse(raw?.toString() ?? '');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<int?> recordShopView(int shopId) async {
+    try {
+      final json = await _api.post('/marketplace/shops/$shopId/view');
+      final raw = json['views_count'];
+      return raw is num ? raw.toInt() : int.tryParse(raw?.toString() ?? '');
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<List<ShopItem>> fetchShops({String? query}) async {
     final json = await _api.get(
       '/marketplace/shops',

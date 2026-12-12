@@ -255,18 +255,13 @@ class OrderService
                 $vCourierEnabled = false;
                 $vCourierNotes = [];
                 foreach ($items as $item) {
-                    $basePrice = $item->product->vendorBasePrice();
                     $variantAdj = (float) ($item->variant?->price_adjustment ?? 0);
                     $unitPrice = max(1.0, round($item->product->effectivePrice() + $variantAdj, 2));
-                    $evt = $item->product->activeEventData();
-                    $evtFactor = ($evt && ($evt['discount_percent'] ?? 0) > 0)
-                        ? max(0.0, 1.0 - (min(90.0, (float) $evt['discount_percent']) / 100.0))
-                        : 1.0;
-                    $platformMarkupUnit = round(min($unitPrice, $item->product->platformPriceFor($basePrice) * $evtFactor), 2);
+                    $platformMarkupUnit = round(min($unitPrice, $item->product->platformPriceFor($unitPrice)), 2);
                     $vendorUnit = max(0.0, round($unitPrice - $platformMarkupUnit, 2));
                     $vBaseSub += $vendorUnit * $item->quantity;
                     if ($item->product->platform_price !== null) {
-                        $vCustomPlatformBaseSub += $vendorUnit * $item->quantity;
+                        $vCustomPlatformBaseSub += $unitPrice * $item->quantity;
                     }
                     $vPlatformMarkup += $platformMarkupUnit * $item->quantity;
                     $vSub += $unitPrice * $item->quantity;
@@ -317,8 +312,7 @@ class OrderService
                 }
             }
 
-            // Online / Prepaid Payment Discount applies strictly on product subtotal (never on COD or shipping)
-            // Uses vendor-configured per-product prepaid_discount_percent (or platform default if unset)
+            // Online / Prepaid Payment Discount applies ONLY when vendor sets a fixed prepaid_discount_amount (₹) on the product
             $onlineDiscount = 0.0;
             $onlineDiscountMax = max(0.0, (float) PlatformSetting::getValue('online_payment_discount_max', 500.0));
             if ($paymentMethod === 'cashfree' && $orderSubtotal > 0) {
@@ -328,10 +322,11 @@ class OrderService
                 foreach ($items as $item) {
                     $itemUnit = round($item->product->effectivePrice() + ($item->variant?->price_adjustment ?? 0), 2);
                     $itemLineTotal = round($itemUnit * $item->quantity, 2);
-                    $itemPct = $item->product->resolvedPrepaidDiscountPercent();
-                    if ($itemPct > 0) {
+                    $itemFixedAmt = $item->product->resolvedPrepaidDiscountAmount();
+                    if ($itemFixedAmt > 0) {
                         $itemEligible = $itemLineTotal * $couponFactor;
-                        $onlineDiscount += round($itemEligible * ($itemPct / 100), 2);
+                        $maxItemDiscount = max(0.0, round($itemEligible - $item->quantity, 2));
+                        $onlineDiscount += min(round($itemFixedAmt * $item->quantity, 2), $maxItemDiscount);
                     }
                 }
 
@@ -428,7 +423,10 @@ class OrderService
             $paidFullyByWallet = $netPayable <= 0;
             $cfOrder = null;
             if ($paymentMethod === 'cashfree' && $netPayable > 0) {
-                $appBaseUrl = rtrim((string) config('app.url', ''), '/');
+                $reqHost = (! app()->runningInConsole() && request())
+                    ? rtrim((string) request()->getSchemeAndHttpHost(), '/')
+                    : '';
+                $appBaseUrl = $reqHost !== '' ? $reqHost : rtrim((string) config('app.url', ''), '/');
                 $cfOrder = $this->cashfree->createOrder(
                     $netPayable,
                     $orderNumber,
@@ -636,7 +634,8 @@ class OrderService
             );
 
             if (! $gatewayCheck['verified']) {
-                if ($order->payment_status !== 'paid' && ($gatewayCheck['order_status'] ?? '') !== 'ACTIVE') {
+                $gwStatus = strtoupper((string) ($gatewayCheck['order_status'] ?? ''));
+                if ($order->payment_status !== 'paid' && ! in_array($gwStatus, ['ACTIVE', ''], true)) {
                     $order->update(['payment_status' => 'failed']);
                 }
                 throw new RuntimeException('Cashfree payment status or amount could not be confirmed yet.');
@@ -717,6 +716,80 @@ class OrderService
 
             return $locked->fresh(['vendorOrders.items', 'vendorOrders.shop', 'invoices']);
         });
+    }
+
+    public function retryCashfreePaymentSession(Order $order): array
+    {
+        if ($order->payment_method !== 'cashfree') {
+            throw new RuntimeException('Online payment retry is only available for Cashfree orders.');
+        }
+        if ($order->payment_status === 'paid') {
+            return [
+                'order' => $order->load('vendorOrders.items', 'vendorOrders.shop', 'invoices'),
+                'cashfree_order' => null,
+                'cashfree_env' => $this->cashfree->environment(),
+            ];
+        }
+        if (in_array($order->order_status, ['cancelled', 'refunded'], true)) {
+            throw new RuntimeException('Cannot pay for a cancelled or refunded order.');
+        }
+
+        $payable = max(0.0, round((float) $order->grand_total - (float) ($order->wallet_amount_used ?? 0), 2));
+        if ($payable <= 0) {
+            throw new RuntimeException('Order balance is already ₹0.');
+        }
+
+        if ($this->cashfree->isLiveConfigured() && ! empty($order->cashfree_order_id)) {
+            $remote = $this->cashfree->fetchOrder((string) $order->cashfree_order_id);
+            if (strtoupper((string) ($remote['order_status'] ?? '')) === 'ACTIVE' && ! empty($remote['payment_session_id'])) {
+                $order->update(['cashfree_payment_session_id' => $remote['payment_session_id'], 'payment_status' => 'pending']);
+
+                return [
+                    'order' => $order->fresh('vendorOrders.items', 'vendorOrders.shop', 'invoices'),
+                    'cashfree_order' => array_merge($remote, ['environment' => $this->cashfree->environment(), 'mode' => $this->cashfree->environment()]),
+                    'cashfree_env' => $this->cashfree->environment(),
+                ];
+            }
+        }
+
+        $attemptId = substr($order->order_number . '-R' . Str::upper(Str::random(4)), 0, 50);
+        $snap = $order->shipping_address_snapshot ?? [];
+        $reqHost = (! app()->runningInConsole() && request())
+            ? rtrim((string) request()->getSchemeAndHttpHost(), '/')
+            : '';
+        $appBaseUrl = $reqHost !== '' ? $reqHost : rtrim((string) config('app.url', ''), '/');
+
+        $cfOrder = $this->cashfree->createOrder(
+            $payable,
+            $attemptId,
+            [
+                'id' => 'cust_' . $order->user_id,
+                'name' => $snap['recipient_name'] ?? $order->user?->name ?? 'Customer',
+                'email' => $order->user?->email ?? 'customer@riyanshliving.in',
+                'phone' => $snap['phone'] ?? $order->user?->phone ?? '9999999999',
+            ],
+            [
+                'return_url' => $appBaseUrl !== '' ? "{$appBaseUrl}/cart?cf_order_id={order_id}" : '',
+                'notify_url' => $appBaseUrl !== '' ? "{$appBaseUrl}/api/v1/webhooks/cashfree" : '',
+            ],
+            [
+                'scope' => 'customer_order_retry',
+                'order_number' => $order->order_number,
+                'customer_id' => (string) $order->user_id,
+            ]
+        );
+
+        $order->update([
+            'cashfree_order_id' => $cfOrder['order_id'],
+            'cashfree_payment_session_id' => $cfOrder['payment_session_id'],
+            'payment_status' => 'pending',
+        ]);
+
+        return [
+            'order' => $order->fresh('vendorOrders.items', 'vendorOrders.shop', 'invoices'),
+            'cashfree_order' => $cfOrder,
+            'cashfree_env' => $this->cashfree->environment(),
+        ];
     }
 
     protected function createOrderInvoice(Order $order, Carbon $now): Invoice

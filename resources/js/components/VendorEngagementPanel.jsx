@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Eye, Heart, MessageSquare, Send, Star, Store } from 'lucide-react';
 import api, { formatIST } from '../api/client';
 import EngagementAnalyticsChart from './EngagementAnalyticsChart';
+import PngIcon from './PngIcon';
 
 export default function VendorEngagementPanel({ notify }) {
     const [loading, setLoading] = useState(true);
@@ -60,16 +61,16 @@ export default function VendorEngagementPanel({ notify }) {
             {/* Live Engagement Metrics Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 {[
-                    ['Product Views', s.product_views || 0, Eye, 'text-[#10271D]'],
-                    ['Shop Views', s.shop_views || 0, Store, 'text-[#10271D]'],
-                    ['Total Likes', s.total_likes || 0, Heart, 'text-[#BA1A1A]'],
-                    ['Customer Reviews', s.total_reviews || 0, MessageSquare, 'text-[#765438]'],
-                    ['Average Rating', `${Number(s.avg_rating || 0).toFixed(2)} ★`, Star, 'text-amber-700'],
-                ].map(([label, val, Icon, color]) => (
+                    ['Product Views', s.product_views || 0, 'view', 'text-[#10271D]'],
+                    ['Shop Views', s.shop_views || 0, 'shops', 'text-[#10271D]'],
+                    ['Total Likes', s.total_likes || 0, 'wishlist-active', 'text-[#BA1A1A]'],
+                    ['Customer Reviews', s.total_reviews || 0, 'cms', 'text-[#765438]'],
+                    ['Average Rating', `${Number(s.avg_rating || 0).toFixed(2)}`, 'star', 'text-amber-700'],
+                ].map(([label, val, pngName, color]) => (
                     <div key={label} className="artisanal-card rounded-xl p-4 bg-white space-y-1.5">
                         <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.08em] text-[#765438]">
                             <span>{label}</span>
-                            <Icon className={`w-4 h-4 ${color}`} />
+                            <PngIcon name={pngName} size={18} />
                         </div>
                         <div className={`font-serif text-2xl font-bold ${color}`}>{val}</div>
                     </div>

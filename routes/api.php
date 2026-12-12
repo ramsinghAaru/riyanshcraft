@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AdminController;
+use App\Http\Controllers\Api\V1\AdminSellerOutreachController;
 use App\Http\Controllers\Api\V1\AdminSocialController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CrmController;
@@ -29,10 +30,13 @@ Route::prefix('v1')->group(function () {
         ], $dbOk ? 200 : 503);
     })->middleware('throttle:api-public-browse');
     // Public Auth (strict brute-force & OTP rate limits)
+    Route::post('/auth/signup/send-otp', [AuthController::class, 'sendSignupOtp'])->middleware('throttle:api-auth-otp');
+    Route::post('/auth/signup/verify-otp', [AuthController::class, 'verifySignupOtp'])->middleware('throttle:api-auth-otp');
     Route::post('/auth/register/customer', [AuthController::class, 'registerCustomer'])->middleware('throttle:api-auth-otp');
     Route::post('/auth/register/vendor', [AuthController::class, 'registerVendor'])->middleware('throttle:api-auth-otp');
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:api-auth-login');
     Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:api-auth-otp');
+    Route::post('/auth/forgot-password/verify-otp', [AuthController::class, 'verifyForgotPasswordOtp'])->middleware('throttle:api-auth-otp');
     Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:api-auth-otp');
 
     // Public Marketplace & Storefronts (read/browse hit limit)
@@ -65,10 +69,11 @@ Route::prefix('v1')->group(function () {
     Route::post('/marketplace/cod-otp', [MarketplaceController::class, 'sendCodOtp'])->middleware('throttle:api-auth-otp');
     Route::post('/marketplace/guest-checkout', [MarketplaceController::class, 'guestCheckout'])->middleware('throttle:api-guest-checkout');
 
-    // Cashfree & Courier Webhooks (signature-verified + rate limited)
+    // Cashfree, Courier & Brevo Webhooks (signature-verified + rate limited)
     Route::middleware('throttle:api-webhooks')->group(function () {
         Route::post('/webhooks/cashfree', [WebhookController::class, 'cashfree']);
         Route::post('/webhooks/courier', [WebhookController::class, 'courier']);
+        Route::post('/webhooks/brevo', [WebhookController::class, 'brevo']);
     });
 
     // Admin Social Media OAuth browser redirect callbacks (verified via encrypted signed state payload)
@@ -114,6 +119,8 @@ Route::prefix('v1')->group(function () {
 
             Route::middleware('throttle:api-customer-sensitive')->group(function () {
                 Route::post('/checkout', [CustomerController::class, 'checkout']);
+                Route::post('/orders/verify-cashfree', [CustomerController::class, 'verifyOrderPaymentByCfOrder']);
+                Route::post('/orders/{orderId}/retry-cashfree', [CustomerController::class, 'retryCashfreePayment']);
                 Route::post('/orders/{orderId}/verify-payment', [CustomerController::class, 'verifyOrderPayment']);
                 Route::post('/orders/{id}/reorder', [CustomerController::class, 'reorder']);
                 Route::post('/orders/{id}/cancel', [CustomerController::class, 'cancelOrder']);
@@ -320,6 +327,49 @@ Route::prefix('v1')->group(function () {
             Route::get('/social/media', [AdminSocialController::class, 'mediaLibrary']);
             Route::get('/social/posts/history', [AdminSocialController::class, 'postHistory']);
             Route::get('/social/analytics', [AdminSocialController::class, 'analytics']);
+
+            // Super Admin AI Seller Discovery & Brevo Vendor Invitation Outreach
+            Route::prefix('outreach')->group(function () {
+                Route::get('/dashboard', [AdminSellerOutreachController::class, 'dashboard']);
+                Route::get('/discovery-sources', [AdminSellerOutreachController::class, 'discoverySources']);
+                Route::middleware('throttle:api-seller-discovery')->group(function () {
+                    Route::post('/discover', [AdminSellerOutreachController::class, 'discover']);
+                    Route::post('/import-file', [AdminSellerOutreachController::class, 'importFile']);
+                });
+
+                Route::get('/leads', [AdminSellerOutreachController::class, 'leads']);
+                Route::post('/leads', [AdminSellerOutreachController::class, 'storeLead']);
+                Route::get('/leads/{id}', [AdminSellerOutreachController::class, 'showLead']);
+                Route::put('/leads/{id}', [AdminSellerOutreachController::class, 'updateLead']);
+                Route::delete('/leads/{id}', [AdminSellerOutreachController::class, 'deleteLead']);
+                Route::post('/leads/{id}/verify-email', [AdminSellerOutreachController::class, 'verifyLeadEmail']);
+                Route::post('/leads/bulk-verify', [AdminSellerOutreachController::class, 'bulkVerifyEmails']);
+                Route::post('/leads/{leadId}/ai-generate', [AdminSellerOutreachController::class, 'generateAiEmail']);
+                Route::post('/ai-generations/{id}/review', [AdminSellerOutreachController::class, 'reviewAiGeneration']);
+
+                Route::get('/templates', [AdminSellerOutreachController::class, 'templates']);
+                Route::post('/templates', [AdminSellerOutreachController::class, 'storeTemplate']);
+                Route::put('/templates/{id}', [AdminSellerOutreachController::class, 'updateTemplate']);
+                Route::get('/templates/{id}/preview', [AdminSellerOutreachController::class, 'previewTemplate']);
+
+                Route::get('/campaigns', [AdminSellerOutreachController::class, 'campaigns']);
+                Route::post('/campaigns', [AdminSellerOutreachController::class, 'storeCampaign']);
+
+                Route::middleware('throttle:api-admin-sensitive')->group(function () {
+                    Route::post('/campaigns/{id}/approve', [AdminSellerOutreachController::class, 'approveCampaign']);
+                    Route::post('/campaigns/{id}/reject', [AdminSellerOutreachController::class, 'rejectCampaign']);
+                    Route::post('/campaigns/{id}/dispatch', [AdminSellerOutreachController::class, 'dispatchCampaign']);
+                    Route::put('/settings', [AdminSellerOutreachController::class, 'updateSettings']);
+                    Route::post('/settings/test-gemini', [AdminSellerOutreachController::class, 'testGeminiConnection']);
+                });
+
+                Route::get('/logs', [AdminSellerOutreachController::class, 'logs']);
+                Route::get('/unsubscribes', [AdminSellerOutreachController::class, 'unsubscribes']);
+                Route::post('/unsubscribes', [AdminSellerOutreachController::class, 'addUnsubscribe']);
+                Route::delete('/unsubscribes/{id}', [AdminSellerOutreachController::class, 'removeUnsubscribe']);
+                Route::get('/analytics', [AdminSellerOutreachController::class, 'conversionAnalytics']);
+                Route::get('/settings', [AdminSellerOutreachController::class, 'settings']);
+            });
         });
     });
 });

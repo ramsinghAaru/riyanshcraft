@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Activity, Eye, Heart, RefreshCw, Star } from 'lucide-react';
+import PngIcon from './PngIcon';
 
 /**
  * Interactive real-time SVG chart & product engagement bars for Views, Likes, and Reviews.
@@ -187,7 +188,7 @@ export default function EngagementAnalyticsChart({
                                 : 'bg-white text-[#727974] border-[#E9DFD0]'
                         }`}
                     >
-                        <Eye className="w-3.5 h-3.5" />
+                        <PngIcon name="view" size={14} />
                         <span>Views ({totals.views})</span>
                     </button>
                     <button
@@ -199,7 +200,7 @@ export default function EngagementAnalyticsChart({
                                 : 'bg-white text-[#727974] border-[#E9DFD0]'
                         }`}
                     >
-                        <Heart className="w-3.5 h-3.5" />
+                        <PngIcon name="wishlist-active" size={14} />
                         <span>Likes ({totals.likes})</span>
                     </button>
                     <button
@@ -211,7 +212,7 @@ export default function EngagementAnalyticsChart({
                                 : 'bg-white text-[#727974] border-[#E9DFD0]'
                         }`}
                     >
-                        <Star className="w-3.5 h-3.5" />
+                        <PngIcon name="star" size={14} />
                         <span>Reviews ({totals.reviews})</span>
                     </button>
                 </div>
@@ -369,13 +370,13 @@ export default function EngagementAnalyticsChart({
                                         <span className="font-semibold text-[#1B1C1C] truncate max-w-[320px]">{prod.name}</span>
                                         <div className="flex items-center gap-3 font-semibold text-[11px]">
                                             <span className="inline-flex items-center gap-1 text-[#10271D]">
-                                                <Eye className="w-3.5 h-3.5" /> {prod.views_count || 0}
+                                                <PngIcon name="view" size={14} /> {prod.views_count || 0}
                                             </span>
                                             <span className="inline-flex items-center gap-1 text-[#BA1A1A]">
-                                                <Heart className="w-3.5 h-3.5" /> {prod.likes_count || 0}
+                                                <PngIcon name="like" size={14} /> {prod.likes_count || 0}
                                             </span>
                                             <span className="inline-flex items-center gap-1 text-[#D97706]">
-                                                <Star className="w-3.5 h-3.5 fill-[#D97706]" /> {Number(prod.rating_avg || 0).toFixed(1)} ({prod.rating_count || 0})
+                                                <PngIcon name="star" size={14} /> {Number(prod.rating_avg || 0).toFixed(1)} ({prod.rating_count || 0})
                                             </span>
                                         </div>
                                     </div>

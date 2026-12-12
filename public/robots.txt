@@ -1,10 +1,64 @@
+# RIYANSH LIVING — Search Engine & AI Crawler Policy
+# Website: https://riyanshliving.in
+# Sitemap: https://riyanshliving.in/sitemap.xml
+# LLMs Index: https://riyanshliving.in/llms.txt
+# LLMs Full Catalog: https://riyanshliving.in/llms-full.txt
+# AI Structured Feed: https://riyanshliving.in/ai-catalog.json
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: anthropic-ai
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: Meta-ExternalAgent
+Allow: /
+
+User-agent: Amazonbot
+Allow: /
+
 User-agent: *
 Allow: /
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /.well-known/llms.txt
+Allow: /ai-catalog.json
+Allow: /sitemap.xml
+Allow: /og/render.png
 Disallow: /admin
 Disallow: /vendor
 Disallow: /account
 Disallow: /cart
 Disallow: /login
+Disallow: /forgot-password
+Disallow: /signup
 Disallow: /register
 Disallow: /api/
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff, Heart, MessageSquare, Search, Star, Store, Trash2 } from 'lucide-react';
 import api, { formatIST } from '../api/client';
 import EngagementAnalyticsChart from './EngagementAnalyticsChart';
+import PngIcon from './PngIcon';
 
 export default function AdminReviewsPanel({ notify, onModerationChange }) {
     const [loading, setLoading] = useState(true);
@@ -121,9 +122,9 @@ export default function AdminReviewsPanel({ notify, onModerationChange }) {
                                 <div className="font-semibold text-[#1B1C1C] truncate">{shop.name}</div>
                                 <div className="text-[11px] text-[#765438]">{shop.city || 'India'}</div>
                                 <div className="flex items-center justify-between pt-1.5 border-t border-[#EFE9E1] font-semibold">
-                                    <span className="text-[#10271D] inline-flex items-center gap-1"><Eye className="w-3.5 h-3.5" /> {shop.views_count || 0}</span>
-                                    <span className="text-[#BA1A1A] inline-flex items-center gap-1"><Heart className="w-3.5 h-3.5" /> {shop.likes_count || 0}</span>
-                                    <span className="text-amber-700 inline-flex items-center gap-1"><Star className="w-3.5 h-3.5 fill-amber-600" /> {Number(shop.rating_avg || 0).toFixed(1)} ({shop.rating_count || 0})</span>
+                                    <span className="text-[#10271D] inline-flex items-center gap-1"><PngIcon name="view" size={14} /> {shop.views_count || 0}</span>
+                                    <span className="text-[#BA1A1A] inline-flex items-center gap-1"><PngIcon name="like" size={14} /> {shop.likes_count || 0}</span>
+                                    <span className="text-amber-700 inline-flex items-center gap-1"><PngIcon name="star" size={14} /> {Number(shop.rating_avg || 0).toFixed(1)} ({shop.rating_count || 0})</span>
                                 </div>
                             </div>
                         ))}

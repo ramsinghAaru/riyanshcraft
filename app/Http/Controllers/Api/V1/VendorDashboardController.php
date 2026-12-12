@@ -290,6 +290,11 @@ class VendorDashboardController extends Controller
             'slug' => ['sometimes', 'string', 'max:140', 'unique:shops,slug,' . $shop->id],
             'tagline' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:2000'],
+            'meta_title' => ['nullable', 'string', 'max:180'],
+            'meta_description' => ['nullable', 'string', 'max:320'],
+            'meta_keywords' => ['nullable', 'string', 'max:255'],
+            'og_image' => ['nullable', 'string', 'max:500'],
+            'og_image' => ['nullable', 'string', 'max:500'],
             'contact_email' => ['nullable', 'email', 'max:150'],
             'contact_phone' => ['nullable', 'string', 'max:20'],
             'address' => ['nullable', 'string', 'max:500'],
@@ -575,11 +580,13 @@ class VendorDashboardController extends Controller
             'meta_title' => ['nullable', 'string', 'max:180'],
             'meta_description' => ['nullable', 'string', 'max:320'],
             'meta_keywords' => ['nullable', 'string', 'max:255'],
+            'og_image' => ['nullable', 'string', 'max:500'],
             'highlights' => ['nullable', 'array'],
             'specifications' => ['nullable', 'array'],
             'regular_price' => ['required', 'numeric', 'min:1'],
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
+            'prepaid_discount_amount' => ['nullable', 'numeric', 'min:0'],
             'stock_quantity' => ['required', 'integer', 'min:0'],
             'weight_grams' => ['nullable', 'numeric', 'min:0', 'max:' . $maxWeightGrams],
             'length_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
@@ -619,6 +626,12 @@ class VendorDashboardController extends Controller
         $variantBase = isset($validated['sale_price']) && $validated['sale_price'] !== null && (float) $validated['sale_price'] > 0
             ? (float) $validated['sale_price']
             : (float) $validated['regular_price'];
+        $prepaidAmt = isset($validated['prepaid_discount_amount']) && $validated['prepaid_discount_amount'] !== null
+            ? round((float) $validated['prepaid_discount_amount'], 2)
+            : 0.0;
+        if ($prepaidAmt > 0 && $prepaidAmt >= $variantBase) {
+            return response()->json(['message' => 'Online payment fixed discount (₹) must be less than the product selling price.'], 422);
+        }
         $variantErr = $this->validateVariantPriceAdjustments($variantBase, $validated['variants'] ?? []);
         if ($variantErr !== null) {
             return response()->json(['message' => $variantErr], 422);
@@ -635,13 +648,16 @@ class VendorDashboardController extends Controller
             $cat = Category::with('parent')->find($validated['category_id']);
             $autoSeo = SeoService::buildProductSeoMetadata([
                 'name' => $validated['name'],
+                'slug' => $slug,
                 'short_description' => $validated['short_description'] ?? null,
                 'description' => $validated['description'] ?? null,
                 'brand_name' => $validated['brand_name'] ?? $vendor->shop->name,
                 'category_name' => $cat?->name,
+                'city' => $vendor->shop->city,
                 'meta_title' => $validated['meta_title'] ?? null,
                 'meta_description' => $validated['meta_description'] ?? null,
                 'meta_keywords' => $validated['meta_keywords'] ?? null,
+                'og_image' => $validated['og_image'] ?? null,
             ]);
 
             $product = Product::create([
@@ -660,14 +676,16 @@ class VendorDashboardController extends Controller
                 'meta_title' => $autoSeo['meta_title'],
                 'meta_description' => $autoSeo['meta_description'],
                 'meta_keywords' => $autoSeo['meta_keywords'],
+                'og_image' => $autoSeo['og_image'],
                 'highlights' => $validated['highlights'] ?? null,
                 'specifications' => $validated['specifications'] ?? null,
                 'video_path' => $videoPath,
                 'video_title' => $validated['video_title'] ?? null,
                 'regular_price' => $validated['regular_price'],
                 'sale_price' => $validated['sale_price'] ?? null,
-                'prepaid_discount_percent' => array_key_exists('prepaid_discount_percent', $validated) && $validated['prepaid_discount_percent'] !== null
-                    ? (float) $validated['prepaid_discount_percent']
+                'prepaid_discount_percent' => null,
+                'prepaid_discount_amount' => isset($validated['prepaid_discount_amount']) && (float) $validated['prepaid_discount_amount'] > 0
+                    ? round((float) $validated['prepaid_discount_amount'], 2)
                     : null,
                 'stock_quantity' => $validated['stock_quantity'],
                 'weight_grams' => $validated['weight_grams'] ?? null,
@@ -764,6 +782,7 @@ class VendorDashboardController extends Controller
             'meta_title' => ['nullable', 'string', 'max:180'],
             'meta_description' => ['nullable', 'string', 'max:320'],
             'meta_keywords' => ['nullable', 'string', 'max:255'],
+            'og_image' => ['nullable', 'string', 'max:500'],
             'highlights' => ['nullable', 'array'],
             'specifications' => ['nullable', 'array'],
             'video' => ['nullable', 'file', 'mimes:mp4,webm,mov', 'max:25600'],
@@ -771,6 +790,7 @@ class VendorDashboardController extends Controller
             'regular_price' => ['sometimes', 'numeric', 'min:1'],
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'prepaid_discount_percent' => ['nullable', 'numeric', 'min:0', 'max:90'],
+            'prepaid_discount_amount' => ['nullable', 'numeric', 'min:0'],
             'stock_quantity' => ['sometimes', 'integer', 'min:0'],
             'weight_grams' => ['nullable', 'numeric', 'min:0', 'max:' . $maxWeightGrams],
             'length_cm' => ['nullable', 'numeric', 'min:0', 'max:500'],
@@ -805,6 +825,17 @@ class VendorDashboardController extends Controller
             if ($saleErr !== null) {
                 return response()->json(['message' => $saleErr], 422);
             }
+        }
+
+        $effectiveBase = ($effectiveSale !== null && $effectiveSale > 0) ? $effectiveSale : $effectiveRegular;
+        $nextPrepaidAmt = array_key_exists('prepaid_discount_amount', $validated)
+            ? ($validated['prepaid_discount_amount'] !== null ? round((float) $validated['prepaid_discount_amount'], 2) : 0.0)
+            : (float) ($product->prepaid_discount_amount ?? 0);
+        if ($nextPrepaidAmt > 0 && $nextPrepaidAmt >= $effectiveBase) {
+            return response()->json(['message' => 'Online payment fixed discount (₹) must be less than the product selling price.'], 422);
+        }
+        if (array_key_exists('prepaid_discount_amount', $validated)) {
+            $validated['prepaid_discount_amount'] = $nextPrepaidAmt > 0 ? $nextPrepaidAmt : null;
         }
 
         if (! empty($validated['variants'])) {
@@ -853,17 +884,21 @@ class VendorDashboardController extends Controller
             : $product->category;
         $autoSeo = SeoService::buildProductSeoMetadata([
             'name' => $validated['name'] ?? $product->name,
+            'slug' => $product->slug,
             'short_description' => $validated['short_description'] ?? $product->short_description,
             'description' => $validated['description'] ?? $product->description,
             'brand_name' => $validated['brand_name'] ?? $product->brand_name,
             'category_name' => $effectiveCat?->name,
+            'city' => $product->shop?->city ?? $vendor->shop?->city,
             'meta_title' => array_key_exists('meta_title', $validated) ? $validated['meta_title'] : $product->meta_title,
             'meta_description' => array_key_exists('meta_description', $validated) ? $validated['meta_description'] : $product->meta_description,
             'meta_keywords' => array_key_exists('meta_keywords', $validated) ? $validated['meta_keywords'] : $product->meta_keywords,
+            'og_image' => array_key_exists('og_image', $validated) ? $validated['og_image'] : $product->getRawOriginal('og_image'),
         ]);
         $validated['meta_title'] = $autoSeo['meta_title'];
         $validated['meta_description'] = $autoSeo['meta_description'];
         $validated['meta_keywords'] = $autoSeo['meta_keywords'];
+        $validated['og_image'] = $autoSeo['og_image'];
 
         $product->update($validated);
 
@@ -1059,19 +1094,19 @@ class VendorDashboardController extends Controller
         $catSlug = $cat?->slug ?: 'category';
 
         $headers = [
-            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_percent',
+            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_amount',
             'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'hsn_code',
             'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'shipping_info',
             'short_description', 'highlights', 'image_url', 'additional_image_urls',
         ];
         $rows = [
             [
-                'CLIENT-SKU-01', '4mm Cotton Macrame Plant Hanger', 'RIYANSH LIVING', 899, 699, 5,
+                'CLIENT-SKU-01', '4mm Cotton Macrame Plant Hanger', 'RIYANSH LIVING', 899, 699, 0,
                 20, 350, 25, 18, 8, '5609', 2, 'yes', 'Standard bubble wrap parcel', 'Ships across India',
                 "Handcrafted 4mm cotton cord hanger for {$catName}", '100% Pure 4mm Cotton|Handmade in India', '', '',
             ],
             [
-                'CLIENT-SKU-02', 'Sheesham Wood Pen & Desk Stand', 'RIYANSH LIVING', 699, 549, 10,
+                'CLIENT-SKU-02', 'Sheesham Wood Pen & Desk Stand', 'RIYANSH LIVING', 699, 549, 25,
                 30, 420, 22, 14, 10, '4420', 3, 'yes', 'Rigid box with foam & corner protection', 'Ships across India',
                 "Seasoned wooden organizer for {$catName}", 'Solid Sheesham Wood|Smooth Matte Finish', '', '',
             ],
@@ -1137,7 +1172,7 @@ class VendorDashboardController extends Controller
         $brandName = $vendor->shop->name ?? 'RIYANSH LIVING';
 
         $headers = [
-            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_percent',
+            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_amount',
             'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'hsn_code',
             'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'shipping_info',
             'short_description', 'highlights', 'image_url', 'additional_image_urls',
@@ -1145,7 +1180,7 @@ class VendorDashboardController extends Controller
         $rows = [];
         foreach ($resolvedUrls as $imgUrl) {
             $rows[] = [
-                '', '', $brandName, '', '', 5, 10, 500, 25, 20, 12, '4420', 3, 'yes', '',
+                '', '', $brandName, '', '', 0, 10, 500, 25, 20, 12, '4420', 3, 'yes', '',
                 'Ships across India', '', '', $imgUrl, '',
             ];
         }
@@ -1186,6 +1221,7 @@ class VendorDashboardController extends Controller
             'items.*.regular_price' => ['nullable'],
             'items.*.sale_price' => ['nullable'],
             'items.*.prepaid_discount_percent' => ['nullable'],
+            'items.*.prepaid_discount_amount' => ['nullable'],
             'items.*.stock_quantity' => ['nullable'],
             'items.*.weight_grams' => ['nullable'],
             'items.*.length_cm' => ['nullable'],
@@ -1205,7 +1241,7 @@ class VendorDashboardController extends Controller
         ]);
 
         $canonicalCols = [
-            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_percent',
+            'client_sku', 'name', 'brand_name', 'regular_price', 'sale_price', 'prepaid_discount_amount',
             'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'hsn_code',
             'estimated_dispatch_days', 'courier_enabled', 'courier_note', 'shipping_info',
             'short_description', 'highlights', 'image_url', 'additional_image_urls',
@@ -1325,15 +1361,19 @@ class VendorDashboardController extends Controller
 
                 $cat = $category;
                 $rowBrand = ! empty($row['brand_name']) ? trim((string) $row['brand_name']) : $vendor->shop->name;
+                $rowSlug = Str::slug((string) $row['name']) . '-' . Str::lower(Str::random(5));
                 $autoSeo = SeoService::buildProductSeoMetadata([
                     'name' => trim((string) $row['name']),
+                    'slug' => $rowSlug,
                     'short_description' => $row['short_description'] ?? null,
                     'description' => $row['description'] ?? ($row['short_description'] ?? null),
                     'brand_name' => $rowBrand,
                     'category_name' => $cat?->name,
+                    'city' => $vendor->shop->city,
                     'meta_title' => $row['meta_title'] ?? null,
                     'meta_description' => $row['meta_description'] ?? null,
                     'meta_keywords' => $row['meta_keywords'] ?? null,
+                    'og_image' => $row['og_image'] ?? null,
                 ]);
 
                 $clientSku = trim((string) ($row['client_sku'] ?? $row['sku'] ?? ''));
@@ -1344,7 +1384,7 @@ class VendorDashboardController extends Controller
                     'category_id' => $validated['category_id'],
                     'name' => trim((string) $row['name']),
                     'brand_name' => $rowBrand,
-                    'slug' => Str::slug((string) $row['name']) . '-' . Str::lower(Str::random(5)),
+                    'slug' => $rowSlug,
                     'sku' => $this->generateUniqueWebsiteSku($vendor->id),
                     'client_sku' => $clientSku !== '' ? $clientSku : null,
                     'short_description' => $this->sanitizeRichHtml($row['short_description'] ?? null),
@@ -1352,11 +1392,13 @@ class VendorDashboardController extends Controller
                     'meta_title' => $autoSeo['meta_title'],
                     'meta_description' => $autoSeo['meta_description'],
                     'meta_keywords' => $autoSeo['meta_keywords'],
+                    'og_image' => $autoSeo['og_image'],
                     'highlights' => $highlights,
                     'regular_price' => (float) $row['regular_price'],
                     'sale_price' => isset($row['sale_price']) && $row['sale_price'] !== '' ? (float) $row['sale_price'] : null,
-                    'prepaid_discount_percent' => isset($row['prepaid_discount_percent']) && $row['prepaid_discount_percent'] !== ''
-                        ? max(0.0, min(90.0, (float) $row['prepaid_discount_percent']))
+                    'prepaid_discount_percent' => null,
+                    'prepaid_discount_amount' => isset($row['prepaid_discount_amount']) && $row['prepaid_discount_amount'] !== '' && (float) $row['prepaid_discount_amount'] > 0
+                        ? round((float) $row['prepaid_discount_amount'], 2)
                         : null,
                     'stock_quantity' => (int) ($row['stock_quantity'] ?? 10),
                     'weight_grams' => isset($row['weight_grams']) && $row['weight_grams'] !== '' ? (float) $row['weight_grams'] : null,
@@ -1457,26 +1499,26 @@ class VendorDashboardController extends Controller
 
     protected function validateWebsiteSaleWithinMrp(float $regularPrice, ?float $salePrice, ?float $customPlatformPrice = null): ?string
     {
-        if ($salePrice === null || $salePrice <= 0) {
-            return null;
-        }
-
-        if ($salePrice >= $regularPrice) {
+        if ($salePrice !== null && $salePrice > 0 && $salePrice >= $regularPrice) {
             return 'Sale price must be strictly less than Regular MRP.';
         }
 
+        $platformSale = ($salePrice !== null && $salePrice > 0) ? $salePrice : $regularPrice;
+        if ($platformSale <= 0) {
+            return null;
+        }
+
         if ($customPlatformPrice !== null) {
-            $addon = round(max(0.0, $customPlatformPrice), 2);
+            $deduction = round(max(0.0, $customPlatformPrice), 2);
         } else {
             $rule = PlatformSetting::websitePricingRule();
             $pct = (float) ($rule['percent'] ?? 0.0) + (float) ($rule['commission_percent'] ?? 0.0);
             $flat = (float) ($rule['flat'] ?? 0.0) + (float) ($rule['shipping_included_amount'] ?? 0.0);
-            $addon = round(max(0.0, ($salePrice * ($pct / 100)) + $flat), 2);
+            $deduction = round(max(0.0, ($platformSale * ($pct / 100)) + $flat), 2);
         }
 
-        $websiteSale = round($salePrice + $addon, 2);
-        if ($websiteSale > $regularPrice) {
-            return "Selling price (₹{$salePrice}) + Shipping & Admin Commission (₹{$addon}) = ₹{$websiteSale} exceeds Regular MRP (₹{$regularPrice}). New sale price cannot be more than MRP.";
+        if ($deduction >= $platformSale) {
+            return "Platform Sale Price (₹{$platformSale}) must be greater than Shipping & Admin Commission deductions (₹{$deduction}) so Bank Transfer Amount is positive.";
         }
 
         return null;
@@ -2233,9 +2275,16 @@ class VendorDashboardController extends Controller
                 }
             }
 
-            $prepaidRaw = trim((string) ($row['prepaid_discount_percent'] ?? ''));
-            if ($prepaidRaw !== '' && (! is_numeric($prepaidRaw) || (float) $prepaidRaw < 0 || (float) $prepaidRaw > 90)) {
-                $addCellError('prepaid_discount_percent', 'Prepaid discount % must be between 0 and 90');
+            $prepaidAmtRaw = trim((string) ($row['prepaid_discount_amount'] ?? ''));
+            if ($prepaidAmtRaw !== '') {
+                if (! is_numeric($prepaidAmtRaw) || (float) $prepaidAmtRaw < 0) {
+                    $addCellError('prepaid_discount_amount', 'Prepaid discount amount (₹) cannot be negative');
+                } elseif ($regPrice >= 1) {
+                    $effPrice = ($saleRaw !== '' && is_numeric($saleRaw) && (float) $saleRaw > 0) ? (float) $saleRaw : $regPrice;
+                    if ((float) $prepaidAmtRaw >= $effPrice) {
+                        $addCellError('prepaid_discount_amount', 'Prepaid discount amount (₹) must be less than selling price');
+                    }
+                }
             }
 
             $stockRaw = trim((string) ($row['stock_quantity'] ?? ''));
@@ -2348,7 +2397,7 @@ class VendorDashboardController extends Controller
             $cells = [];
             foreach ($sourceColumns as $col) {
                 $val = $data[$col] ?? '';
-                $cells[] = is_numeric($val) && in_array($col, ['regular_price', 'sale_price', 'prepaid_discount_percent', 'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'estimated_dispatch_days'], true)
+                $cells[] = is_numeric($val) && in_array($col, ['regular_price', 'sale_price', 'prepaid_discount_amount', 'prepaid_discount_percent', 'stock_quantity', 'weight_grams', 'length_cm', 'breadth_cm', 'height_cm', 'estimated_dispatch_days'], true)
                     ? (float) $val
                     : trim((string) $val);
             }

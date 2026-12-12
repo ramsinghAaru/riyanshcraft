@@ -115,11 +115,11 @@ class _CmsPageScreenState extends State<CmsPageScreen> {
                   if (_roleFilter == 'all' || _roleFilter == 'customer')
                     _processCard(
                       title: 'Customer Registration & Buying',
-                      badge: 'FREE ₹0 CHECKOUT SHIPPING • ₹${platform.referralBonusAmount.toStringAsFixed(0)} REFERRAL',
+                      badge: 'FREE ₹0 CHECKOUT SHIPPING • 7-DAY RETURNS',
                       steps: [
-                        '1. Register (/register/customer) with 18+ DOB, mobile, optional PIN & Referral Code (instant ₹${platform.referralBonusAmount.toStringAsFixed(0)} Store Wallet credit).',
+                        '1. Register (/register/customer) with 18+ DOB, mobile, email & password + 6-digit Email OTP verification.',
                         '2. Browse crafts priced cleanly ≤ Regular MRP with built-in shipping & commission (Free ₹0.00 checkout shipping).',
-                        '3. Checkout via encrypted UPI/Card/NetBanking (${platform.onlinePaymentDiscountPercent.toStringAsFixed(0)}% online prepaid discount) or COD + Store Wallet.',
+                        '3. Checkout via encrypted UPI/Card/NetBanking or COD + Store Wallet.',
                         '4. Track 6 dispatch steps live & request 7-day replacements anytime.',
                       ],
                       ctaLabel: 'Customer Sign Up →',
@@ -132,8 +132,8 @@ class _CmsPageScreenState extends State<CmsPageScreen> {
                       badge: '₹0 SUBSCRIPTION • MAX ${platform.maxVendorProductWeightKg.toStringAsFixed(0)} KG • ₹${platform.returnFixedPayoutDeduction.toStringAsFixed(0)} RETURN',
                       steps: [
                         '1. Submit Studio Details, 18+ DOB, Workshop PIN & KYC proof (PAN / GST / Aadhaar) at Vendor Sign Up.',
-                        '2. Instant registration (no email OTP required); Super Admin approves KYC free of monthly fees.',
-                        '3. Upload crafts up to ${platform.maxVendorProductWeightKg.toStringAsFixed(0)} kg. Enter MRP & Selling Price (Website Sale Price = Selling Price + ₹${platform.standardShippingFee.toStringAsFixed(0)} Shipping + Commission ≤ MRP); you view Selling Price & net Bank Transfer Amount.',
+                        '2. Verify your Business Email via 6-digit OTP; Super Admin approves KYC free of monthly fees.',
+                        '3. Upload crafts up to ${platform.maxVendorProductWeightKg.toStringAsFixed(0)} kg. Enter MRP & Platform Sale Price (< MRP); Commission & ₹${platform.standardShippingFee.toStringAsFixed(0)} Shipping are deducted to compute your net Bank Transfer Amount.',
                         '4. Mark Ready to Pick & print 4×6 labels; post-dispatch customer returns deduct fixed ₹${platform.returnFixedPayoutDeduction.toStringAsFixed(0)}.',
                       ],
                       ctaLabel: 'Vendor Sign Up →',

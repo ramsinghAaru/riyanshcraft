@@ -26,7 +26,7 @@ const VENDOR_CATEGORIES = [
 const CUSTOMER_CATEGORIES = [
     'Order & Delivery Tracking',
     'Returns & 7-Day Replacements',
-    'Store Wallet & Referral Bonus',
+    'Store Wallet & Refunds',
     'Online Payment & GST Invoices',
     'Account & Privacy (DPDP)',
     'General',
@@ -57,8 +57,8 @@ const CUSTOMER_GUIDES = [
         a: 'Open "Order History & Tracking" in My Account (/account) or /track-order to view 6 live milestones per workshop sub-order, download Tax Invoices, or request a 7-day replacement with refund to source or instant Store Wallet credit.',
     },
     {
-        q: 'How do Store Wallet & Referral rewards work?',
-        a: 'Invite friends using your referral code on /register/customer — both receive ₹100 instant Store Wallet credit usable directly on future orders alongside coupons and prepaid online discounts.',
+        q: 'How does Store Wallet work?',
+        a: 'Eligible return refunds can be credited directly to your Store Wallet and redeemed instantly during checkout alongside coupons and vendor online discounts.',
     },
 ];
 

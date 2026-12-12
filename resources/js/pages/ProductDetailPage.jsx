@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import api, { formatINR, getWebsitePrices } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import PngIcon from '../components/PngIcon';
+import QuantityStepper from '../components/QuantityStepper';
 import ProductVideoClip from '../components/ProductVideoClip';
 import SocialShareBar from '../components/SocialShareBar';
 import ProductCard from '../components/ProductCard';
@@ -87,13 +89,14 @@ export default function ProductDetailPage() {
                 setErrorState(null);
                 if (p) {
                     const pImg = p.images?.[0]?.image_path || p.category?.image_path;
+                    const pOgImg = p.og_image || `/og/render.png?type=product&slug=${encodeURIComponent(p.slug)}`;
                     const { websiteSale: pPrice } = getWebsitePrices(p);
                     applySeoMeta({
                         title: p.meta_title || `${p.name} — ${p.brand_name || 'RIYANSH LIVING'}`,
                         description: stripHtmlTags(p.meta_description || p.short_description || p.description),
-                        keywords: p.meta_keywords || `${p.name}, ${p.category?.name || ''}, handmade India craft`,
+                        keywords: p.meta_keywords || `${p.name}, ${p.category?.name || ''}, handmade India craft, Riyansh Living`,
                         canonicalPath: `/products/${p.slug}`,
-                        image: pImg,
+                        image: pOgImg,
                         type: 'product',
                         priceAmount: pPrice.toFixed(2),
                         jsonLd: {
@@ -152,17 +155,12 @@ export default function ProductDetailPage() {
     const { hasSale, websiteSale: basePrice, websiteMrp, discountPct, activeEvent } = getWebsitePrices(product);
     const activeVariantObj = product.variants?.find((v) => v.id === selectedVariant);
     const finalPrice = basePrice + Number(activeVariantObj?.price_adjustment || 0);
-    const onlineDiscountPct = Math.max(
+    const fixedOnlineSaveRaw = Math.max(
         0,
-        Math.min(
-            90,
-            Number(product.effective_prepaid_discount_percent ?? product.prepaid_discount_percent ?? platform?.online_payment_discount_percent ?? 5)
-        )
+        Number(product.effective_prepaid_discount_amount ?? product.prepaid_discount_amount ?? 0)
     );
-    const onlineDiscountMax = Math.max(0, Number(platform?.online_payment_discount_max ?? 500));
-    const rawOnlineSave = Math.round(finalPrice * (onlineDiscountPct / 100) * 100) / 100;
-    const onlineSave = onlineDiscountPct > 0
-        ? Math.min(finalPrice, onlineDiscountMax > 0 ? Math.min(rawOnlineSave, onlineDiscountMax) : rawOnlineSave)
+    const onlineSave = fixedOnlineSaveRaw > 0
+        ? Math.min(Math.max(0, finalPrice - 1), Math.round(fixedOnlineSaveRaw * 100) / 100)
         : 0;
     const onlineNetPrice = Math.max(1, Math.round((finalPrice - onlineSave) * 100) / 100);
 
@@ -504,16 +502,16 @@ export default function ProductDetailPage() {
                     <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#1B1C1C] leading-tight">{product.name}</h1>
 
                     <div className="flex flex-wrap items-center gap-3 text-sm">
-                        <span className="inline-flex items-center gap-1 bg-[#10271D] text-white px-2.5 py-0.5 rounded text-xs font-bold">
+                        <span className="inline-flex items-center gap-1.5 bg-[#10271D] text-white px-2.5 py-0.5 rounded text-xs font-bold">
                             {Number(product.rating_avg || 0).toFixed(1)}
-                            <Star className="w-3 h-3 fill-white" />
+                            <PngIcon name="star" size={14} />
                         </span>
                         <span className="text-xs text-[#424844]">{product.rating_count} Verified Ratings</span>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#F6F3F2] border border-[#E9DFD0] px-2.5 py-0.5 text-xs font-semibold text-[#10271D]">
-                            <Eye className="w-3.5 h-3.5" /> {Number(product.views_count || 0)} Views
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F6F3F2] border border-[#E9DFD0] px-2.5 py-0.5 text-xs font-semibold text-[#10271D]">
+                            <PngIcon name="view" size={14} /> {Number(product.views_count || 0)} Views
                         </span>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF0EE] border border-[#BA1A1A]/20 px-2.5 py-0.5 text-xs font-semibold text-[#BA1A1A]">
-                            <Heart className="w-3.5 h-3.5 fill-[#BA1A1A]/20" /> {Number(product.likes_count || 0)} Likes
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF0EE] border border-[#BA1A1A]/20 px-2.5 py-0.5 text-xs font-semibold text-[#BA1A1A]">
+                            <PngIcon name={wishlistIds.includes(product.id) ? 'wishlist-active' : 'like'} size={14} /> {Number(product.likes_count || 0)} Likes
                         </span>
                         <span className={`text-xs font-semibold ${isUnavailable ? 'text-[#BA1A1A]' : 'text-[#10271D]'}`}>
                             {isUnavailable ? 'Out of Stock' : `In Stock (${product.stock_quantity} available)`}
@@ -545,7 +543,7 @@ export default function ProductDetailPage() {
                         </div>
                         {!isUnavailable && onlineSave > 0 && (
                             <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 rounded bg-[#CEE9D9]/60 border border-[#10271D]/15 px-3 py-1.5 text-xs font-medium text-[#10271D]">
-                                <span>Pay Online Only &amp; Save {onlineDiscountPct}%:</span>
+                                <span>Pay Online Only &amp; Save {formatINR(onlineSave)}:</span>
                                 <strong>{formatINR(onlineNetPrice)}</strong>
                                 <span className="text-[#424844]">(Save {formatINR(onlineSave)} on UPI / Cards)</span>
                             </div>
@@ -611,20 +609,18 @@ export default function ProductDetailPage() {
                         </div>
                     ) : (
                         <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 pt-1">
-                            <input
-                                type="number"
-                                min={1}
-                                max={Math.max(1, product.stock_quantity)}
+                            <QuantityStepper
                                 value={qty}
-                                onChange={(e) => setQty(Math.max(1, Number(e.target.value)))}
-                                className="w-16 sm:w-20 rounded border border-[#E9DFD0] bg-white px-3 py-3 text-center text-sm font-semibold"
+                                min={1}
+                                max={Math.max(1, Number(product.stock_quantity || 1))}
+                                onChange={(next) => setQty(next)}
                             />
                             <button
                                 type="button"
                                 onClick={handleAddToCart}
                                 className="flex-1 inline-flex items-center justify-center gap-2 rounded bg-[#10271D] text-white py-3.5 px-5 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#263D32] transition"
                             >
-                                <ShoppingBag className="w-4 h-4" />
+                                <PngIcon name="bag" size={16} />
                                 <span>Add to Cart</span>
                             </button>
                             <button
@@ -632,7 +628,7 @@ export default function ProductDetailPage() {
                                 onClick={handleBuyNow}
                                 className="flex-1 inline-flex items-center justify-center gap-2 rounded bg-[#765438] text-white py-3.5 px-5 text-xs font-semibold uppercase tracking-[0.08em] hover:bg-[#5F4026] transition"
                             >
-                                <Zap className="w-4 h-4" />
+                                <PngIcon name="buy" size={16} />
                                 <span>Buy Now</span>
                             </button>
                             <button
@@ -640,13 +636,13 @@ export default function ProductDetailPage() {
                                 onClick={handleWishlistToggle}
                                 title={wishlistIds.includes(product.id) ? 'Saved in Wishlist' : 'Save to Wishlist'}
                                 aria-label="Save to Wishlist"
-                                className={`p-3.5 rounded border transition ${
+                                className={`p-3 rounded border transition ${
                                     wishlistIds.includes(product.id)
                                         ? 'border-[#BA1A1A]/30 bg-[#FFF0EE] text-[#BA1A1A]'
                                         : 'border-[#E9DFD0] bg-white text-[#765438] hover:border-[#10271D] hover:text-[#10271D]'
                                 }`}
                             >
-                                <Heart className={`w-4 h-4 ${wishlistIds.includes(product.id) ? 'fill-[#BA1A1A]' : ''}`} />
+                                <PngIcon name={wishlistIds.includes(product.id) ? 'wishlist-active' : 'wishlist'} size={20} />
                             </button>
                         </div>
                     )}

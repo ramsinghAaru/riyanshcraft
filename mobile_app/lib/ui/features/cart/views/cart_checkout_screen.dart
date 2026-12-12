@@ -7,7 +7,11 @@ import '../../../../domain/models/commerce_models.dart';
 import '../../../core/app_state.dart';
 import '../../../core/theme.dart';
 import '../../../core/widgets/brand_app_bar.dart';
+import '../../../core/widgets/address_lines_fields.dart';
+import '../../../core/widgets/india_state_city_fields.dart';
+import '../../../core/widgets/quantity_stepper.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../../core/widgets/theme_png_icon.dart';
 import '../../account/views/invoice_sheet.dart';
 import '../view_models/cart_view_model.dart';
 
@@ -46,47 +50,73 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final lineCtrl = TextEditingController();
-    final cityCtrl = TextEditingController();
-    final stateCtrl = TextEditingController();
+    final line2Ctrl = TextEditingController();
+    String cityValue = '';
+    String stateValue = '';
     final pinCtrl = TextEditingController();
 
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Delivery Address'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Recipient Name *')),
-              const SizedBox(height: 8),
-              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: '10-digit Mobile *')),
-              const SizedBox(height: 8),
-              TextField(controller: lineCtrl, decoration: const InputDecoration(labelText: 'Street / House No *')),
-              const SizedBox(height: 8),
-              TextField(controller: cityCtrl, decoration: const InputDecoration(labelText: 'City *')),
-              const SizedBox(height: 8),
-              TextField(controller: stateCtrl, decoration: const InputDecoration(labelText: 'State *')),
-              const SizedBox(height: 8),
-              TextField(controller: pinCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: '6-digit PIN Code *')),
-            ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          title: const Text('Add Delivery Address'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Recipient Name *')),
+                const SizedBox(height: 8),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: '10-digit Mobile *')),
+                const SizedBox(height: 8),
+                AddressLinesFields(
+                  line1Controller: lineCtrl,
+                  line2Controller: line2Ctrl,
+                  requiredLine1: true,
+                ),
+                const SizedBox(height: 8),
+                IndiaStateCityFields(
+                  requiredFields: true,
+                  stateValue: stateValue,
+                  cityValue: cityValue,
+                  onStateChanged: (st) => setModalState(() => stateValue = st),
+                  onCityChanged: (c) => setModalState(() => cityValue = c),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: pinCtrl, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: '6-digit PIN Code *', counterText: '')),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                if (lineCtrl.text.trim().isEmpty) {
+                  showAppSnack(context, 'Please enter Address Line 1.', isError: true);
+                  return;
+                }
+                if (stateValue.trim().isEmpty || cityValue.trim().isEmpty) {
+                  showAppSnack(context, 'Please select an Indian State and City.', isError: true);
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Save Address'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save Address')),
-        ],
       ),
     );
 
     if (saved == true && mounted) {
       try {
+        final normAddr = AddressLinesFields.normalize(lineCtrl.text, line2Ctrl.text);
         await _vm!.addAddress(
           recipientName: nameCtrl.text,
           phone: phoneCtrl.text,
-          addressLine1: lineCtrl.text,
-          city: cityCtrl.text,
-          state: stateCtrl.text,
+          addressLine1: normAddr.line1,
+          addressLine2: normAddr.line2,
+          city: cityValue,
+          state: stateValue,
           pincode: pinCtrl.text,
         );
         if (mounted) showAppSnack(context, 'Delivery address saved.');
@@ -121,12 +151,28 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
           environment: cfEnv,
         );
         final orderId = (order?['id'] as num?)?.toInt();
+        final resolvedCfId = verifiedCfOrderId.isNotEmpty ? verifiedCfOrderId : cfOrderId;
         if (orderId != null) {
-          final verified = await _vm!.verifyOrderPayment(
-            orderId: orderId,
-            cashfreeOrderId: verifiedCfOrderId.isNotEmpty ? verifiedCfOrderId : cfOrderId,
-          );
-          order = (verified['order'] as Map<String, dynamic>?) ?? order;
+          Map<String, dynamic>? verified;
+          Object? lastErr;
+          for (var attempt = 0; attempt < 4; attempt++) {
+            try {
+              verified = await _vm!.verifyOrderPayment(
+                orderId: orderId,
+                cashfreeOrderId: resolvedCfId,
+              );
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (attempt < 3) {
+                await Future<void>.delayed(const Duration(milliseconds: 1500));
+              }
+            }
+          }
+          if (verified == null && lastErr != null) {
+            throw lastErr;
+          }
+          order = (verified?['order'] as Map<String, dynamic>?) ?? order;
         }
       }
 
@@ -158,7 +204,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.shopping_bag_outlined, size: 52, color: RiyanshTheme.terracotta),
+                const ThemePngIcon('bag', size: 52, radius: 14),
                 const SizedBox(height: 12),
                 const Text(
                   'Sign in to manage your bag & checkout',
@@ -364,7 +410,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.shopping_bag_outlined, size: 52, color: RiyanshTheme.textMuted),
+                    const ThemePngIcon('bag', size: 52, radius: 14),
                     const SizedBox(height: 10),
                     const Text('Your Atelier Bag is Empty', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 12),
@@ -378,9 +424,21 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
             );
           }
 
-          final onlineSavings = vm.paymentMethod == 'cashfree'
-              ? (cart.subtotal * (appState.platform.onlinePaymentDiscountPercent / 100))
+          double rawOnlineDiscount = 0.0;
+          for (final item in cart.items) {
+            final disc = item.product?.resolvedOnlineDiscountForPrice(item.unitPrice) ?? 0.0;
+            if (disc > 0) {
+              final maxItemDisc = (item.lineTotal - item.quantity).clamp(0.0, item.lineTotal);
+              final itemTotalDisc = (disc * item.quantity).clamp(0.0, maxItemDisc);
+              rawOnlineDiscount += itemTotalDisc;
+            }
+          }
+          final maxCap = appState.platform.onlinePaymentDiscountMax;
+          final potentialOnlineSavings = rawOnlineDiscount > 0
+              ? (maxCap > 0 && rawOnlineDiscount > maxCap ? maxCap : rawOnlineDiscount)
+                  .clamp(0.0, cart.subtotal)
               : 0.0;
+          final onlineSavings = vm.paymentMethod == 'cashfree' ? potentialOnlineSavings : 0.0;
           final netEstimate = (cart.subtotal - onlineSavings).clamp(0.0, double.infinity);
 
           return RefreshIndicator(
@@ -483,38 +541,51 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                   '${RiyanshTheme.formatInr(item.unitPrice)} × ${item.quantity} = ${RiyanshTheme.formatInr(item.lineTotal)}',
                                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: RiyanshTheme.forestGreen),
                                 ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    QuantityStepper(
+                                      compact: true,
+                                      quantity: item.quantity,
+                                      min: 1,
+                                      max: (prod?.stockQuantity ?? 0) > 0 ? prod!.stockQuantity : 99,
+                                      onDecrement: item.quantity > 1
+                                          ? () async {
+                                              final updated = await appState.customerRepo.updateCartItem(
+                                                cartItemId: item.id,
+                                                quantity: item.quantity - 1,
+                                              );
+                                              appState.setCart(updated);
+                                            }
+                                          : null,
+                                      onIncrement: (prod?.stockQuantity ?? 99) > item.quantity
+                                          ? () async {
+                                              try {
+                                                final updated = await appState.customerRepo.updateCartItem(
+                                                  cartItemId: item.id,
+                                                  quantity: item.quantity + 1,
+                                                );
+                                                appState.setCart(updated);
+                                              } catch (e) {
+                                                if (context.mounted) showAppSnack(context, e.toString(), isError: true);
+                                              }
+                                            }
+                                          : null,
+                                    ),
+                                    const Spacer(),
+                                    IconButton(
+                                      tooltip: 'Remove item',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () async {
+                                        final updated = await appState.customerRepo.removeCartItem(item.id);
+                                        appState.setCart(updated);
+                                      },
+                                      icon: const ThemePngIcon('trash', size: 22, radius: 6),
+                                    ),
+                                  ],
+                                ),
                               ],
                             ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.remove_circle_outline),
-                            onPressed: () async {
-                              if (item.quantity <= 1) {
-                                final updated = await appState.customerRepo.removeCartItem(item.id);
-                                appState.setCart(updated);
-                              } else {
-                                final updated = await appState.customerRepo.updateCartItem(
-                                  cartItemId: item.id,
-                                  quantity: item.quantity - 1,
-                                );
-                                appState.setCart(updated);
-                              }
-                            },
-                          ),
-                          Text('${item.quantity}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                          IconButton(
-                            icon: const Icon(Icons.add_circle_outline),
-                            onPressed: () async {
-                              try {
-                                final updated = await appState.customerRepo.updateCartItem(
-                                  cartItemId: item.id,
-                                  quantity: item.quantity + 1,
-                                );
-                                appState.setCart(updated);
-                              } catch (e) {
-                                if (context.mounted) showAppSnack(context, e.toString(), isError: true);
-                              }
-                            },
                           ),
                         ],
                       ),
@@ -553,7 +624,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                 if (v != null) vm.setSelectedAddress(v);
                               },
                               title: Text('${addr.recipientName} • ${addr.pincode}'),
-                              subtitle: Text('${addr.addressLine1}, ${addr.city}, ${addr.state}'),
+                              subtitle: Text(
+                                '${[addr.addressLine1, if (addr.addressLine2 != null && addr.addressLine2!.trim().isNotEmpty) addr.addressLine2!, addr.city, addr.state].join(', ')} - ${addr.pincode}',
+                              ),
                             );
                           }),
                       ],
@@ -579,8 +652,17 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                           },
                           title: const Text('Cashfree Online Payment (UPI / Cards / NetBanking)'),
                           subtitle: Text(
-                            'Save ${appState.platform.onlinePaymentDiscountPercent.toStringAsFixed(0)}% prepaid discount',
-                            style: const TextStyle(color: RiyanshTheme.forestGreen, fontWeight: FontWeight.w600),
+                            potentialOnlineSavings > 0
+                                ? 'Save ${RiyanshTheme.formatInr(potentialOnlineSavings)} prepaid discount'
+                                : 'UPI, Cards, NetBanking • Instant Confirmation',
+                            style: TextStyle(
+                              color: potentialOnlineSavings > 0
+                                  ? RiyanshTheme.forestGreen
+                                  : RiyanshTheme.textSecondary,
+                              fontWeight: potentialOnlineSavings > 0
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
                           ),
                         ),
                         RadioListTile<String>(

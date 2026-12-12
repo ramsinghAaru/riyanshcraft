@@ -57,8 +57,6 @@ function HowItWorksSection({ platform }) {
     const shippingFee = Number(platform?.standard_shipping_fee ?? 70);
     const maxWeightKg = Math.max(0.5, Number(platform?.max_vendor_product_weight_kg ?? 6));
     const returnDeduction = Number(platform?.return_fixed_payout_deduction ?? 157);
-    const onlineDiscount = Number(platform?.online_payment_discount_percent ?? 5);
-    const referralBonus = Number(platform?.referral_bonus_amount ?? 100);
     const includeShippingInPrice = platform?.include_shipping_in_website_price !== false;
 
     const showCustomer = focusRole === 'all' || focusRole === 'customer';
@@ -68,7 +66,7 @@ function HowItWorksSection({ platform }) {
         {
             step: '01',
             title: 'Customer Sign Up (/register/customer)',
-            desc: `Enter Full Name, Email, 10-digit Mobile, and 18+ Date of Birth. Optionally add your delivery address/PIN and a friend's Referral Code to get ${formatINR(referralBonus)} Store Wallet credit, then accept Terms & DPDP Policy.`,
+            desc: 'Enter Full Name, Email, 10-digit Mobile, 18+ Date of Birth, and password (plus optional delivery state, city & PIN).',
         },
         {
             step: '02',
@@ -80,7 +78,7 @@ function HowItWorksSection({ platform }) {
         {
             step: '03',
             title: 'Encrypted Checkout & Prepaid Savings',
-            desc: `Apply Store Wallet credit or coupons and pay securely via UPI, Cards, or NetBanking (${onlineDiscount > 0 ? `save ${onlineDiscount}% online prepaid discount` : 'instant confirmation'}) or choose COD.`,
+            desc: 'Apply Store Wallet credit or coupons and pay securely via UPI, Cards, or NetBanking (with vendor prepaid savings where offered) or choose COD.',
         },
         {
             step: '04',
@@ -97,13 +95,13 @@ function HowItWorksSection({ platform }) {
         },
         {
             step: '02',
-            title: 'Instant Account Creation (No Email OTP)',
-            desc: 'Your vendor account activates right away without any email OTP step while Super Admin reviews your KYC. Your storefront (/shop/<slug>) publishes with ₹0 monthly subscription fee.',
+            title: 'Email OTP Verification & KYC Review',
+            desc: 'Verify your business email via a 6-digit Email OTP right during signup while Super Admin reviews your KYC. Your storefront (/shop/<slug>) publishes with ₹0 monthly subscription fee.',
         },
         {
             step: '03',
-            title: `List Products (Max ${maxWeightKg} kg) & Auto Website Pricing`,
-            desc: `Upload single items or bulk CSV catalogs up to ${maxWeightKg} kg (${Math.round(maxWeightKg * 1000)} g) per item. Enter Regular MRP & Selling Price — Website Sale Price = Selling Price + Shipping (${formatINR(shippingFee)} base) + Commission (<= MRP). Your studio shows only Selling Price and net Bank Transfer Amount.`,
+            title: `List Products (Max ${maxWeightKg} kg) & Transparent Settlement`,
+            desc: `Upload single items or bulk CSV catalogs up to ${maxWeightKg} kg (${Math.round(maxWeightKg * 1000)} g) per item. Enter Regular MRP & Platform Sale Price (< MRP) — Commission & Shipping (${formatINR(shippingFee)} base) are deducted to compute your net Bank Transfer Amount.`,
         },
         {
             step: '04',
@@ -294,8 +292,9 @@ export default function CmsPage({ forcedSlug = null }) {
                 applySeoMeta({
                     title: data.page?.meta_title || data.page?.title || 'RIYANSH LIVING',
                     description: data.page?.meta_description || data.page?.subtitle || data.page?.content?.slice(0, 155),
+                    keywords: data.page?.meta_keywords || `${data.page?.title || ''}, handmade India crafts, Riyansh Living`,
                     canonicalPath: forcedSlug === 'how-it-works' ? '/how-it-works' : `/pages/${slug}`,
-                    image: data.page?.image_path,
+                    image: data.page?.og_image || `/og/render.png?type=page&slug=${encodeURIComponent(slug)}`,
                 });
             })
             .catch(() => {

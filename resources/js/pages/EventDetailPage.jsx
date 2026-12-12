@@ -24,7 +24,8 @@ export default function EventDetailPage() {
                     applySeoMeta({
                         title: `${data.event.title} (${data.event.discount_percent}% Off) — RIYANSH LIVING`,
                         description: stripHtmlTags(data.event.description || `${data.event.title} handmade artisan sale event`),
-                        image: data.event.banner_image || undefined,
+                        keywords: `${data.event.title}, handmade craft sale, Indian decor event, Riyansh Living`,
+                        image: `/og/render.png?type=event&slug=${encodeURIComponent(slug)}`,
                         canonicalPath: `/events/${slug}`,
                     });
                 }

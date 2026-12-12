@@ -11,6 +11,7 @@ import 'package:riyansh_living_app/domain/models/app_user.dart';
 import 'package:riyansh_living_app/ui/core/app_state.dart';
 import 'package:riyansh_living_app/ui/core/theme.dart';
 import 'package:riyansh_living_app/ui/core/widgets/product_card.dart';
+import 'package:riyansh_living_app/ui/core/widgets/theme_png_icon.dart';
 import 'package:riyansh_living_app/ui/features/account/views/account_screen.dart';
 import 'package:riyansh_living_app/ui/features/account/views/wishlist_screen.dart';
 import 'package:riyansh_living_app/ui/features/cart/views/cart_checkout_screen.dart';
@@ -379,11 +380,70 @@ AppState _createTestAppState(_FakeBackendState state, AppUser user) {
             'pending_orders_count': state.vendorOrderStatus == 'pending' ? 1 : 0,
             'total_sales': 1100,
             'return_deductions': 0,
+            'total_views': 24,
+            'total_likes': 5,
+            'total_reviews': 1,
+            'avg_rating': 5.0,
           },
+          'engagement_series': [
+            {'date': '2026-12-06', 'label': '06 Dec', 'views': 10, 'likes': 2, 'reviews': 0},
+            {'date': '2026-12-07', 'label': '07 Dec', 'views': 14, 'likes': 3, 'reviews': 1},
+          ],
           'recent_orders': [_vendorOrderJson(state.vendorOrderStatus)],
         }),
         200,
       );
+    }
+
+    if (path.endsWith('/vendor/analytics')) {
+      return http.Response(
+        jsonEncode({
+          'summary': {
+            'total_views': 24,
+            'product_views': 18,
+            'shop_views': 6,
+            'total_likes': 5,
+            'total_reviews': 1,
+            'avg_rating': 5.0,
+          },
+          'daily_series': [
+            {'date': '2026-12-06', 'label': '06 Dec', 'views': 10, 'likes': 2, 'reviews': 0},
+            {'date': '2026-12-07', 'label': '07 Dec', 'views': 14, 'likes': 3, 'reviews': 1},
+          ],
+          'top_products': [
+            {
+              'id': 10,
+              'name': 'Solid Sheesham Desk Stand',
+              'slug': 'sheesham-desk-stand',
+              'sku': 'RL-SH-10',
+              'regular_price': 1599,
+              'sale_price': 1199,
+              'website_sale_price': 1199,
+              'website_regular_price': 1599,
+              'views_count': 18,
+              'likes_count': 5,
+              'rating_avg': 5.0,
+              'rating_count': 1,
+            },
+          ],
+          'reviews': [
+            {
+              'id': 91,
+              'rating': 5,
+              'title': 'Heirloom Wood Finish',
+              'comment': 'Looks sturdy on my desk!',
+              'product_id': 10,
+              'product': {'id': 10, 'name': 'Solid Sheesham Desk Stand'},
+              'user': {'id': 1, 'name': 'Meera Kapoor'},
+            },
+          ],
+        }),
+        200,
+      );
+    }
+
+    if (path.contains('/marketplace/products/') && path.endsWith('/view') && req.method == 'POST') {
+      return http.Response(jsonEncode({'views_count': 19}), 200);
     }
 
     if (path.endsWith('/vendor/categories')) {
@@ -567,7 +627,7 @@ void main() {
     await tester.scrollUntilVisible(find.byType(ProductCard).first, 250, scrollable: homeScroll);
     final cardHeart = find.descendant(
       of: find.byType(ProductCard).first,
-      matching: find.byIcon(Icons.favorite_border_rounded),
+      matching: find.byWidgetPredicate((w) => w is ThemePngIcon && w.name == 'wishlist'),
     );
     await tester.ensureVisible(cardHeart);
     await tester.pumpAndSettle();
@@ -708,6 +768,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Solid Sheesham Desk Stand'), findsOneWidget);
 
+    // Switch to Graph & Reviews tab and verify Real-Time Chart & Review list render
+    await tester.ensureVisible(find.text('Graph & Reviews (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Graph & Reviews (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Live Views, Likes & Reviews'), findsOneWidget);
+    final vGraphScroll = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+    await tester.scrollUntilVisible(find.text('Heirloom Wood Finish'), 200, scrollable: vGraphScroll);
+    expect(find.text('Heirloom Wood Finish'), findsOneWidget);
+
     // Exercise Vendor Change Password & Delete Account in Vendor Studio
     final vendorScroll = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
     await tester.scrollUntilVisible(find.text('Change Password'), 250, scrollable: vendorScroll);
@@ -721,6 +791,9 @@ void main() {
     expect(state.passwordChanges, 1);
 
     await tester.scrollUntilVisible(find.text('Delete Account'), 250, scrollable: vendorScroll);
+    ScaffoldMessenger.of(tester.element(find.text('Delete Account'))).clearSnackBars();
+    await tester.ensureVisible(find.text('Delete Account'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Delete Account'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Confirm Current Password *'), 'VendorPass#99');

@@ -15,6 +15,8 @@ import AdminReturnsRtoPanel from '../components/operations/AdminReturnsRtoPanel'
 import AdminCategoriesPanel from '../components/AdminCategoriesPanel';
 import AdminReviewsPanel from '../components/AdminReviewsPanel';
 import EngagementAnalyticsChart from '../components/EngagementAnalyticsChart';
+import SellerOutreachHub from '../components/outreach/SellerOutreachHub';
+import AdminSocialLinksPanel from '../components/AdminSocialLinksPanel';
 
 const NAV_GROUPS = [
     {
@@ -22,7 +24,7 @@ const NAV_GROUPS = [
         items: [
             ['overview', 'Overview', '/images/icons/overview.png'],
             ['crm', 'CRM & Leads', '/images/icons/crm.png'],
-            ['support', 'Help Desk', '/images/icons/orders.png'],
+            ['support', 'Help Desk', '/images/icons/support.png'],
             ['page_builder', 'Page Builder', '/images/icons/cms.png'],
             ['cms', 'CMS & Pages', '/images/icons/cms.png'],
         ],
@@ -33,13 +35,14 @@ const NAV_GROUPS = [
             ['vendors', 'Vendors & KYC', '/images/icons/vendors.png'],
             ['shops', 'Shops', '/images/icons/shops.png'],
             ['products', 'Products Approval', '/images/icons/plans.png'],
-            ['reviews', 'Reviews & Engagement', '/images/icons/cms.png'],
+            ['reviews', 'Reviews & Engagement', '/images/icons/wishlist-active.png'],
             ['orders', 'Orders & Shipping', '/images/icons/orders.png'],
             ['returns', 'Returns & RTO Management', '/images/icons/orders.png'],
             ['categories', 'Categories', '/images/icons/categories.png'],
             ['coupons', 'Coupons', '/images/icons/coupons.png'],
             ['events', 'Events & Sale Campaigns', '/images/icons/cms.png'],
             ['social_marketing', 'Social Media & Gemini AI', '/images/icons/cms.png'],
+            ['seller_outreach', 'AI Seller Discovery & Email', '/images/icons/vendors.png'],
         ],
     },
     {
@@ -965,22 +968,21 @@ export default function AdminDashboard() {
                                     </div>
                                     {(() => {
                                         const mrpVal = Number(editingProd.regular_price || 0);
-                                        const baseVal = editingProd.sale_price && Number(editingProd.sale_price) > 0 && Number(editingProd.sale_price) < mrpVal
+                                        const saleVal = editingProd.sale_price && Number(editingProd.sale_price) > 0 && Number(editingProd.sale_price) < mrpVal
                                             ? Number(editingProd.sale_price)
                                             : mrpVal;
-                                        const addon = calcPlatformAddon(baseVal, platform, editingProd.platform_price);
-                                        const rawWebsiteSale = Math.round((baseVal + addon) * 100) / 100;
-                                        const finalWebsiteSale = mrpVal > 0 ? Math.min(mrpVal, rawWebsiteSale) : rawWebsiteSale;
+                                        const deduction = calcPlatformAddon(saleVal, platform, editingProd.platform_price);
+                                        const bankTransfer = Math.max(0, Math.round((saleVal - deduction) * 100) / 100);
                                         const freeCheckout = platform?.include_shipping_in_website_price !== false;
                                         const fixedRet = Number(platform?.return_fixed_payout_deduction ?? 157);
                                         return (
                                             <div className="sm:col-span-3 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                                                 <span className="font-semibold text-emerald-900">
-                                                    New Website Sale Price: <strong className="text-sm">{formatINR(finalWebsiteSale)}</strong> (MRP {formatINR(mrpVal)}){' '}
+                                                    Platform Sale Price: <strong className="text-sm">{formatINR(saleVal)}</strong> (MRP {formatINR(mrpVal)}){' '}
                                                     • {freeCheckout ? 'Free Shipping (₹0) Checkout' : `+ ${formatINR(platform?.standard_shipping_fee ?? 70)} Checkout Shipping`}
                                                 </span>
                                                 <span className="text-emerald-700">
-                                                    Seller Bank Transfer Base: {formatINR(baseVal)} + Shipping/Admin Fee: {formatINR(addon)} • Return Deduct: -{formatINR(fixedRet)}
+                                                    Less Shipping/Commission: -{formatINR(deduction)} • Est. Bank Transfer: <strong>{formatINR(bankTransfer)}</strong> • Return Deduct: -{formatINR(fixedRet)}
                                                 </span>
                                             </div>
                                         );
@@ -2111,6 +2113,19 @@ export default function AdminDashboard() {
                                         </div>
                                     );
                                 })()}
+
+                                <AdminSocialLinksPanel
+                                    settings={settings}
+                                    setSettings={setSettings}
+                                    onQuickSave={async () => {
+                                        const payload = {};
+                                        settings.forEach((s) => { payload[s.key] = s.value; });
+                                        await api.put('/admin/settings', { settings: payload });
+                                        await refreshPlatform();
+                                        notify('Social media links & website toggles saved!');
+                                        bumpRefresh();
+                                    }}
+                                />
 
                                 {groupMeta.map(([groupKey, title, desc]) => {
                                     const groupItems = settings.filter((s) => (s.group || 'general') === groupKey);
@@ -3578,6 +3593,10 @@ export default function AdminDashboard() {
 
                     {tab === 'returns' && (
                         <AdminReturnsRtoPanel notify={notify} onChanged={bumpRefresh} />
+                    )}
+
+                    {tab === 'seller_outreach' && (
+                        <SellerOutreachHub />
                     )}
                 </main>
             </div>

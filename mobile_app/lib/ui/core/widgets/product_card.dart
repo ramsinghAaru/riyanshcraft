@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../domain/models/marketplace_models.dart';
 import '../theme.dart';
+import 'theme_png_icon.dart';
 
 class ProductCard extends StatelessWidget {
   const ProductCard({
@@ -123,10 +124,12 @@ class ProductCard extends StatelessWidget {
                           child: SizedBox(
                             width: 30,
                             height: 30,
-                            child: Icon(
-                              isWishlisted ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                              size: 16,
-                              color: isWishlisted ? RiyanshTheme.danger : RiyanshTheme.textPrimary,
+                            child: Center(
+                              child: ThemePngIcon(
+                                isWishlisted ? 'wishlist-active' : 'wishlist',
+                                size: 20,
+                                radius: 10,
+                              ),
                             ),
                           ),
                         ),
@@ -220,11 +223,7 @@ class ProductCard extends StatelessWidget {
                                       child: const SizedBox(
                                         width: 32,
                                         height: 32,
-                                        child: Icon(
-                                          Icons.shopping_bag_outlined,
-                                          size: 16,
-                                          color: Colors.white,
-                                        ),
+                                        child: Center(child: ThemePngIcon('bag', size: 22, radius: 6)),
                                       ),
                                     ),
                                   ),
@@ -242,11 +241,7 @@ class ProductCard extends StatelessWidget {
                                       child: const SizedBox(
                                         width: 32,
                                         height: 32,
-                                        child: Icon(
-                                          Icons.flash_on_rounded,
-                                          size: 16,
-                                          color: Colors.white,
-                                        ),
+                                        child: Center(child: ThemePngIcon('buy', size: 22, radius: 6)),
                                       ),
                                     ),
                                   ),

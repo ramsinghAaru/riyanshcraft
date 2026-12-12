@@ -3,6 +3,7 @@ import { Puck } from '@puckeditor/core';
 import '@puckeditor/core/puck.css';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { createTemplatePageData, puckConfig } from '../pageBuilder/puckConfig';
+import { generatePageSeoFromFields } from '../utils/seo';
 
 export default function PageBuilderStudio({
     initialPage = null,
@@ -15,6 +16,7 @@ export default function PageBuilderStudio({
     const [subtitle, setSubtitle] = useState(initialPage?.subtitle || 'Crafted Collection');
     const [metaTitle, setMetaTitle] = useState(initialPage?.meta_title || '');
     const [metaDescription, setMetaDescription] = useState(initialPage?.meta_description || '');
+    const [metaKeywords, setMetaKeywords] = useState(initialPage?.meta_keywords || '');
     const [showInHeader, setShowInHeader] = useState(Boolean(initialPage?.show_in_header));
     const [showInFooter, setShowInFooter] = useState(initialPage ? Boolean(initialPage.show_in_footer) : true);
     const [isActive, setIsActive] = useState(initialPage ? Boolean(initialPage.is_active) : true);
@@ -59,13 +61,22 @@ export default function PageBuilderStudio({
     const handlePublish = async (puckData) => {
         setSaving(true);
         try {
-            await onSave({
-                id: initialPage?.id || null,
-                title: title.trim() || 'Untitled Custom Page',
+            const cleanTitle = title.trim() || 'Untitled Custom Page';
+            const autoSeo = generatePageSeoFromFields({
+                title: cleanTitle,
                 slug: slug.trim(),
                 subtitle,
-                meta_title: metaTitle,
-                meta_description: metaDescription,
+                content: initialPage?.content || subtitle || cleanTitle,
+            });
+            await onSave({
+                id: initialPage?.id || null,
+                title: cleanTitle,
+                slug: slug.trim(),
+                subtitle,
+                meta_title: metaTitle.trim() || autoSeo.meta_title,
+                meta_description: metaDescription.trim() || autoSeo.meta_description,
+                meta_keywords: metaKeywords.trim() || autoSeo.meta_keywords,
+                og_image: initialPage?.og_image || autoSeo.og_image,
                 show_in_header: showInHeader,
                 show_in_footer: showInFooter,
                 is_active: isActive,
@@ -133,6 +144,12 @@ export default function PageBuilderStudio({
                         onChange={(e) => setMetaDescription(e.target.value)}
                         placeholder="SEO Description"
                         className="hidden 2xl:block rounded bg-slate-800 border border-slate-700 px-2.5 py-1 text-[11px] w-44"
+                    />
+                    <input
+                        value={metaKeywords}
+                        onChange={(e) => setMetaKeywords(e.target.value)}
+                        placeholder="SEO Keywords"
+                        className="hidden 2xl:block rounded bg-slate-800 border border-slate-700 px-2.5 py-1 text-[11px] w-40"
                     />
                     {initialPage?.slug && (
                         <a

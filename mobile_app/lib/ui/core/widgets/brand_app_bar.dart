@@ -63,9 +63,8 @@ class BrandAppBar extends StatelessWidget implements PreferredSizeWidget {
             count: appState.wishlistCount,
             isLabelVisible: appState.wishlistCount > 0,
             backgroundColor: RiyanshTheme.forestGreen,
-            child: Icon(
-              appState.wishlistCount > 0 ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              color: appState.wishlistCount > 0 ? RiyanshTheme.danger : RiyanshTheme.textPrimary,
+            child: ThemePngIcon(
+              appState.wishlistCount > 0 ? 'wishlist-active' : 'wishlist',
               size: 22,
             ),
           ),

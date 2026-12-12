@@ -1,3 +1,4 @@
+import '../../config/app_config.dart';
 import '../../domain/models/app_user.dart';
 import '../../domain/models/commerce_models.dart';
 import '../../domain/models/marketplace_models.dart';
@@ -55,6 +56,7 @@ class CustomerRepository {
     required String recipientName,
     required String phone,
     required String addressLine1,
+    String? addressLine2,
     required String city,
     required String state,
     required String pincode,
@@ -66,6 +68,8 @@ class CustomerRepository {
       'recipient_name': recipientName.trim(),
       'phone': phone.trim(),
       'address_line_1': addressLine1.trim(),
+      if (addressLine2 != null && addressLine2.trim().isNotEmpty)
+        'address_line_2': addressLine2.trim(),
       'city': city.trim(),
       'state': state.trim(),
       'pincode': pincode.trim(),
@@ -175,5 +179,50 @@ class CustomerRepository {
       'product_id': productId,
     });
     return json['wishlisted'] == true;
+  }
+
+  Future<({ReviewItem review, double ratingAvg, int ratingCount})> submitProductReview({
+    required int productId,
+    required int rating,
+    String? title,
+    String? comment,
+  }) async {
+    final json = await _api.post('/customer/products/$productId/reviews', body: {
+      'rating': rating,
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (comment != null && comment.trim().isNotEmpty) 'comment': comment.trim(),
+    });
+    return (
+      review: ReviewItem.fromJson((json['review'] as Map<String, dynamic>?) ?? const {}),
+      ratingAvg: parseDouble(json['product_rating_avg']),
+      ratingCount: parseInt(json['product_rating_count']),
+    );
+  }
+
+  Future<({bool liked, int likesCount, String message})> toggleShopLike(int shopId) async {
+    final json = await _api.post('/customer/shops/$shopId/like');
+    return (
+      liked: json['liked'] == true,
+      likesCount: parseInt(json['likes_count']),
+      message: (json['message'] ?? 'Updated shop like.').toString(),
+    );
+  }
+
+  Future<({ReviewItem review, double ratingAvg, int ratingCount})> submitShopReview({
+    required int shopId,
+    required int rating,
+    String? title,
+    String? comment,
+  }) async {
+    final json = await _api.post('/customer/shops/$shopId/reviews', body: {
+      'rating': rating,
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      if (comment != null && comment.trim().isNotEmpty) 'comment': comment.trim(),
+    });
+    return (
+      review: ReviewItem.fromJson((json['review'] as Map<String, dynamic>?) ?? const {}),
+      ratingAvg: parseDouble(json['rating_avg']),
+      ratingCount: parseInt(json['rating_count']),
+    );
   }
 }
